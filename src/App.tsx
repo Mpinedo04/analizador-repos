@@ -1,0 +1,506 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { GuideSidebar } from './components/GuideSidebar';
+import { Header } from './components/Header';
+import { TokenModal } from './components/TokenModal';
+import { ComparatorView } from './components/comparator/ComparatorView';
+import { RadiographyView } from './components/radiography/RadiographyView';
+import { getAllDemoAnalyses, getDemoRepoAnalysis } from './data/demoData';
+import {
+  GitHubApiError,
+  analyzeRepository,
+  fetchOrgTopRepos,
+  getRateLimitState,
+  subscribeRateLimit,
+  syncRateLimit,
+} from './services/githubApi';
+import {
+  clearHistoryCache,
+  clearRepoCache,
+  getStoredToken,
+  getWatchlists,
+  pruneExpiredCache,
+  saveWatchlists,
+  setStoredToken,
+} from './services/storage';
+import type { AppMode, RateLimitState, RepoAnalysis, Watchlist } from './types/github';
+import { parseRepoInput } from './utils/format';
+
+export default function App() {
+  const [mode, setMode] = useState<AppMode>('radiography');
+  const [rateLimit, setRateLimit] = useState<RateLimitState>(() => getRateLimitState());
+  const [tokenModalOpen, setTokenModalOpen] = useState(false);
+  const [storedToken, setStoredTokenState] = useState<string>(() => getStoredToken());
+  const [guideOpen, setGuideOpen] = useState<boolean>(() => {
+    try {
+      const saved = localStorage.getItem('repopulse_guide_open');
+      if (saved !== null) return saved === 'true';
+    } catch {
+      // Ignore storage errors
+    }
+    return typeof window !== 'undefined' ? window.innerWidth >= 1024 : true;
+  });
+
+  const handleToggleGuide = useCallback(() => {
+    setGuideOpen((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem('repopulse_guide_open', String(next));
+      } catch {
+        // Ignore
+      }
+      return next;
+    });
+  }, []);
+
+  // Mode 1: Radiography state
+  const [radiographyAnalysis, setRadiographyAnalysis] = useState<RepoAnalysis | null>(null);
+  const radioAbortRef = useRef<AbortController | null>(null);
+
+  // Mode 2: Comparator & Org Scanner state
+  const [comparedRepos, setComparedRepos] = useState<RepoAnalysis[]>([]);
+  const [watchlists, setWatchlists] = useState<Watchlist[]>(() => getWatchlists());
+  const [isBatchScanning, setIsBatchScanning] = useState(false);
+  const [scanProgress, setScanProgress] = useState<{
+    completed: number;
+    total: number;
+    label: string;
+  } | null>(null);
+  const [batchError, setBatchError] = useState<{
+    message: string;
+    isRateLimit: boolean;
+    resetAt?: number | null;
+  } | null>(null);
+  const batchAbortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    pruneExpiredCache();
+    const unsubscribe = subscribeRateLimit(setRateLimit);
+    void syncRateLimit();
+    return () => {
+      unsubscribe();
+      radioAbortRef.current?.abort();
+      batchAbortRef.current?.abort();
+    };
+  }, []);
+
+  const handleSaveToken = useCallback((token: string) => {
+    setStoredToken(token);
+    setStoredTokenState(token);
+    void syncRateLimit();
+  }, []);
+
+  // Mode 1: Analyze single repository
+  const handleAnalyzeSingle = useCallback(
+    async (owner: string, repo: string, forceRefresh = false) => {
+      radioAbortRef.current?.abort();
+      const controller = new AbortController();
+      radioAbortRef.current = controller;
+
+      const fullName = `${owner}/${repo}`;
+      if (forceRefresh) {
+        clearRepoCache(fullName);
+        clearHistoryCache(fullName);
+      }
+
+      try {
+        await analyzeRepository(owner, repo, {
+          forceRefresh,
+          includeMergedPrs: true,
+          signal: controller.signal,
+          onProgress: (partial) => {
+            if (!controller.signal.aborted) {
+              setRadiographyAnalysis(partial);
+            }
+          },
+        });
+      } catch (err) {
+        if ((err as Error)?.name === 'AbortError') return;
+
+        if (err instanceof GitHubApiError) {
+          setRadiographyAnalysis((prev) => ({
+            fullName,
+            loadingPhase: 'error',
+            fromCache: false,
+            cachedAt: null,
+            isDemo: false,
+            metadata: prev?.fullName.toLowerCase() === fullName.toLowerCase() ? prev.metadata : null,
+            metrics: null,
+            health: null,
+            error: err.message,
+            errorType: err.type,
+            resetAt: err.resetAt,
+          }));
+        } else {
+          setRadiographyAnalysis({
+            fullName,
+            loadingPhase: 'error',
+            fromCache: false,
+            cachedAt: null,
+            isDemo: false,
+            metadata: null,
+            metrics: null,
+            health: null,
+            error: 'Ocurrió un error inesperado al consultar GitHub.',
+            errorType: 'unknown',
+          });
+        }
+      }
+    },
+    []
+  );
+
+  const handleLoadDemoSingle = useCallback((fullName?: string) => {
+    radioAbortRef.current?.abort();
+    setRadiographyAnalysis(getDemoRepoAnalysis(fullName));
+  }, []);
+
+  // Helper to upsert a repo inside comparedRepos
+  const upsertComparedRepo = useCallback((entry: RepoAnalysis) => {
+    setComparedRepos((prev) => {
+      const idx = prev.findIndex(
+        (item) => item.fullName.toLowerCase() === entry.fullName.toLowerCase()
+      );
+      if (idx === -1) return [...prev, entry];
+      const next = [...prev];
+      next[idx] = entry;
+      return next;
+    });
+  }, []);
+
+  // Mode 2: Add a single repo to comparator
+  const handleAddComparedRepo = useCallback(
+    async (owner: string, repo: string) => {
+      setBatchError(null);
+      const fullName = `${owner}/${repo}`;
+      const hasToken = Boolean(getStoredToken());
+
+      try {
+        await analyzeRepository(owner, repo, {
+          includeMergedPrs: hasToken,
+          onProgress: (partial) => upsertComparedRepo(partial),
+        });
+      } catch (err) {
+        if ((err as Error)?.name === 'AbortError') return;
+        const message =
+          err instanceof GitHubApiError
+            ? err.message
+            : 'No se pudo analizar el repositorio.';
+        const isRateLimit = err instanceof GitHubApiError && err.type === 'rate_limit';
+        const resetAt = err instanceof GitHubApiError ? err.resetAt : null;
+
+        if (isRateLimit) {
+          setBatchError({ message, isRateLimit: true, resetAt });
+        }
+
+        upsertComparedRepo({
+          fullName,
+          loadingPhase: 'error',
+          fromCache: false,
+          cachedAt: null,
+          isDemo: false,
+          metadata: null,
+          metrics: null,
+          health: null,
+          error: message,
+          errorType: isRateLimit ? 'rate_limit' : 'unknown',
+          resetAt,
+        });
+      }
+    },
+    [upsertComparedRepo]
+  );
+
+  // Mode 2: Batch analyze a list of fullNames (used by Org Scanner and Watchlists)
+  const runBatchAnalysis = useCallback(
+    async (repoNames: string[], label: string, replaceExisting: boolean) => {
+      batchAbortRef.current?.abort();
+      const controller = new AbortController();
+      batchAbortRef.current = controller;
+
+      setBatchError(null);
+      setIsBatchScanning(true);
+      setScanProgress({ completed: 0, total: repoNames.length, label });
+
+      const placeholders: RepoAnalysis[] = repoNames.map((name) => ({
+        fullName: name,
+        loadingPhase: 'idle',
+        fromCache: false,
+        cachedAt: null,
+        isDemo: false,
+        metadata: null,
+        metrics: null,
+        health: null,
+        error: null,
+      }));
+
+      if (replaceExisting) {
+        setComparedRepos(placeholders);
+      } else {
+        setComparedRepos((prev) => {
+          const existing = new Set(prev.map((r) => r.fullName.toLowerCase()));
+          const additions = placeholders.filter(
+            (p) => !existing.has(p.fullName.toLowerCase())
+          );
+          return [...prev, ...additions];
+        });
+      }
+
+      const hasToken = Boolean(getStoredToken());
+      let completedCount = 0;
+
+      for (const fullName of repoNames) {
+        if (controller.signal.aborted) break;
+        const parsed = parseRepoInput(fullName);
+        if (!parsed) {
+          completedCount += 1;
+          setScanProgress({ completed: completedCount, total: repoNames.length, label });
+          continue;
+        }
+
+        try {
+          await analyzeRepository(parsed.owner, parsed.repo, {
+            includeMergedPrs: hasToken,
+            signal: controller.signal,
+            onProgress: (partial) => {
+              if (!controller.signal.aborted) {
+                upsertComparedRepo(partial);
+              }
+            },
+          });
+        } catch (err) {
+          if ((err as Error)?.name === 'AbortError') break;
+
+          if (err instanceof GitHubApiError && err.type === 'rate_limit') {
+            setBatchError({
+              message: `${err.message} Se detuvo el escaneo tras ${completedCount}/${repoNames.length} repositorios.`,
+              isRateLimit: true,
+              resetAt: err.resetAt,
+            });
+            upsertComparedRepo({
+              fullName,
+              loadingPhase: 'error',
+              fromCache: false,
+              cachedAt: null,
+              isDemo: false,
+              metadata: null,
+              metrics: null,
+              health: null,
+              error: err.message,
+              errorType: 'rate_limit',
+              resetAt: err.resetAt,
+            });
+            break;
+          }
+
+          upsertComparedRepo({
+            fullName,
+            loadingPhase: 'error',
+            fromCache: false,
+            cachedAt: null,
+            isDemo: false,
+            metadata: null,
+            metrics: null,
+            health: null,
+            error:
+              err instanceof GitHubApiError
+                ? err.message
+                : 'Error al consultar repositorio.',
+            errorType: err instanceof GitHubApiError ? err.type : 'unknown',
+          });
+        }
+
+        completedCount += 1;
+        setScanProgress({ completed: completedCount, total: repoNames.length, label });
+      }
+
+      if (!controller.signal.aborted) {
+        setIsBatchScanning(false);
+        setScanProgress(null);
+      }
+    },
+    [upsertComparedRepo]
+  );
+
+  const handleScanOrg = useCallback(
+    async (orgName: string) => {
+      batchAbortRef.current?.abort();
+      const controller = new AbortController();
+      batchAbortRef.current = controller;
+
+      setBatchError(null);
+      setIsBatchScanning(true);
+      setScanProgress({ completed: 0, total: 1, label: `Buscando repos de ${orgName}` });
+
+      try {
+        const hasToken = Boolean(getStoredToken());
+        const limit = hasToken ? 12 : 10;
+        const orgRepos = await fetchOrgTopRepos(orgName, limit, controller.signal);
+
+        if (orgRepos.length === 0) {
+          setIsBatchScanning(false);
+          setScanProgress(null);
+          setBatchError({
+            message: `No se encontraron repositorios públicos activos en "${orgName}".`,
+            isRateLimit: false,
+          });
+          return;
+        }
+
+        await runBatchAnalysis(
+          orgRepos.map((r) => r.fullName),
+          `Escaneando ${orgName}`,
+          true
+        );
+      } catch (err) {
+        if ((err as Error)?.name === 'AbortError') return;
+        setIsBatchScanning(false);
+        setScanProgress(null);
+        setBatchError({
+          message:
+            err instanceof GitHubApiError
+              ? err.message
+              : `No se pudo escanear la organización "${orgName}".`,
+          isRateLimit: err instanceof GitHubApiError && err.type === 'rate_limit',
+          resetAt: err instanceof GitHubApiError ? err.resetAt : null,
+        });
+      }
+    },
+    [runBatchAnalysis]
+  );
+
+  const handleCancelScan = useCallback(() => {
+    batchAbortRef.current?.abort();
+    setIsBatchScanning(false);
+    setScanProgress(null);
+  }, []);
+
+  const handleRemoveComparedRepo = useCallback((fullName: string) => {
+    setComparedRepos((prev) =>
+      prev.filter((r) => r.fullName.toLowerCase() !== fullName.toLowerCase())
+    );
+  }, []);
+
+  const handleClearCompared = useCallback(() => {
+    batchAbortRef.current?.abort();
+    setIsBatchScanning(false);
+    setScanProgress(null);
+    setBatchError(null);
+    setComparedRepos([]);
+  }, []);
+
+  const handleSaveWatchlist = useCallback(
+    (name: string) => {
+      const repos = comparedRepos.map((r) => r.fullName);
+      if (repos.length === 0) return;
+      const nextList: Watchlist = {
+        id: `wl-${Date.now()}`,
+        name,
+        repos,
+        createdAt: Date.now(),
+      };
+      const updated = [nextList, ...watchlists];
+      setWatchlists(updated);
+      saveWatchlists(updated);
+    },
+    [comparedRepos, watchlists]
+  );
+
+  const handleDeleteWatchlist = useCallback(
+    (id: string) => {
+      const updated = watchlists.filter((w) => w.id !== id);
+      setWatchlists(updated);
+      saveWatchlists(updated);
+    },
+    [watchlists]
+  );
+
+  const handleLoadWatchlist = useCallback(
+    (watchlist: Watchlist) => {
+      void runBatchAnalysis(watchlist.repos, `Cargando "${watchlist.name}"`, true);
+    },
+    [runBatchAnalysis]
+  );
+
+  const handleLoadDemoComparison = useCallback(() => {
+    batchAbortRef.current?.abort();
+    setIsBatchScanning(false);
+    setScanProgress(null);
+    setBatchError(null);
+    setComparedRepos(getAllDemoAnalyses());
+  }, []);
+
+  const handleOpenRadiographyFromComparator = useCallback((analysis: RepoAnalysis) => {
+    radioAbortRef.current?.abort();
+    setRadiographyAnalysis(analysis);
+    setMode('radiography');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }, []);
+
+  return (
+    <div className="flex min-h-screen flex-col">
+      <Header
+        mode={mode}
+        onModeChange={setMode}
+        rateLimit={rateLimit}
+        onOpenTokenModal={() => setTokenModalOpen(true)}
+        guideOpen={guideOpen}
+        onToggleGuide={handleToggleGuide}
+      />
+
+      <div className="flex flex-1 items-start">
+        <div className="flex min-w-0 flex-1 flex-col">
+          <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-6 sm:px-6 sm:py-8">
+            {mode === 'radiography' ? (
+              <RadiographyView
+                analysis={radiographyAnalysis}
+                onAnalyze={handleAnalyzeSingle}
+                onLoadDemo={handleLoadDemoSingle}
+                onOpenTokenModal={() => setTokenModalOpen(true)}
+              />
+            ) : (
+              <ComparatorView
+                items={comparedRepos}
+                watchlists={watchlists}
+                rateLimit={rateLimit}
+                isBatchScanning={isBatchScanning}
+                scanProgress={scanProgress}
+                batchError={batchError}
+                onAddRepo={handleAddComparedRepo}
+                onScanOrg={handleScanOrg}
+                onCancelScan={handleCancelScan}
+                onRemoveRepo={handleRemoveComparedRepo}
+                onClearAll={handleClearCompared}
+                onLoadWatchlist={handleLoadWatchlist}
+                onSaveWatchlist={handleSaveWatchlist}
+                onDeleteWatchlist={handleDeleteWatchlist}
+                onOpenRadiography={handleOpenRadiographyFromComparator}
+                onLoadDemoComparison={handleLoadDemoComparison}
+                onOpenTokenModal={() => setTokenModalOpen(true)}
+              />
+            )}
+          </main>
+
+          <footer className="border-t border-zinc-900 py-5 text-center text-xs text-zinc-600">
+            <div className="mx-auto max-w-6xl px-4 sm:px-6">
+              RepoPulse · Análisis directo desde cliente con GitHub Search API (issues y PRs separados) · Caché local de 15 min
+            </div>
+          </footer>
+        </div>
+
+        <GuideSidebar
+          isOpen={guideOpen}
+          onClose={handleToggleGuide}
+          onOpenTokenModal={() => setTokenModalOpen(true)}
+        />
+      </div>
+
+      <TokenModal
+        isOpen={tokenModalOpen}
+        initialToken={storedToken}
+        rateLimit={rateLimit}
+        onClose={() => setTokenModalOpen(false)}
+        onSaveToken={handleSaveToken}
+      />
+    </div>
+  );
+}

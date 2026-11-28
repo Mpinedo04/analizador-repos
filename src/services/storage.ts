@@ -1,0 +1,208 @@
+import type {
+  RepoActivityMetrics,
+  RepoHistoryBundle,
+  RepoMetadata,
+  Watchlist,
+} from '../types/github';
+
+const TOKEN_KEY = 'repopulse_github_token';
+const CACHE_PREFIX = 'repopulse_repo_cache_v1:';
+const HISTORY_CACHE_PREFIX = 'repopulse_history_cache_v1:';
+const WATCHLISTS_KEY = 'repopulse_watchlists_v1';
+
+export const CACHE_TTL_MS = 15 * 60 * 1000; // 15 minutes
+
+export interface CachedRepoEntry {
+  fullName: string;
+  cachedAt: number;
+  metadata: RepoMetadata;
+  metrics: RepoActivityMetrics;
+}
+
+const DEFAULT_WATCHLISTS: Watchlist[] = [
+  {
+    id: 'preset-craft',
+    name: 'Ecosistema Craft',
+    repos: ['storytold/photocraft', 'storytold/craft-anything'],
+    createdAt: 1730000000000,
+  },
+  {
+    id: 'preset-emuladores',
+    name: 'Proyectos destacados',
+    repos: ['storytold/photocraft', 'storytold/craft-anything', 'boykopovar/AnyPS5'],
+    createdAt: 1730000001000,
+  },
+];
+
+export function getStoredToken(): string {
+  try {
+    return localStorage.getItem(TOKEN_KEY) ?? '';
+  } catch {
+    return '';
+  }
+}
+
+export function setStoredToken(token: string): void {
+  try {
+    const trimmed = token.trim();
+    if (!trimmed) {
+      localStorage.removeItem(TOKEN_KEY);
+    } else {
+      localStorage.setItem(TOKEN_KEY, trimmed);
+    }
+  } catch {
+    // Ignore storage failures
+  }
+}
+
+export function getCachedRepo(fullName: string): CachedRepoEntry | null {
+  try {
+    const key = `${CACHE_PREFIX}${fullName.toLowerCase()}`;
+    const raw = localStorage.getItem(key);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as CachedRepoEntry;
+    if (!parsed || typeof parsed.cachedAt !== 'number') {
+      localStorage.removeItem(key);
+      return null;
+    }
+    if (Date.now() - parsed.cachedAt > CACHE_TTL_MS) {
+      localStorage.removeItem(key);
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+export function setCachedRepo(entry: CachedRepoEntry): void {
+  try {
+    const key = `${CACHE_PREFIX}${entry.fullName.toLowerCase()}`;
+    localStorage.setItem(key, JSON.stringify(entry));
+  } catch {
+    // Evict expired cache entries if quota exceeded, then retry once
+    pruneExpiredCache();
+    try {
+      const key = `${CACHE_PREFIX}${entry.fullName.toLowerCase()}`;
+      localStorage.setItem(key, JSON.stringify(entry));
+    } catch {
+      // Ignore if still full
+    }
+  }
+}
+
+export function clearRepoCache(fullName?: string): void {
+  try {
+    if (fullName) {
+      localStorage.removeItem(`${CACHE_PREFIX}${fullName.toLowerCase()}`);
+      return;
+    }
+    const keysToRemove: string[] = [];
+    for (let i = 0; i < localStorage.length; i += 1) {
+      const k = localStorage.key(i);
+      if (k && k.startsWith(CACHE_PREFIX)) {
+        keysToRemove.push(k);
+      }
+    }
+    keysToRemove.forEach((k) => localStorage.removeItem(k));
+  } catch {
+    // Ignore
+  }
+}
+
+export function pruneExpiredCache(): void {
+  try {
+    const now = Date.now();
+    const keysToRemove: string[] = [];
+    for (let i = 0; i < localStorage.length; i += 1) {
+      const k = localStorage.key(i);
+      if (k && k.startsWith(CACHE_PREFIX)) {
+        try {
+          const parsed = JSON.parse(localStorage.getItem(k) ?? '{}') as Partial<CachedRepoEntry>;
+          if (!parsed.cachedAt || now - parsed.cachedAt > CACHE_TTL_MS) {
+            keysToRemove.push(k);
+          }
+        } catch {
+          keysToRemove.push(k);
+        }
+      }
+    }
+    keysToRemove.forEach((k) => localStorage.removeItem(k));
+  } catch {
+    // Ignore
+  }
+}
+
+export function getWatchlists(): Watchlist[] {
+  try {
+    const raw = localStorage.getItem(WATCHLISTS_KEY);
+    if (!raw) return DEFAULT_WATCHLISTS;
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return DEFAULT_WATCHLISTS;
+    return parsed as Watchlist[];
+  } catch {
+    return DEFAULT_WATCHLISTS;
+  }
+}
+
+export function saveWatchlists(watchlists: Watchlist[]): void {
+  try {
+    localStorage.setItem(WATCHLISTS_KEY, JSON.stringify(watchlists));
+  } catch {
+    // Ignore
+  }
+}
+
+export function getCachedHistory(fullName: string): RepoHistoryBundle | null {
+  try {
+    const key = `${HISTORY_CACHE_PREFIX}${fullName.toLowerCase()}`;
+    const raw = localStorage.getItem(key);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as RepoHistoryBundle;
+    if (!parsed || typeof parsed.fetchedAt !== 'number') {
+      localStorage.removeItem(key);
+      return null;
+    }
+    if (Date.now() - parsed.fetchedAt > CACHE_TTL_MS) {
+      localStorage.removeItem(key);
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+export function setCachedHistory(bundle: RepoHistoryBundle): void {
+  try {
+    const key = `${HISTORY_CACHE_PREFIX}${bundle.fullName.toLowerCase()}`;
+    localStorage.setItem(key, JSON.stringify(bundle));
+  } catch {
+    pruneExpiredCache();
+    try {
+      const key = `${HISTORY_CACHE_PREFIX}${bundle.fullName.toLowerCase()}`;
+      localStorage.setItem(key, JSON.stringify(bundle));
+    } catch {
+      // Ignore if storage quota exceeded
+    }
+  }
+}
+
+export function clearHistoryCache(fullName?: string): void {
+  try {
+    if (fullName) {
+      localStorage.removeItem(`${HISTORY_CACHE_PREFIX}${fullName.toLowerCase()}`);
+      return;
+    }
+    const keysToRemove: string[] = [];
+    for (let i = 0; i < localStorage.length; i += 1) {
+      const k = localStorage.key(i);
+      if (k && k.startsWith(HISTORY_CACHE_PREFIX)) {
+        keysToRemove.push(k);
+      }
+    }
+    keysToRemove.forEach((k) => localStorage.removeItem(k));
+  } catch {
+    // Ignore
+  }
+}

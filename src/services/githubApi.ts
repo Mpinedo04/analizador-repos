@@ -1,0 +1,799 @@
+import type {
+  BusFactorMetrics,
+  ContributorShare,
+  RateLimitState,
+  RepoActivityMetrics,
+  RepoAnalysis,
+  RepoHistoryBundle,
+  RepoIssueEvent,
+  RepoMetadata,
+  RepoRelease,
+} from '../types/github';
+import { getISODateDaysAgo } from '../utils/format';
+import { calculateHealthScore } from '../utils/healthScore';
+import {
+  getCachedHistory,
+  getCachedRepo,
+  getStoredToken,
+  setCachedHistory,
+  setCachedRepo,
+} from './storage';
+
+const API_BASE = 'https://api.github.com';
+
+export class GitHubApiError extends Error {
+  status: number;
+  type: 'rate_limit' | 'not_found' | 'network' | 'unknown';
+  resetAt: number | null;
+  bucket?: 'core' | 'search';
+
+  constructor(
+    message: string,
+    status: number,
+    type: 'rate_limit' | 'not_found' | 'network' | 'unknown',
+    resetAt: number | null = null,
+    bucket?: 'core' | 'search'
+  ) {
+    super(message);
+    this.name = 'GitHubApiError';
+    this.status = status;
+    this.type = type;
+    this.resetAt = resetAt;
+    this.bucket = bucket;
+  }
+}
+
+type RateLimitListener = (state: RateLimitState) => void;
+
+const rateLimitListeners = new Set<RateLimitListener>();
+
+let currentRateLimit: RateLimitState = {
+  core: { limit: 60, remaining: 60, resetAt: null },
+  search: { limit: 10, remaining: 10, resetAt: null },
+  hasToken: Boolean(getStoredToken()),
+};
+
+export function getRateLimitState(): RateLimitState {
+  return currentRateLimit;
+}
+
+export function subscribeRateLimit(listener: RateLimitListener): () => void {
+  rateLimitListeners.add(listener);
+  listener(currentRateLimit);
+  return () => {
+    rateLimitListeners.delete(listener);
+  };
+}
+
+function emitRateLimit(next: RateLimitState): void {
+  currentRateLimit = next;
+  rateLimitListeners.forEach((fn) => fn(next));
+}
+
+function updateBucketFromHeaders(bucket: 'core' | 'search', headers: Headers): void {
+  const limitRaw = headers.get('x-ratelimit-limit');
+  const remainingRaw = headers.get('x-ratelimit-remaining');
+  const resetRaw = headers.get('x-ratelimit-reset');
+
+  if (!limitRaw && !remainingRaw) return;
+
+  const prev = currentRateLimit[bucket];
+  const limit = limitRaw ? Number(limitRaw) : prev.limit;
+  const remaining = remainingRaw ? Number(remainingRaw) : prev.remaining;
+  const resetAt = resetRaw ? Number(resetRaw) * 1000 : prev.resetAt;
+
+  emitRateLimit({
+    ...currentRateLimit,
+    hasToken: Boolean(getStoredToken()),
+    [bucket]: {
+      limit: Number.isFinite(limit) ? limit : prev.limit,
+      remaining: Number.isFinite(remaining) ? remaining : prev.remaining,
+      resetAt: Number.isFinite(resetAt ?? NaN) ? resetAt : prev.resetAt,
+    },
+  });
+}
+
+function buildHeaders(): HeadersInit {
+  const token = getStoredToken();
+  const headers: Record<string, string> = {
+    Accept: 'application/vnd.github+json',
+  };
+  if (token) {
+    headers.Authorization = `Bearer ${token}`;
+  }
+  return headers;
+}
+
+/**
+ * Throttled queue for GitHub `/search/issues` calls.
+ * Without a token, GitHub allows 10 search requests/minute — executing serially with a small delay
+ * avoids secondary abuse limits and surfaces rate-limit exhaustion cleanly.
+ */
+class SearchRequestQueue {
+  private chain: Promise<void> = Promise.resolve();
+  private lastCallAt = 0;
+
+  enqueue<T>(task: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+    const result = this.chain.then(async () => {
+      if (signal?.aborted) {
+        throw new DOMException('Aborted', 'AbortError');
+      }
+
+      const hasToken = Boolean(getStoredToken());
+      const minSpacingMs = hasToken ? 220 : 650;
+      const elapsed = Date.now() - this.lastCallAt;
+      if (elapsed < minSpacingMs) {
+        await delay(minSpacingMs - elapsed, signal);
+      }
+
+      this.lastCallAt = Date.now();
+      return task();
+    });
+
+    // Keep queue alive even when an individual request fails
+    this.chain = result.then(
+      () => undefined,
+      () => undefined
+    );
+
+    return result;
+  }
+}
+
+const searchQueue = new SearchRequestQueue();
+
+function delay(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(new DOMException('Aborted', 'AbortError'));
+      return;
+    }
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(new DOMException('Aborted', 'AbortError'));
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+async function githubFetch<T>(
+  path: string,
+  bucket: 'core' | 'search',
+  signal?: AbortSignal
+): Promise<T> {
+  let response: Response;
+  try {
+    response = await fetch(`${API_BASE}${path}`, {
+      headers: buildHeaders(),
+      signal,
+    });
+  } catch (err) {
+    if ((err as Error)?.name === 'AbortError') {
+      throw err;
+    }
+    throw new GitHubApiError(
+      'No se pudo conectar con la API de GitHub. Revisa tu conexión o prueba el modo demostración.',
+      0,
+      'network'
+    );
+  }
+
+  updateBucketFromHeaders(bucket, response.headers);
+
+  if (response.status === 403 || response.status === 429) {
+    const resetHeader = response.headers.get('x-ratelimit-reset');
+    const resetAt = resetHeader ? Number(resetHeader) * 1000 : null;
+    const isSearch = bucket === 'search';
+    const hasToken = Boolean(getStoredToken());
+
+    let detail = isSearch
+      ? hasToken
+        ? 'Se alcanzó el límite de la API de búsqueda de GitHub (30 req/min).'
+        : 'Se alcanzó el límite de búsquedas sin token (10 req/min). Añade un GitHub Token o carga los datos de demostración.'
+      : hasToken
+        ? 'Se alcanzó el límite de peticiones de GitHub API.'
+        : 'Se alcanzó el límite gratuito de 60 req/h de GitHub API. Añade un GitHub Token (hasta 5.000 req/h) o usa los datos de demostración.';
+
+    try {
+      const body = (await response.json()) as { message?: string };
+      if (body?.message && /secondary rate limit/i.test(body.message)) {
+        detail =
+          'GitHub activó un límite temporal por ráfaga (secondary rate limit). Espera unos segundos, añade un token o usa el modo demostración.';
+      }
+    } catch {
+      // Ignore JSON parse error
+    }
+
+    throw new GitHubApiError(detail, response.status, 'rate_limit', resetAt, bucket);
+  }
+
+  if (response.status === 404) {
+    throw new GitHubApiError(
+      'No se encontró el repositorio u organización en GitHub (comprueba que sea público y esté bien escrito).',
+      404,
+      'not_found'
+    );
+  }
+
+  if (!response.ok) {
+    throw new GitHubApiError(
+      `Error de GitHub API (HTTP ${response.status}).`,
+      response.status,
+      'unknown'
+    );
+  }
+
+  return (await response.json()) as T;
+}
+
+/**
+ * Fetches current rate limits without consuming API quota.
+ */
+export async function syncRateLimit(): Promise<RateLimitState> {
+  const hasToken = Boolean(getStoredToken());
+  try {
+    const response = await fetch(`${API_BASE}/rate_limit`, {
+      headers: buildHeaders(),
+    });
+    if (!response.ok) {
+      emitRateLimit({
+        ...currentRateLimit,
+        hasToken,
+      });
+      return currentRateLimit;
+    }
+    const data = (await response.json()) as {
+      resources?: {
+        core?: { limit: number; remaining: number; reset: number };
+        search?: { limit: number; remaining: number; reset: number };
+      };
+    };
+
+    const core = data.resources?.core;
+    const search = data.resources?.search;
+
+    const next: RateLimitState = {
+      hasToken,
+      core: core
+        ? { limit: core.limit, remaining: core.remaining, resetAt: core.reset * 1000 }
+        : currentRateLimit.core,
+      search: search
+        ? { limit: search.limit, remaining: search.remaining, resetAt: search.reset * 1000 }
+        : currentRateLimit.search,
+    };
+    emitRateLimit(next);
+    return next;
+  } catch {
+    emitRateLimit({
+      ...currentRateLimit,
+      hasToken,
+    });
+    return currentRateLimit;
+  }
+}
+
+interface GitHubRepoResponse {
+  full_name: string;
+  name: string;
+  description: string | null;
+  html_url: string;
+  stargazers_count: number;
+  forks_count: number;
+  language: string | null;
+  pushed_at: string;
+  updated_at: string;
+  created_at: string;
+  archived: boolean;
+  default_branch: string;
+  owner: {
+    login: string;
+    avatar_url: string;
+  };
+  license?: {
+    spdx_id?: string | null;
+    name?: string | null;
+  } | null;
+}
+
+interface GitHubReleaseResponse {
+  tag_name: string;
+  name: string | null;
+  published_at: string;
+  html_url: string;
+}
+
+interface GitHubCommitItem {
+  author?: {
+    login?: string;
+    avatar_url?: string;
+  } | null;
+  commit?: {
+    author?: {
+      name?: string;
+      email?: string;
+    } | null;
+  } | null;
+}
+
+interface GitHubContributorItem {
+  login: string;
+  avatar_url?: string;
+  contributions: number;
+}
+
+interface GitHubSearchIssuesResponse {
+  total_count: number;
+}
+
+async function fetchLatestRelease(
+  owner: string,
+  repo: string,
+  signal?: AbortSignal
+): Promise<RepoRelease | null> {
+  try {
+    const res = await githubFetch<GitHubReleaseResponse>(
+      `/repos/${owner}/${repo}/releases/latest`,
+      'core',
+      signal
+    );
+    return {
+      tagName: res.tag_name,
+      name: res.name,
+      publishedAt: res.published_at,
+      htmlUrl: res.html_url,
+    };
+  } catch (err) {
+    if (err instanceof GitHubApiError && err.status === 404) {
+      return null;
+    }
+    // Non-fatal: release info is nice-to-have
+    return null;
+  }
+}
+
+async function fetchBusFactor(
+  owner: string,
+  repo: string,
+  signal?: AbortSignal
+): Promise<BusFactorMetrics> {
+  try {
+    const commits = await githubFetch<GitHubCommitItem[]>(
+      `/repos/${owner}/${repo}/commits?per_page=50`,
+      'core',
+      signal
+    );
+
+    if (Array.isArray(commits) && commits.length > 0) {
+      const counts = new Map<string, { commits: number; avatarUrl?: string }>();
+
+      for (const item of commits) {
+        const login =
+          item.author?.login ?? item.commit?.author?.name ?? 'desconocido';
+        const prev = counts.get(login);
+        counts.set(login, {
+          commits: (prev?.commits ?? 0) + 1,
+          avatarUrl: prev?.avatarUrl ?? item.author?.avatar_url,
+        });
+      }
+
+      const sorted = Array.from(counts.entries())
+        .map(([login, info]): ContributorShare => ({
+          login,
+          avatarUrl: info.avatarUrl,
+          commits: info.commits,
+          percentage: Math.round((info.commits / commits.length) * 1000) / 10,
+        }))
+        .sort((a, b) => b.commits - a.commits);
+
+      const top1Pct = sorted[0]?.percentage ?? 0;
+      const top2Pct =
+        Math.round(((sorted[0]?.percentage ?? 0) + (sorted[1]?.percentage ?? 0)) * 10) / 10;
+      const top3Pct =
+        Math.round(
+          ((sorted[0]?.percentage ?? 0) +
+            (sorted[1]?.percentage ?? 0) +
+            (sorted[2]?.percentage ?? 0)) *
+            10
+        ) / 10;
+
+      return {
+        top1Pct,
+        top2Pct: Math.min(100, top2Pct),
+        top3Pct: Math.min(100, top3Pct),
+        totalSampled: commits.length,
+        uniqueAuthors: sorted.length,
+        topContributors: sorted.slice(0, 5),
+        source: 'recent_commits',
+      };
+    }
+  } catch (err) {
+    if ((err as Error)?.name === 'AbortError') throw err;
+    if (err instanceof GitHubApiError && err.type === 'rate_limit') throw err;
+  }
+
+  // Fallback to /contributors?per_page=10
+  try {
+    const contributors = await githubFetch<GitHubContributorItem[]>(
+      `/repos/${owner}/${repo}/contributors?per_page=10`,
+      'core',
+      signal
+    );
+
+    if (Array.isArray(contributors) && contributors.length > 0) {
+      const total = contributors.reduce((acc, c) => acc + c.contributions, 0);
+      const sorted = contributors
+        .map((c): ContributorShare => ({
+          login: c.login,
+          avatarUrl: c.avatar_url,
+          commits: c.contributions,
+          percentage: total > 0 ? Math.round((c.contributions / total) * 1000) / 10 : 0,
+        }))
+        .sort((a, b) => b.commits - a.commits);
+
+      return {
+        top1Pct: sorted[0]?.percentage ?? 0,
+        top2Pct: Math.min(
+          100,
+          Math.round(((sorted[0]?.percentage ?? 0) + (sorted[1]?.percentage ?? 0)) * 10) / 10
+        ),
+        top3Pct: Math.min(
+          100,
+          Math.round(
+            ((sorted[0]?.percentage ?? 0) +
+              (sorted[1]?.percentage ?? 0) +
+              (sorted[2]?.percentage ?? 0)) *
+              10
+          ) / 10
+        ),
+        totalSampled: total,
+        uniqueAuthors: sorted.length,
+        topContributors: sorted.slice(0, 5),
+        source: 'contributors',
+      };
+    }
+  } catch (err) {
+    if ((err as Error)?.name === 'AbortError') throw err;
+  }
+
+  return {
+    top1Pct: 0,
+    top2Pct: 0,
+    top3Pct: 0,
+    totalSampled: 0,
+    uniqueAuthors: 0,
+    topContributors: [],
+    source: 'recent_commits',
+  };
+}
+
+async function searchIssuesCount(query: string, signal?: AbortSignal): Promise<number> {
+  const encoded = encodeURIComponent(query);
+  const run = async () => {
+    const data = await githubFetch<GitHubSearchIssuesResponse>(
+      `/search/issues?q=${encoded}&per_page=1`,
+      'search',
+      signal
+    );
+    return data.total_count ?? 0;
+  };
+
+  return searchQueue.enqueue(run, signal);
+}
+
+export interface AnalyzeRepoOptions {
+  forceRefresh?: boolean;
+  includeMergedPrs?: boolean;
+  signal?: AbortSignal;
+  onProgress?: (partial: RepoAnalysis) => void;
+}
+
+/**
+ * Analyzes a GitHub repository progressively:
+ * 1. Checks 15-minute localStorage cache (unless forceRefresh is true).
+ * 2. Loads base metadata (/repos/{owner}/{repo}) and emits immediately for skeleton-free header rendering.
+ * 3. Loads latest release, Bus Factor (/commits?per_page=50), and separated /search/issues metrics.
+ * 4. Computes health score (0-100) and persists to cache.
+ */
+export async function analyzeRepository(
+  owner: string,
+  repo: string,
+  options: AnalyzeRepoOptions = {}
+): Promise<RepoAnalysis> {
+  const requestedName = `${owner}/${repo}`;
+  const { forceRefresh = false, includeMergedPrs = true, signal, onProgress } = options;
+
+  if (!forceRefresh) {
+    const cached = getCachedRepo(requestedName);
+    if (cached) {
+      const health = calculateHealthScore({
+        stars: cached.metadata.stars,
+        openPrs: cached.metrics.openPrs,
+        openIssues: cached.metrics.openIssues,
+        created30d: cached.metrics.created30d,
+        closed30d: cached.metrics.closed30d,
+        staleOpen60d: cached.metrics.staleOpen60d,
+      });
+
+      const analysis: RepoAnalysis = {
+        fullName: cached.fullName,
+        loadingPhase: 'complete',
+        fromCache: true,
+        cachedAt: cached.cachedAt,
+        isDemo: false,
+        metadata: cached.metadata,
+        metrics: cached.metrics,
+        health,
+        error: null,
+      };
+      onProgress?.(analysis);
+      return analysis;
+    }
+  }
+
+  onProgress?.({
+    fullName: requestedName,
+    loadingPhase: 'metadata',
+    fromCache: false,
+    cachedAt: null,
+    isDemo: false,
+    metadata: null,
+    metrics: null,
+    health: null,
+    error: null,
+  });
+
+  // Step 1: Repo metadata (never using open_issues_count as open issues!)
+  const repoRes = await githubFetch<GitHubRepoResponse>(
+    `/repos/${owner}/${repo}`,
+    'core',
+    signal
+  );
+
+  const canonicalFullName = repoRes.full_name;
+  const canonicalOwner = repoRes.owner.login;
+  const canonicalRepo = repoRes.name;
+
+  const baseMetadata: RepoMetadata = {
+    fullName: canonicalFullName,
+    owner: canonicalOwner,
+    name: canonicalRepo,
+    description: repoRes.description,
+    htmlUrl: repoRes.html_url,
+    avatarUrl: repoRes.owner.avatar_url,
+    stars: repoRes.stargazers_count,
+    forks: repoRes.forks_count,
+    language: repoRes.language,
+    license:
+      repoRes.license?.spdx_id && repoRes.license.spdx_id !== 'NOASSERTION'
+        ? repoRes.license.spdx_id
+        : repoRes.license?.name ?? null,
+    pushedAt: repoRes.pushed_at,
+    updatedAt: repoRes.updated_at,
+    createdAt: repoRes.created_at,
+    archived: Boolean(repoRes.archived),
+    defaultBranch: repoRes.default_branch,
+    latestRelease: null,
+  };
+
+  onProgress?.({
+    fullName: canonicalFullName,
+    loadingPhase: 'metrics',
+    fromCache: false,
+    cachedAt: null,
+    isDemo: false,
+    metadata: baseMetadata,
+    metrics: null,
+    health: null,
+    error: null,
+  });
+
+  // Step 2: Release + Bus Factor in parallel with throttled Search API calls
+  const date30d = getISODateDaysAgo(30);
+  const date60d = getISODateDaysAgo(60);
+  const repoFilter = `repo:${canonicalFullName}`;
+
+  const coreExtrasPromise = Promise.all([
+    fetchLatestRelease(canonicalOwner, canonicalRepo, signal),
+    fetchBusFactor(canonicalOwner, canonicalRepo, signal),
+  ]);
+
+  // Note: Search calls run sequentially through SearchRequestQueue when unauthenticated
+  const openIssues = await searchIssuesCount(`${repoFilter} is:issue is:open`, signal);
+  const openPrs = await searchIssuesCount(`${repoFilter} is:pr is:open`, signal);
+  const created30d = await searchIssuesCount(`${repoFilter} created:>=${date30d}`, signal);
+  const closed30d = await searchIssuesCount(
+    `${repoFilter} is:closed closed:>=${date30d}`,
+    signal
+  );
+  const staleOpen60d = await searchIssuesCount(
+    `${repoFilter} is:open updated:<=${date60d}`,
+    signal
+  );
+
+  let mergedPrs30d: number | null = null;
+  if (includeMergedPrs) {
+    try {
+      mergedPrs30d = await searchIssuesCount(
+        `${repoFilter} is:pr is:merged merged:>=${date30d}`,
+        signal
+      );
+    } catch (err) {
+      if ((err as Error)?.name === 'AbortError') throw err;
+      // Optional metric: if search quota just ran out on the 6th call, keep the 5 core metrics
+      mergedPrs30d = null;
+    }
+  }
+
+  const [latestRelease, busFactor] = await coreExtrasPromise;
+
+  const fullMetadata: RepoMetadata = {
+    ...baseMetadata,
+    latestRelease,
+  };
+
+  const metrics: RepoActivityMetrics = {
+    openIssues,
+    openPrs,
+    created30d,
+    closed30d,
+    mergedPrs30d,
+    staleOpen60d,
+    busFactor,
+  };
+
+  const health = calculateHealthScore({
+    stars: fullMetadata.stars,
+    openPrs: metrics.openPrs,
+    openIssues: metrics.openIssues,
+    created30d: metrics.created30d,
+    closed30d: metrics.closed30d,
+    staleOpen60d: metrics.staleOpen60d,
+  });
+
+  const cachedAt = Date.now();
+  setCachedRepo({
+    fullName: canonicalFullName,
+    cachedAt,
+    metadata: fullMetadata,
+    metrics,
+  });
+
+  const completeAnalysis: RepoAnalysis = {
+    fullName: canonicalFullName,
+    loadingPhase: 'complete',
+    fromCache: false,
+    cachedAt,
+    isDemo: false,
+    metadata: fullMetadata,
+    metrics,
+    health,
+    error: null,
+  };
+
+  onProgress?.(completeAnalysis);
+  return completeAnalysis;
+}
+
+export interface OrgRepoSummary {
+  fullName: string;
+  owner: string;
+  name: string;
+  stars: number;
+  pushedAt: string;
+  archived: boolean;
+  language: string | null;
+}
+
+/**
+ * Fetches the top 10-15 most recently active public repos for a GitHub organization
+ * (automatically falling back to /users/{name}/repos if it is a personal account).
+ */
+export async function fetchOrgTopRepos(
+  orgOrUser: string,
+  limit = 12,
+  signal?: AbortSignal
+): Promise<OrgRepoSummary[]> {
+  let rawRepos: GitHubRepoResponse[];
+  try {
+    rawRepos = await githubFetch<GitHubRepoResponse[]>(
+      `/orgs/${encodeURIComponent(orgOrUser)}/repos?type=public&sort=pushed&direction=desc&per_page=${Math.min(limit + 3, 20)}`,
+      'core',
+      signal
+    );
+  } catch (err) {
+    if (err instanceof GitHubApiError && err.status === 404) {
+      rawRepos = await githubFetch<GitHubRepoResponse[]>(
+        `/users/${encodeURIComponent(orgOrUser)}/repos?type=owner&sort=pushed&direction=desc&per_page=${Math.min(limit + 3, 20)}`,
+        'core',
+        signal
+      );
+    } else {
+      throw err;
+    }
+  }
+
+  return rawRepos
+    .filter((r) => !r.archived)
+    .slice(0, limit)
+    .map((r) => ({
+      fullName: r.full_name,
+      owner: r.owner.login,
+      name: r.name,
+      stars: r.stargazers_count,
+      pushedAt: r.pushed_at,
+      archived: r.archived,
+      language: r.language,
+    }));
+}
+
+interface GitHubIssueListItem {
+  created_at: string;
+  closed_at: string | null;
+  updated_at: string;
+  pull_request?: unknown;
+}
+
+/**
+ * Fetches recent (and optionally early) issue/PR lifecycle events via Core API
+ * (`/repos/{owner}/{repo}/issues?state=all`) without consuming Search API quota.
+ * Cached for 15 minutes in localStorage.
+ */
+export async function fetchRepoHistoryEvents(
+  owner: string,
+  repo: string,
+  options: { forceRefresh?: boolean; signal?: AbortSignal } = {}
+): Promise<RepoHistoryBundle> {
+  const fullName = `${owner}/${repo}`;
+  const { forceRefresh = false, signal } = options;
+
+  if (!forceRefresh) {
+    const cached = getCachedHistory(fullName);
+    if (cached) return cached;
+  }
+
+  const hasToken = Boolean(getStoredToken());
+  const maxRecentPages = hasToken ? 3 : 2;
+  const collected: GitHubIssueListItem[] = [];
+  let truncated = false;
+
+  for (let page = 1; page <= maxRecentPages; page += 1) {
+    const items = await githubFetch<GitHubIssueListItem[]>(
+      `/repos/${owner}/${repo}/issues?state=all&sort=updated&direction=desc&per_page=100&page=${page}`,
+      'core',
+      signal
+    );
+
+    if (!Array.isArray(items) || items.length === 0) break;
+    collected.push(...items);
+
+    if (items.length < 100) {
+      break;
+    }
+    if (page === maxRecentPages) {
+      truncated = true;
+    }
+  }
+
+  const events: RepoIssueEvent[] = collected.map((item) => ({
+    isPr: Boolean(item.pull_request),
+    createdAt: new Date(item.created_at).getTime(),
+    closedAt: item.closed_at ? new Date(item.closed_at).getTime() : null,
+    updatedAt: new Date(item.updated_at).getTime(),
+  }));
+
+  const bundle: RepoHistoryBundle = {
+    fullName,
+    fetchedAt: Date.now(),
+    events,
+    sampledCount: events.length,
+    truncated,
+    isDemo: false,
+  };
+
+  setCachedHistory(bundle);
+  return bundle;
+}

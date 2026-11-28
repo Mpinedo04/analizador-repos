@@ -1,0 +1,167 @@
+export interface RepoRelease {
+  tagName: string;
+  name: string | null;
+  publishedAt: string;
+  htmlUrl: string;
+}
+
+export interface RepoMetadata {
+  fullName: string;
+  owner: string;
+  name: string;
+  description: string | null;
+  htmlUrl: string;
+  avatarUrl: string;
+  stars: number;
+  forks: number;
+  language: string | null;
+  license: string | null;
+  pushedAt: string;
+  updatedAt: string;
+  createdAt: string;
+  archived: boolean;
+  defaultBranch: string;
+  latestRelease: RepoRelease | null;
+}
+
+export interface ContributorShare {
+  login: string;
+  avatarUrl?: string;
+  commits: number;
+  percentage: number;
+}
+
+export interface BusFactorMetrics {
+  top1Pct: number;
+  top2Pct: number;
+  top3Pct: number;
+  totalSampled: number;
+  uniqueAuthors: number;
+  topContributors: ContributorShare[];
+  source: 'recent_commits' | 'contributors';
+}
+
+export interface RepoActivityMetrics {
+  openIssues: number;
+  openPrs: number;
+  created30d: number;
+  closed30d: number;
+  mergedPrs30d: number | null;
+  staleOpen60d: number;
+  busFactor: BusFactorMetrics;
+}
+
+export type DiagnosisSeverity = 'healthy' | 'warning' | 'danger';
+
+export interface DiagnosisResult {
+  label: string;
+  description: string;
+  severity: DiagnosisSeverity;
+}
+
+export interface HealthPillars {
+  scorePRs: number;
+  scoreIssues: number;
+  scoreAbsorcion: number;
+  scoreEquilibrio: number;
+  scoreFrescura: number;
+}
+
+export interface HealthDerivedMetrics {
+  baseStars: number;
+  prDensity1k: number;
+  issueDensity1k: number;
+  weightedPressure1k: number;
+  prIssueRatio: number;
+  absorptionRate30d: number;
+  stalePercentage: number;
+}
+
+export interface HealthScoreResult {
+  globalScore: number;
+  pillars: HealthPillars;
+  derived: HealthDerivedMetrics;
+  diagnosis: DiagnosisResult;
+}
+
+export type LoadingPhase = 'idle' | 'metadata' | 'metrics' | 'complete' | 'error';
+
+export interface RepoAnalysis {
+  fullName: string;
+  loadingPhase: LoadingPhase;
+  fromCache: boolean;
+  cachedAt: number | null;
+  isDemo: boolean;
+  metadata: RepoMetadata | null;
+  metrics: RepoActivityMetrics | null;
+  health: HealthScoreResult | null;
+  error: string | null;
+  errorType?: 'rate_limit' | 'not_found' | 'network' | 'unknown';
+  resetAt?: number | null;
+}
+
+export interface RateLimitBucket {
+  limit: number;
+  remaining: number;
+  resetAt: number | null; // epoch ms
+}
+
+export interface RateLimitState {
+  core: RateLimitBucket;
+  search: RateLimitBucket;
+  hasToken: boolean;
+}
+
+export interface Watchlist {
+  id: string;
+  name: string;
+  repos: string[];
+  createdAt: number;
+}
+
+export type AppMode = 'radiography' | 'comparator';
+
+export type ComparisonMetricKey =
+  | 'globalScore'
+  | 'openPrs'
+  | 'openIssues'
+  | 'prDensity1k'
+  | 'weightedPressure1k'
+  | 'stars';
+
+export type TimeRangeKey = '24h' | '3d' | '7d' | '30d' | 'all';
+
+export interface RepoIssueEvent {
+  isPr: boolean;
+  createdAt: number; // epoch ms
+  closedAt: number | null; // epoch ms
+  updatedAt: number; // epoch ms
+}
+
+export interface RepoHistoryBundle {
+  fullName: string;
+  fetchedAt: number;
+  events: RepoIssueEvent[];
+  sampledCount: number;
+  truncated: boolean;
+  isDemo: boolean;
+}
+
+export interface HealthHistoryPoint {
+  timestamp: number;
+  label: string;
+  fullDateLabel: string;
+  globalScore: number;
+  scoreAbsorcion: number;
+  scorePRs: number;
+  scoreIssues: number;
+  scoreEquilibrio: number;
+  scoreFrescura: number;
+  openPrs: number;
+  openIssues: number;
+  createdInBucket: number;
+  closedInBucket: number;
+  staleOpen60d: number;
+  absorptionRate: number;
+  weightedPressure1k: number;
+}
