@@ -199,10 +199,31 @@ export function PillarsBreakdown({ health, metadata, loading }: PillarsBreakdown
                   </span>
                 </div>
               </div>
-              <div className="h-2 w-full overflow-hidden rounded-full bg-zinc-800/90">
+              <div
+                className="relative h-2.5 w-full overflow-hidden rounded-full bg-zinc-900 ring-1 ring-inset ring-zinc-800/90"
+                title={`Puntuación: ${Math.round(item.score)}/100 · Corte rojo/ámbar en 40 · Corte ámbar/verde en 70`}
+              >
+                {/* Subtle 3-zone background track */}
+                <div className="pointer-events-none absolute inset-0 flex">
+                  <div className="h-full w-[40%] bg-rose-500/[0.10]" />
+                  <div className="h-full w-[30%] bg-amber-500/[0.10]" />
+                  <div className="h-full w-[30%] bg-emerald-500/[0.10]" />
+                </div>
+
+                {/* Actual pillar fill */}
                 <div
-                  className={`h-full rounded-full transition-all duration-700 ease-out ${barColor}`}
+                  className={`relative z-10 h-full rounded-full transition-all duration-700 ease-out ${barColor}`}
                   style={{ width: `${Math.min(100, Math.max(2, item.score))}%` }}
+                />
+
+                {/* Crisp threshold divider notches at 40 (red/amber) and 70 (amber/green) */}
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-y-0 left-[40%] z-20 -ml-[1px] w-[2px] bg-[#09090b] shadow-[0_0_0_1px_rgba(255,255,255,0.16)]"
+                />
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-y-0 left-[70%] z-20 -ml-[1px] w-[2px] bg-[#09090b] shadow-[0_0_0_1px_rgba(255,255,255,0.16)]"
                 />
               </div>
               {showFormulas && (
@@ -213,6 +234,30 @@ export function PillarsBreakdown({ health, metadata, loading }: PillarsBreakdown
             </div>
           );
         })}
+      </div>
+
+      {/* Aligned threshold ruler for all 5 bars */}
+      <div
+        aria-hidden="true"
+        className="relative mt-4 h-5 select-none border-t border-zinc-800/70 pt-1.5 font-mono text-[10px] tabular-nums"
+      >
+        <span className="absolute left-0 text-zinc-500">0</span>
+        <span className="absolute left-[20%] hidden -translate-x-1/2 font-sans text-[9px] uppercase tracking-wider text-rose-400/60 sm:inline">
+          Crítico
+        </span>
+        <span className="absolute left-[40%] -translate-x-1/2 font-semibold text-amber-400/90">
+          40
+        </span>
+        <span className="absolute left-[55%] hidden -translate-x-1/2 font-sans text-[9px] uppercase tracking-wider text-amber-400/60 sm:inline">
+          Congestionado
+        </span>
+        <span className="absolute left-[70%] -translate-x-1/2 font-semibold text-emerald-400/90">
+          70
+        </span>
+        <span className="absolute left-[85%] hidden -translate-x-1/2 font-sans text-[9px] uppercase tracking-wider text-emerald-400/60 sm:inline">
+          Saludable
+        </span>
+        <span className="absolute right-0 text-zinc-500">100</span>
       </div>
     </section>
   );
