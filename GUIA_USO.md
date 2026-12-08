@@ -21,13 +21,17 @@ npm run dev
 
 Semáforo: **verde `≥70`** · **ámbar `40–69`** · **rojo `<40`** *(base mínima `100★` en repos pequeños)*.
 
-| Pilar | Peso | Bien | Mal |
-| :--- | :---: | :---: | :---: |
-| **Absorción (30d)** — cerrados ÷ creados | **35%** | `≥ 85%` | `< 50%` |
-| **Carga de PRs** — PRs abiertos / 1k★ | **25%** | `< 18` | `> 45` |
-| **Carga de Issues** — issues reales / 1k★ | **15%** | `< 35` | `> 85` |
-| **Equilibrio PR/Issue** — ratio PR ÷ Issue | **15%** | `≤ 0.5x` | `> 1.2x` |
-| **Frescura (+60d)** — tickets activos `<60d` | **10%** | `< 30% est.` | `> 60% est.` |
+| Pilar | Peso | Qué significa en la práctica | Bien | Mal |
+| :--- | :---: | :--- | :---: | :---: |
+| **Absorción (30d)** | **35%** | ¿Cierran al mismo ritmo que entran tickets nuevos cada mes? | `≥ 85%` | `< 50%` |
+| **Carga de PRs** | **25%** | Cuánto código pendiente de revisar hay frente al tamaño del repo (PRs/1k★). | `< 18` | `> 45` |
+| **Carga de Issues** | **15%** | Bugs y peticiones abiertas reales sin mezclar con PRs (issues/1k★). | `< 35` | `> 85` |
+| **Equilibrio PR/Issue** | **15%** | Proporción PRs ÷ issues abiertos. Muchos PRs frente a issues delatan atasco en revisión/CI. | `≤ 0.5x` | `> 1.2x` |
+| **Frescura de cola** | **10%** | Qué parte de la cola sigue viva. Baja cuantos más tickets lleven `+60d` abandonados sin actividad. | `< 30% +60d` | `> 60% +60d` |
+
+- **Entradas:** todos los issues + PRs creados en el periodo.
+- **Salidas (cerrados):** todos los issues y PRs cerrados (**incluye** PRs mergeados y rechazados).
+- **PRs mergeados:** subconjunto de Salidas que corresponde a código realmente aceptado e integrado.
 
 *(Pulsa **Ver fórmulas** dentro de la tarjeta de los 5 pilares para ver la aportación exacta en puntos de cada uno).*
 

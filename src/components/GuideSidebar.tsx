@@ -22,11 +22,41 @@ interface GuideSidebarProps {
 type GuideTab = 'start' | 'metrics' | 'charts';
 
 const PILLARS = [
-  { name: 'Absorción (30d)', weight: '35%', good: '≥ 85%', bad: '< 50%' },
-  { name: 'Carga de PRs', weight: '25%', good: '< 18/1k★', bad: '> 45/1k★' },
-  { name: 'Carga de Issues', weight: '15%', good: '< 35/1k★', bad: '> 85/1k★' },
-  { name: 'Equilibrio PR/I', weight: '15%', good: '≤ 0.5x', bad: '> 1.2x' },
-  { name: 'Frescura (+60d)', weight: '10%', good: '< 30%', bad: '> 60%' },
+  {
+    name: 'Absorción (30d)',
+    weight: '35%',
+    desc: '¿Cierran al mismo ritmo que entran tickets nuevos cada mes?',
+    good: '≥ 85%',
+    bad: '< 50%',
+  },
+  {
+    name: 'Carga de PRs',
+    weight: '25%',
+    desc: 'Volumen de código pendiente de revisar frente al tamaño del repo.',
+    good: '< 18/1k★',
+    bad: '> 45/1k★',
+  },
+  {
+    name: 'Carga de Issues',
+    weight: '15%',
+    desc: 'Bugs y peticiones abiertas reales (separados de los PRs).',
+    good: '< 35/1k★',
+    bad: '> 85/1k★',
+  },
+  {
+    name: 'Equilibrio PR / Issue',
+    weight: '15%',
+    desc: 'Proporción entre PRs e issues abiertos. Muchos PRs frente a issues delatan atasco en revisión/CI.',
+    good: '≤ 0.5x',
+    bad: '> 1.2x',
+  },
+  {
+    name: 'Frescura de cola',
+    weight: '10%',
+    desc: 'Qué parte de la cola sigue viva. Baja cuantos más tickets lleven +60 días abandonados sin actividad.',
+    good: '< 30% +60d',
+    bad: '> 60% +60d',
+  },
 ];
 
 const DIAGNOSES = [
@@ -205,35 +235,33 @@ export function GuideSidebar({
                 </div>
               </div>
 
-              {/* 5 Pillars compact */}
+              {/* 5 Pillars with plain-Spanish meaning */}
               <div>
                 <div className="mb-1.5 flex items-center gap-1.5 text-[11px] font-semibold text-zinc-200">
                   <Activity className="h-3.5 w-3.5 text-emerald-400" />
-                  Los 5 pilares
+                  Los 5 pilares (qué significa cada uno)
                 </div>
-                <div className="overflow-hidden rounded-xl border border-zinc-800/80 bg-zinc-950/60">
-                  <div className="grid grid-cols-[1fr_auto_auto] gap-2 border-b border-zinc-800/80 px-2.5 py-1.5 text-[10px] uppercase tracking-wider text-zinc-500">
-                    <span>Pilar</span>
-                    <span className="text-emerald-400/90">Bien</span>
-                    <span className="text-rose-400/90">Mal</span>
-                  </div>
-                  <div className="divide-y divide-zinc-800/60">
-                    {PILLARS.map((p) => (
-                      <div
-                        key={p.name}
-                        className="grid grid-cols-[1fr_auto_auto] items-center gap-2 px-2.5 py-1.5 text-[11px]"
-                      >
-                        <span className="truncate text-zinc-200">
+                <div className="divide-y divide-zinc-800/70 overflow-hidden rounded-xl border border-zinc-800/80 bg-zinc-950/60">
+                  {PILLARS.map((p) => (
+                    <div key={p.name} className="px-3 py-2.5">
+                      <div className="flex items-center justify-between gap-2 text-[11px]">
+                        <span className="font-medium text-zinc-100">
                           {p.name}{' '}
                           <span className="font-mono text-[10px] text-zinc-500">
                             {p.weight}
                           </span>
                         </span>
-                        <span className="font-mono text-[10px] text-emerald-300">{p.good}</span>
-                        <span className="font-mono text-[10px] text-rose-300">{p.bad}</span>
+                        <span className="shrink-0 font-mono text-[10px]">
+                          <span className="text-emerald-300">{p.good}</span>
+                          <span className="mx-1 text-zinc-600">·</span>
+                          <span className="text-rose-300">{p.bad}</span>
+                        </span>
                       </div>
-                    ))}
-                  </div>
+                      <p className="mt-0.5 text-[11px] leading-snug text-zinc-400">
+                        {p.desc}
+                      </p>
+                    </div>
+                  ))}
                 </div>
                 <p className="mt-1.5 text-[10px] text-zinc-500">
                   Base mínima de <code className="text-zinc-300">100★</code> en repos pequeños.
@@ -260,20 +288,25 @@ export function GuideSidebar({
                 ))}
               </div>
 
-              {/* 3 quick signals */}
-              <div className="rounded-xl border border-zinc-800/70 bg-zinc-950/50 p-3 text-[11px] text-zinc-400 space-y-1">
+              {/* Quick glossary */}
+              <div className="space-y-1.5 rounded-xl border border-zinc-800/70 bg-zinc-950/50 p-3 text-[11px] text-zinc-400">
+                <div className="font-semibold text-zinc-200">Glosario rápido</div>
                 <div>
-                  <strong className="text-zinc-200">Presión pond.:</strong> PRs pesan ×2 (generan
-                  conflictos de merge).
+                  <strong className="text-zinc-200">Entradas / Salidas:</strong> creados vs.
+                  todos los cerrados (Salidas <strong className="text-zinc-300">incluye</strong>{' '}
+                  PRs mergeados y rechazados).
                 </div>
                 <div>
-                  <strong className="text-zinc-200">Balance 30d:</strong>{' '}
-                  <span className="font-mono text-emerald-400">-X</span> limpia cola ·{' '}
-                  <span className="font-mono text-amber-400">+X</span> acumula cola.
+                  <strong className="text-zinc-200">PRs mergeados:</strong> solo los PRs
+                  aceptados e integrados dentro de Salidas.
                 </div>
                 <div>
-                  <strong className="text-zinc-200">Bus Factor:</strong> &gt;70% en top 2 commits
-                  = dependencia alta.
+                  <strong className="text-zinc-200">Presión pond.:</strong> PRs pesan ×2 (el
+                  código sin revisar acumula conflictos).
+                </div>
+                <div>
+                  <strong className="text-zinc-200">Bus Factor:</strong> &gt;70% en top 2
+                  autores = alta dependencia de 1–2 personas.
                 </div>
               </div>
             </div>
