@@ -153,6 +153,23 @@ export interface RepoHistoryBundle {
   isDemo: boolean;
 }
 
+export interface AggregatedHistoryBucket {
+  startMs: number;
+  endMs: number;
+  created: number;
+  closed: number;
+  prsCreated: number;
+  prsClosed: number;
+}
+
+export interface AggregatedHistoryBundle {
+  fullName: string;
+  range: TimeRangeKey;
+  fetchedAt: number;
+  buckets: AggregatedHistoryBucket[];
+  graphqlCost: number;
+}
+
 export interface HealthHistoryPoint {
   timestamp: number;
   label: string;

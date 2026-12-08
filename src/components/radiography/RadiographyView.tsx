@@ -25,6 +25,7 @@ interface RadiographyViewProps {
   analysis: RepoAnalysis | null;
   recentRepos: string[];
   comparedRepoNames: Set<string>;
+  hasToken: boolean;
   onAnalyze: (owner: string, repo: string, forceRefresh?: boolean) => void;
   onLoadDemo: (fullName?: string) => void;
   onOpenTokenModal: () => void;
@@ -35,6 +36,7 @@ export function RadiographyView({
   analysis,
   recentRepos,
   comparedRepoNames,
+  hasToken,
   onAnalyze,
   onLoadDemo,
   onOpenTokenModal,
@@ -329,7 +331,9 @@ export function RadiographyView({
               metadata={analysis.metadata}
               metrics={analysis.metrics}
               isDemo={analysis.isDemo}
+              hasToken={hasToken}
               cachedAt={analysis.cachedAt}
+              onOpenTokenModal={onOpenTokenModal}
             />
           )}
 

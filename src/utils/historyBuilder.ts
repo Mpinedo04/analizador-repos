@@ -1,4 +1,5 @@
 import type {
+  AggregatedHistoryBundle,
   HealthHistoryPoint,
   RepoActivityMetrics,
   RepoHistoryBundle,
@@ -436,4 +437,172 @@ export function buildHealthTimeline(params: {
   }
 
   return points;
+}
+
+/**
+ * Reconstructs 100% full-coverage timeline directly from GitHub GraphQL aggregated
+ * date-range buckets (`created`, `closed`, `prsCreated`, `prsClosed`), even for mega-repos
+ * with 10,000+ monthly tickets. Uses exact backwards PR/Issue conservation anchored to `now`.
+ */
+export function buildTimelineFromAggregatedBuckets(params: {
+  metadata: RepoMetadata;
+  metrics: RepoActivityMetrics;
+  bundle: AggregatedHistoryBundle;
+  now?: number;
+}): HealthHistoryPoint[] {
+  const { metadata, metrics, bundle } = params;
+  const buckets = bundle.buckets;
+  if (buckets.length === 0) return [];
+
+  const now = params.now ?? buckets[buckets.length - 1].endMs;
+  const repoCreatedMs = Number.isFinite(new Date(metadata.createdAt).getTime())
+    ? new Date(metadata.createdAt).getTime()
+    : now - 365 * DAY_MS;
+  const repoSpanMs = Math.max(HOUR_MS, now - repoCreatedMs);
+  const spanMs = Math.max(HOUR_MS, buckets[buckets.length - 1].endMs - buckets[0].startMs);
+
+  // Conservation law walking backwards from exact `now` open counts:
+  // open(start_i) = open(end_i) - created_i + closed_i
+  const openPrsAtEnd: number[] = new Array(buckets.length);
+  const openIssuesAtEnd: number[] = new Array(buckets.length);
+
+  let runningPrs = metrics.openPrs;
+  let runningIssues = metrics.openIssues;
+
+  for (let i = buckets.length - 1; i >= 0; i -= 1) {
+    openPrsAtEnd[i] = runningPrs;
+    openIssuesAtEnd[i] = runningIssues;
+
+    const b = buckets[i];
+    const issuesCreated = Math.max(0, b.created - b.prsCreated);
+    const issuesClosed = Math.max(0, b.closed - b.prsClosed);
+
+    runningPrs = Math.max(0, runningPrs - b.prsCreated + b.prsClosed);
+    runningIssues = Math.max(0, runningIssues - issuesCreated + issuesClosed);
+  }
+
+  const exactNowHealth = calculateHealthScore({
+    stars: metadata.stars,
+    openPrs: metrics.openPrs,
+    openIssues: metrics.openIssues,
+    created30d: metrics.created30d,
+    closed30d: metrics.closed30d,
+    staleOpen60d: metrics.staleOpen60d,
+  });
+
+  const baselineAbsorption = exactNowHealth.derived.absorptionRate30d;
+  const currentStaleRatio =
+    metrics.staleOpen60d / Math.max(1, metrics.openPrs + metrics.openIssues);
+  const repoAgeNowDays = Math.max(1, (now - repoCreatedMs) / DAY_MS);
+
+  return buckets.map((b, i) => {
+    const isFinal = i === buckets.length - 1;
+    const t = b.endMs;
+
+    if (isFinal) {
+      return {
+        timestamp: t,
+        label: spanMs > 2 * DAY_MS ? 'Hoy' : formatAdaptivePointLabel(t, spanMs),
+        fullDateLabel: formatFullDateLabel(t, spanMs),
+        globalScore: exactNowHealth.globalScore,
+        scoreAbsorcion: exactNowHealth.pillars.scoreAbsorcion,
+        scorePRs: exactNowHealth.pillars.scorePRs,
+        scoreIssues: exactNowHealth.pillars.scoreIssues,
+        scoreEquilibrio: exactNowHealth.pillars.scoreEquilibrio,
+        scoreFrescura: exactNowHealth.pillars.scoreFrescura,
+        openPrs: metrics.openPrs,
+        openIssues: metrics.openIssues,
+        createdInBucket: b.created,
+        closedInBucket: b.closed,
+        staleOpen60d: metrics.staleOpen60d,
+        absorptionRate: exactNowHealth.derived.absorptionRate30d,
+        prIssueRatio: exactNowHealth.derived.prIssueRatio,
+        weightedPressure1k: exactNowHealth.derived.weightedPressure1k,
+        isOutsideCoverage: false,
+      };
+    }
+
+    // Rolling absorption over up to 3 trailing buckets (smooths bucket-level variance while
+    // reflecting genuine trend shifts; for short 24h/3d spans blends gently with 30d baseline)
+    const lookbackStart = Math.max(0, i - 2);
+    let winCreated = 0;
+    let winClosed = 0;
+    for (let j = lookbackStart; j <= i; j += 1) {
+      winCreated += buckets[j].created;
+      winClosed += buckets[j].closed;
+    }
+
+    const winDurationMs = b.endMs - buckets[lookbackStart].startMs;
+    const rawRate =
+      winCreated > 0
+        ? (winClosed / winCreated) * 100
+        : winClosed > 0
+          ? 100
+          : baselineAbsorption;
+
+    const spanConfidence = clamp(winDurationMs / (4 * DAY_MS), 0.25, 1);
+    const volConfidence = clamp((winCreated + winClosed) / 10, 0, 1);
+    const weight =
+      bundle.range === '24h' || bundle.range === '3d'
+        ? spanConfidence * volConfidence * 0.55
+        : volConfidence;
+
+    const absorptionAtT = rawRate * weight + baselineAbsorption * (1 - weight);
+
+    const openPrsAtT = openPrsAtEnd[i];
+    const openIssuesAtT = openIssuesAtEnd[i];
+    const totalOpenAtT = openPrsAtT + openIssuesAtT;
+
+    const ageAtTDays = (t - repoCreatedMs) / DAY_MS;
+    let staleOpenAtT = 0;
+    if (ageAtTDays >= 60 && metrics.staleOpen60d > 0) {
+      // Scale smoothly from 0 at day 60 toward the real observed stale proportion at `now`
+      const maturityOver60 =
+        repoAgeNowDays > 60
+          ? clamp((ageAtTDays - 60) / Math.max(1, repoAgeNowDays - 60), 0.1, 1)
+          : 1;
+      staleOpenAtT = clamp(
+        Math.round(totalOpenAtT * currentStaleRatio * maturityOver60),
+        0,
+        totalOpenAtT
+      );
+    }
+
+    const lifeProgress = clamp((t - repoCreatedMs) / repoSpanMs, 0, 1);
+    const starsAtT =
+      bundle.range === 'all'
+        ? Math.max(1, Math.round(metadata.stars * Math.pow(Math.max(0.05, lifeProgress), 1.1)))
+        : metadata.stars;
+
+    const healthAtT = calculateHealthScore({
+      stars: starsAtT,
+      openPrs: openPrsAtT,
+      openIssues: openIssuesAtT,
+      created30d: 100,
+      closed30d: Math.round(absorptionAtT),
+      staleOpen60d: staleOpenAtT,
+      absorptionRateOverride: absorptionAtT,
+    });
+
+    return {
+      timestamp: t,
+      label: formatAdaptivePointLabel(t, spanMs),
+      fullDateLabel: formatFullDateLabel(t, spanMs),
+      globalScore: healthAtT.globalScore,
+      scoreAbsorcion: healthAtT.pillars.scoreAbsorcion,
+      scorePRs: healthAtT.pillars.scorePRs,
+      scoreIssues: healthAtT.pillars.scoreIssues,
+      scoreEquilibrio: healthAtT.pillars.scoreEquilibrio,
+      scoreFrescura: healthAtT.pillars.scoreFrescura,
+      openPrs: openPrsAtT,
+      openIssues: openIssuesAtT,
+      createdInBucket: b.created,
+      closedInBucket: b.closed,
+      staleOpen60d: staleOpenAtT,
+      absorptionRate: healthAtT.derived.absorptionRate30d,
+      prIssueRatio: healthAtT.derived.prIssueRatio,
+      weightedPressure1k: healthAtT.derived.weightedPressure1k,
+      isOutsideCoverage: false,
+    };
+  });
 }

@@ -1,13 +1,16 @@
 import type {
+  AggregatedHistoryBundle,
   RepoActivityMetrics,
   RepoHistoryBundle,
   RepoMetadata,
+  TimeRangeKey,
   Watchlist,
 } from '../types/github';
 
 const TOKEN_KEY = 'repopulse_github_token';
 const CACHE_PREFIX = 'repopulse_repo_cache_v1:';
 const HISTORY_CACHE_PREFIX = 'repopulse_history_cache_v2:';
+const GQL_HISTORY_CACHE_PREFIX = 'repopulse_gql_history_v1:';
 const WATCHLISTS_KEY = 'repopulse_watchlists_v1';
 const RECENT_REPOS_KEY = 'repopulse_recent_repos_v1';
 
@@ -191,20 +194,68 @@ export function setCachedHistory(bundle: RepoHistoryBundle): void {
 
 export function clearHistoryCache(fullName?: string): void {
   try {
+    const prefixes = [HISTORY_CACHE_PREFIX, GQL_HISTORY_CACHE_PREFIX];
     if (fullName) {
-      localStorage.removeItem(`${HISTORY_CACHE_PREFIX}${fullName.toLowerCase()}`);
+      const lower = fullName.toLowerCase();
+      localStorage.removeItem(`${HISTORY_CACHE_PREFIX}${lower}`);
+      const keysToRemove: string[] = [];
+      for (let i = 0; i < localStorage.length; i += 1) {
+        const k = localStorage.key(i);
+        if (k && k.startsWith(`${GQL_HISTORY_CACHE_PREFIX}${lower}:`)) {
+          keysToRemove.push(k);
+        }
+      }
+      keysToRemove.forEach((k) => localStorage.removeItem(k));
       return;
     }
     const keysToRemove: string[] = [];
     for (let i = 0; i < localStorage.length; i += 1) {
       const k = localStorage.key(i);
-      if (k && k.startsWith(HISTORY_CACHE_PREFIX)) {
+      if (k && prefixes.some((p) => k.startsWith(p))) {
         keysToRemove.push(k);
       }
     }
     keysToRemove.forEach((k) => localStorage.removeItem(k));
   } catch {
     // Ignore
+  }
+}
+
+export function getCachedAggregatedHistory(
+  fullName: string,
+  range: TimeRangeKey
+): AggregatedHistoryBundle | null {
+  try {
+    const key = `${GQL_HISTORY_CACHE_PREFIX}${fullName.toLowerCase()}:${range}`;
+    const raw = localStorage.getItem(key);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as AggregatedHistoryBundle;
+    if (!parsed || typeof parsed.fetchedAt !== 'number' || !Array.isArray(parsed.buckets)) {
+      localStorage.removeItem(key);
+      return null;
+    }
+    if (Date.now() - parsed.fetchedAt > CACHE_TTL_MS) {
+      localStorage.removeItem(key);
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+export function setCachedAggregatedHistory(bundle: AggregatedHistoryBundle): void {
+  try {
+    const key = `${GQL_HISTORY_CACHE_PREFIX}${bundle.fullName.toLowerCase()}:${bundle.range}`;
+    localStorage.setItem(key, JSON.stringify(bundle));
+  } catch {
+    pruneExpiredCache();
+    try {
+      const key = `${GQL_HISTORY_CACHE_PREFIX}${bundle.fullName.toLowerCase()}:${bundle.range}`;
+      localStorage.setItem(key, JSON.stringify(bundle));
+    } catch {
+      // Ignore if quota full
+    }
   }
 }
 

@@ -502,6 +502,7 @@ export default function App() {
                 analysis={radiographyAnalysis}
                 recentRepos={recentRepos}
                 comparedRepoNames={comparedRepoNames}
+                hasToken={Boolean(storedToken)}
                 onAnalyze={handleAnalyzeSingle}
                 onLoadDemo={handleLoadDemoSingle}
                 onOpenTokenModal={() => setTokenModalOpen(true)}

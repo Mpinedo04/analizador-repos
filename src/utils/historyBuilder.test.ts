@@ -3,6 +3,7 @@ import type { RepoActivityMetrics, RepoHistoryBundle, RepoMetadata } from '../ty
 import { calculateHealthScore } from './healthScore';
 import {
   buildHealthTimeline,
+  buildTimelineFromAggregatedBuckets,
   formatAdaptivePointLabel,
   generateDemoHistoryBundle,
 } from './historyBuilder';
@@ -237,5 +238,50 @@ describe('buildHealthTimeline', () => {
     // With 15 points over 28 days, labels must be distinct dates (not "nov 25" repeated 11x)
     expect(uniqueLabels.size).toBeGreaterThanOrEqual(10);
     expect(formatAdaptivePointLabel(NOW, 25 * DAY_MS)).toMatch(/\d{1,2}/);
+  });
+
+  it('reconstructs 100% coverage monthly bars & exact PR/Issue conservation from GraphQL buckets', () => {
+    const bundle = {
+      fullName: 'storytold/photocraft',
+      range: '30d' as const,
+      fetchedAt: NOW,
+      graphqlCost: 2,
+      buckets: Array.from({ length: 10 }, (_, i) => ({
+        startMs: NOW - (10 - i) * 3 * DAY_MS,
+        endMs: NOW - (9 - i) * 3 * DAY_MS,
+        created: 900 + i * 20,
+        closed: 700 + i * 15,
+        prsCreated: 300,
+        prsClosed: 250,
+      })),
+    };
+
+    const megaMetrics: RepoActivityMetrics = {
+      ...SAMPLE_METRICS,
+      openPrs: 2000,
+      openIssues: 5000,
+      created30d: 9900,
+      closed30d: 7675,
+      staleOpen60d: 400,
+    };
+
+    const points = buildTimelineFromAggregatedBuckets({
+      metadata: { ...SAMPLE_META, stars: 83_000 },
+      metrics: megaMetrics,
+      bundle,
+      now: NOW,
+    });
+
+    expect(points).toHaveLength(10);
+    // Every single bucket across the full month has 100% real coverage & exact bar counts
+    for (let i = 0; i < points.length; i += 1) {
+      expect(points[i].isOutsideCoverage).toBe(false);
+      expect(points[i].createdInBucket).toBe(bundle.buckets[i].created);
+      expect(points[i].closedInBucket).toBe(bundle.buckets[i].closed);
+    }
+
+    // Backwards PR conservation: each bucket had +50 net PRs (300 - 250), so 9 steps earlier = 2000 - 450 = 1550
+    expect(points[points.length - 1].openPrs).toBe(2000);
+    expect(points[0].openPrs).toBe(2000 - 9 * 50);
   });
 });

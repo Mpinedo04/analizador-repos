@@ -2,9 +2,11 @@ import {
   CalendarClock,
   History,
   Info,
+  KeyRound,
   Loader2,
   TrendingDown,
   TrendingUp,
+  Zap,
 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import {
@@ -21,22 +23,33 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import { fetchRepoHistoryEvents } from '../../services/githubApi';
+import {
+  fetchAggregatedHistoryGraphQL,
+  fetchRepoHistoryEvents,
+} from '../../services/githubApi';
 import type {
+  AggregatedHistoryBundle,
   HealthHistoryPoint,
   RepoActivityMetrics,
   RepoHistoryBundle,
   RepoMetadata,
   TimeRangeKey,
 } from '../../types/github';
-import { buildHealthTimeline, generateDemoHistoryBundle } from '../../utils/historyBuilder';
+import { formatCompactNumber } from '../../utils/format';
+import {
+  buildHealthTimeline,
+  buildTimelineFromAggregatedBuckets,
+  generateDemoHistoryBundle,
+} from '../../utils/historyBuilder';
 import { InfoTooltip } from '../Tooltip';
 
 interface HealthHistoryChartProps {
   metadata: RepoMetadata;
   metrics: RepoActivityMetrics;
   isDemo: boolean;
+  hasToken: boolean;
   cachedAt: number | null;
+  onOpenTokenModal: () => void;
 }
 
 type ChartSeriesMode = 'scores' | 'volumes' | 'flow';
@@ -219,7 +232,9 @@ export function HealthHistoryChart({
   metadata,
   metrics,
   isDemo,
+  hasToken,
   cachedAt,
+  onOpenTokenModal,
 }: HealthHistoryChartProps) {
   const [range, setRange] = useState<TimeRangeKey>('30d');
   const [seriesMode, setSeriesMode] = useState<ChartSeriesMode>('scores');
@@ -231,6 +246,7 @@ export function HealthHistoryChart({
   );
 
   const [history, setHistory] = useState<RepoHistoryBundle | null>(null);
+  const [gqlHistory, setGqlHistory] = useState<AggregatedHistoryBundle | null>(null);
   const [loadingHistory, setLoadingHistory] = useState(false);
   const [expandingHistory, setExpandingHistory] = useState(false);
   const [historyNote, setHistoryNote] = useState<string | null>(null);
@@ -269,9 +285,16 @@ export function HealthHistoryChart({
     return `Cobertura real exacta desde el ${sinceLabel} (${bundle.sampledCount} eventos deduplicados)`;
   };
 
+  const buildGqlNote = (bundle: AggregatedHistoryBundle) => {
+    const totalIn = bundle.buckets.reduce((acc, b) => acc + b.created, 0);
+    const totalOut = bundle.buckets.reduce((acc, b) => acc + b.closed, 0);
+    return `GraphQL exacto · 100% cobertura (${formatCompactNumber(totalIn)} entradas / ${formatCompactNumber(totalOut)} salidas · coste ${bundle.graphqlCost} pts)`;
+  };
+
   useEffect(() => {
     if (isDemo) {
       const demoBundle = generateDemoHistoryBundle(metadata, metrics);
+      setGqlHistory(null);
       setHistory(demoBundle);
       setLoadingHistory(false);
       setHistoryNote(buildNote(demoBundle));
@@ -282,29 +305,56 @@ export function HealthHistoryChart({
     setLoadingHistory(true);
     setHistoryNote(null);
 
-    fetchRepoHistoryEvents(metadata.owner, metadata.name, {
-      signal: controller.signal,
-    })
-      .then((bundle) => {
+    const load = async () => {
+      // With a GitHub Token, use GraphQL aggregated search (~2 pts / 5,000 GraphQL pts/h)
+      // for instant 100% period coverage even on mega-repos with 10,000+ tickets/month!
+      if (hasToken) {
+        try {
+          const gqlBundle = await fetchAggregatedHistoryGraphQL(
+            metadata.owner,
+            metadata.name,
+            range,
+            metadata.createdAt,
+            { signal: controller.signal }
+          );
+          if (controller.signal.aborted) return;
+          setGqlHistory(gqlBundle);
+          setHistory(null);
+          setHistoryNote(buildGqlNote(gqlBundle));
+          return;
+        } catch (err) {
+          if ((err as Error)?.name === 'AbortError') return;
+          // Gracefully fall back to REST if GraphQL rejects the token
+          setGqlHistory(null);
+        }
+      } else {
+        setGqlHistory(null);
+      }
+
+      try {
+        const bundle = await fetchRepoHistoryEvents(metadata.owner, metadata.name, {
+          signal: controller.signal,
+        });
         if (controller.signal.aborted) return;
         setHistory(bundle);
         setHistoryNote(buildNote(bundle));
-      })
-      .catch((err) => {
+      } catch (err) {
         if ((err as Error)?.name === 'AbortError') return;
         setHistory(null);
         setHistoryNote('Sin histórico de eventos (límite de API); mostrando referencia actual');
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) {
-          setLoadingHistory(false);
-        }
-      });
+      }
+    };
+
+    void load().finally(() => {
+      if (!controller.signal.aborted) {
+        setLoadingHistory(false);
+      }
+    });
 
     return () => {
       controller.abort();
     };
-  }, [metadata, metrics, isDemo, cachedAt]);
+  }, [metadata, metrics, isDemo, hasToken, range, cachedAt]);
 
   const handleExpandHistory = async () => {
     if (isDemo || expandingHistory || !history) return;
@@ -324,16 +374,21 @@ export function HealthHistoryChart({
     }
   };
 
-  const timeline = useMemo(
-    () =>
-      buildHealthTimeline({
+  const timeline = useMemo(() => {
+    if (gqlHistory && gqlHistory.range === range) {
+      return buildTimelineFromAggregatedBuckets({
         metadata,
         metrics,
-        history,
-        range,
-      }),
-    [metadata, metrics, history, range]
-  );
+        bundle: gqlHistory,
+      });
+    }
+    return buildHealthTimeline({
+      metadata,
+      metrics,
+      history,
+      range,
+    });
+  }, [metadata, metrics, gqlHistory, history, range]);
 
   const currentSeriesList = seriesMode === 'scores' ? SCORE_SERIES : VOLUME_SERIES;
   const activeSet = seriesMode === 'scores' ? activeScoreKeys : activeVolumeKeys;
@@ -467,13 +522,20 @@ export function HealthHistoryChart({
             {loadingHistory ? (
               <span className="inline-flex items-center gap-1.5 text-indigo-300">
                 <Loader2 className="h-3 w-3 animate-spin" />
-                Cargando historial balanceado de eventos desde GitHub...
+                {hasToken
+                  ? 'Consultando tramos exactos vía GitHub GraphQL...'
+                  : 'Cargando historial balanceado de eventos desde GitHub...'}
               </span>
             ) : (
-              <span>{historyNote ?? 'Evolución temporal de métricas'}</span>
+              <span className="inline-flex items-center gap-1.5">
+                {gqlHistory && (
+                  <Zap className="h-3 w-3 shrink-0 text-emerald-400" />
+                )}
+                <span>{historyNote ?? 'Evolución temporal de métricas'}</span>
+              </span>
             )}
 
-            {canExpandHistory && !loadingHistory && (
+            {canExpandHistory && !gqlHistory && !loadingHistory && (
               <button
                 type="button"
                 onClick={handleExpandHistory}
@@ -486,6 +548,17 @@ export function HealthHistoryChart({
                   <History className="h-3 w-3" />
                 )}
                 Ampliar historial
+              </button>
+            )}
+
+            {!hasToken && !isDemo && history?.truncated && !loadingHistory && (
+              <button
+                type="button"
+                onClick={onOpenTokenModal}
+                className="inline-flex items-center gap-1 rounded-md border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[11px] font-medium text-emerald-300 transition-colors hover:bg-emerald-500/20"
+              >
+                <KeyRound className="h-3 w-3" />
+                Usar Token (100% GraphQL)
               </button>
             )}
           </div>
