@@ -540,6 +540,7 @@ export default function App() {
 
         <GuideSidebar
           isOpen={guideOpen}
+          hasToken={Boolean(storedToken)}
           onClose={handleToggleGuide}
           onOpenTokenModal={() => setTokenModalOpen(true)}
         />

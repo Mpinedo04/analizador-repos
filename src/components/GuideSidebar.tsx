@@ -1,72 +1,75 @@
 import {
   Activity,
+  BarChart3,
   BookOpen,
-  Gauge,
+  CheckCircle2,
   KeyRound,
   Radar,
   SlidersHorizontal,
   Sparkles,
-  Users,
   X,
+  Zap,
 } from 'lucide-react';
+import { useState } from 'react';
 
 interface GuideSidebarProps {
   isOpen: boolean;
+  hasToken: boolean;
   onClose: () => void;
   onOpenTokenModal: () => void;
 }
 
-const PILLAR_GUIDE = [
+type GuideTab = 'start' | 'metrics' | 'charts';
+
+const PILLARS = [
   { name: 'Absorción (30d)', weight: '35%', good: '≥ 85%', bad: '< 50%' },
-  { name: 'Carga de PRs', weight: '25%', good: '< 18 / 1k★', bad: '> 45 / 1k★' },
-  { name: 'Carga de Issues', weight: '15%', good: '< 35 / 1k★', bad: '> 85 / 1k★' },
-  { name: 'Equilibrio PR/Issue', weight: '15%', good: '≤ 0.5x', bad: '> 1.2x' },
-  { name: 'Frescura (+60d)', weight: '10%', good: '< 30% est.', bad: '> 60% est.' },
+  { name: 'Carga de PRs', weight: '25%', good: '< 18/1k★', bad: '> 45/1k★' },
+  { name: 'Carga de Issues', weight: '15%', good: '< 35/1k★', bad: '> 85/1k★' },
+  { name: 'Equilibrio PR/I', weight: '15%', good: '≤ 0.5x', bad: '> 1.2x' },
+  { name: 'Frescura (+60d)', weight: '10%', good: '< 30%', bad: '> 60%' },
 ];
 
-const DIAGNOSIS_GUIDE = [
+const DIAGNOSES = [
   {
     label: 'Saludable y ágil',
-    rule: 'Nota ≥ 75',
-    desc: 'Ritmo de cierre sano y colas bajo control.',
+    hint: 'Nota ≥ 75 · Colas bajo control',
     style: 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300',
   },
   {
     label: 'Activo pero congestionado',
-    rule: 'Nota 50–74',
-    desc: 'Hay actividad, pero los tickets entran algo más rápido de lo que salen.',
+    hint: 'Nota 50–74 · Entra algo más de lo que sale',
     style: 'border-amber-500/30 bg-amber-500/10 text-amber-300',
   },
   {
     label: 'Cuello de botella en revisión / CI',
-    rule: 'Ratio > 1.2 y > 50 PRs',
-    desc: 'Contribuciones atascadas esperando revisión o CI.',
+    hint: 'Ratio > 1.2x y > 50 PRs · Código esperando revisión',
     style: 'border-rose-500/30 bg-rose-500/10 text-rose-300',
   },
   {
     label: 'Estancado / Deuda acumulada',
-    rule: '+60d > 60% y abs. < 40%',
-    desc: 'Cola vieja sin respuesta y muy pocos cierres mensuales.',
+    hint: '+60d > 60% y absorción < 40%',
     style: 'border-rose-500/30 bg-rose-500/10 text-rose-300',
   },
   {
     label: 'Saturado',
-    rule: 'Nota < 50',
-    desc: 'Alta presión de cola frente a la capacidad de cierre actual.',
+    hint: 'Nota < 50 · Alta presión frente a cierres',
     style: 'border-rose-500/30 bg-rose-500/10 text-rose-300',
   },
 ];
 
 export function GuideSidebar({
   isOpen,
+  hasToken,
   onClose,
   onOpenTokenModal,
 }: GuideSidebarProps) {
+  const [tab, setTab] = useState<GuideTab>('start');
+
   if (!isOpen) return null;
 
   return (
     <>
-      {/* Mobile subtle backdrop (desktop stays unblocked so user interacts freely) */}
+      {/* Mobile backdrop (desktop stays docked and unblocked) */}
       <div
         onClick={onClose}
         className="fixed inset-0 z-40 bg-black/50 backdrop-blur-[1px] lg:hidden"
@@ -75,9 +78,9 @@ export function GuideSidebar({
 
       <aside
         aria-label="Guía rápida de RepoPulse"
-        className="fixed bottom-0 right-0 top-[57px] z-50 flex w-[90vw] max-w-[360px] flex-col border-l border-zinc-800/90 bg-[#0d0d10]/95 backdrop-blur-md lg:sticky lg:top-[57px] lg:z-30 lg:h-[calc(100vh-57px)] lg:w-[340px] lg:max-w-none lg:shrink-0 xl:w-[370px]"
+        className="fixed bottom-0 right-0 top-[57px] z-50 flex w-[90vw] max-w-[350px] flex-col border-l border-zinc-800/90 bg-[#0d0d10]/95 backdrop-blur-md lg:sticky lg:top-[57px] lg:z-30 lg:h-[calc(100vh-57px)] lg:w-[330px] lg:max-w-none lg:shrink-0 xl:w-[356px]"
       >
-        {/* Panel Header */}
+        {/* Header */}
         <div className="flex items-center justify-between border-b border-zinc-800/80 px-4 py-3">
           <div className="flex items-center gap-2">
             <BookOpen className="h-4 w-4 text-indigo-400" />
@@ -95,189 +98,271 @@ export function GuideSidebar({
           </button>
         </div>
 
-        {/* Scrollable Content */}
-        <div className="flex-1 space-y-5 overflow-y-auto px-4 py-4 text-xs leading-relaxed text-zinc-300">
-          {/* 1. Cómo usar */}
-          <section className="space-y-2">
-            <h3 className="flex items-center gap-1.5 text-xs font-semibold text-zinc-100">
-              <Radar className="h-3.5 w-3.5 text-indigo-400" />
-              1. Cómo usar la app
-            </h3>
-            <ul className="space-y-1.5 text-zinc-400">
-              <li>
-                <strong className="text-zinc-200">Datos reales vs. Demo:</strong> pega una URL
-                o <code className="text-zinc-200">owner/repo</code> y pulsa{' '}
-                <strong className="text-zinc-200">Analizar</strong> (o un preset). Solo usa
-                datos ficticios si pulsas{' '}
-                <span className="inline-flex items-center gap-0.5 text-indigo-300">
-                  <Sparkles className="h-3 w-3" />
-                  Demo
-                </span>
-                .
-              </li>
-              <li>
-                <strong className="text-zinc-200">Radiografía:</strong> análisis individual,{' '}
-                <strong className="text-zinc-200">gráfica de líneas temporal</strong> (24h,
-                3d, 1 sem, 1 mes o desde creación con líneas activables) y{' '}
-                <span className="inline-flex items-center gap-0.5 text-zinc-200">
-                  <SlidersHorizontal className="h-3 w-3 text-indigo-400" />
-                  Simulador What-If
-                </span>
-                .
-              </li>
-              <li>
-                <strong className="text-zinc-200">Comparador &amp; Org:</strong> compara varios
-                repos o escanea una org (ej. <code className="text-zinc-200">storytold</code>),
-                cambia métricas en la gráfica y guarda tus listas.
-              </li>
-            </ul>
-          </section>
+        {/* Clean 3-tab Switcher */}
+        <div className="border-b border-zinc-800/80 px-3 py-2.5">
+          <div className="grid grid-cols-3 gap-1 rounded-xl border border-zinc-800/80 bg-zinc-950/80 p-1 text-[11px] font-medium">
+            <button
+              type="button"
+              onClick={() => setTab('start')}
+              className={`rounded-lg py-1.5 transition-colors ${
+                tab === 'start'
+                  ? 'bg-zinc-800 text-zinc-100 shadow-sm'
+                  : 'text-zinc-400 hover:text-zinc-200'
+              }`}
+            >
+              Usar
+            </button>
+            <button
+              type="button"
+              onClick={() => setTab('metrics')}
+              className={`rounded-lg py-1.5 transition-colors ${
+                tab === 'metrics'
+                  ? 'bg-zinc-800 text-zinc-100 shadow-sm'
+                  : 'text-zinc-400 hover:text-zinc-200'
+              }`}
+            >
+              Métricas
+            </button>
+            <button
+              type="button"
+              onClick={() => setTab('charts')}
+              className={`rounded-lg py-1.5 transition-colors ${
+                tab === 'charts'
+                  ? 'bg-zinc-800 text-zinc-100 shadow-sm'
+                  : 'text-zinc-400 hover:text-zinc-200'
+              }`}
+            >
+              Gráfica y API
+            </button>
+          </div>
+        </div>
 
-          <div className="h-px bg-zinc-800/80" />
+        {/* Tab Body */}
+        <div className="flex-1 overflow-y-auto px-4 py-4 text-xs leading-relaxed text-zinc-300">
+          {tab === 'start' && (
+            <div className="space-y-3.5">
+              <div className="rounded-xl border border-zinc-800/80 bg-zinc-950/60 p-3.5">
+                <div className="flex items-center gap-2 font-semibold text-zinc-100">
+                  <span className="flex h-5 w-5 items-center justify-center rounded-md bg-indigo-500/20 font-mono text-[11px] text-indigo-300">
+                    1
+                  </span>
+                  <Radar className="h-3.5 w-3.5 text-indigo-400" />
+                  <span>Analiza cualquier repo</span>
+                </div>
+                <p className="mt-2 text-[11px] text-zinc-400">
+                  Pega una URL de GitHub o escribe{' '}
+                  <code className="text-zinc-200">owner/repo</code>. Los últimos que mires
+                  quedan en <strong className="text-zinc-200">Recientes</strong> y en la URL.
+                </p>
+                <p className="mt-1.5 text-[11px] text-zinc-500">
+                  <Sparkles className="mr-1 inline h-3 w-3 text-indigo-400" />
+                  Solo usa datos ficticios si pulsas <strong className="text-zinc-300">Demo</strong>.
+                </p>
+              </div>
 
-          {/* 2. Los 5 Pilares */}
-          <section className="space-y-2.5">
-            <div className="flex items-center justify-between">
-              <h3 className="flex items-center gap-1.5 text-xs font-semibold text-zinc-100">
-                <Activity className="h-3.5 w-3.5 text-emerald-400" />
-                2. Índice de Salud (0–100)
-              </h3>
-              <div className="flex items-center gap-1.5 text-[10px] text-zinc-400">
-                <span className="text-emerald-400">≥70</span>·
-                <span className="text-amber-400">40-69</span>·
-                <span className="text-rose-400">&lt;40</span>
+              <div className="rounded-xl border border-zinc-800/80 bg-zinc-950/60 p-3.5">
+                <div className="flex items-center gap-2 font-semibold text-zinc-100">
+                  <span className="flex h-5 w-5 items-center justify-center rounded-md bg-emerald-500/20 font-mono text-[11px] text-emerald-300">
+                    2
+                  </span>
+                  <SlidersHorizontal className="h-3.5 w-3.5 text-emerald-400" />
+                  <span>Detecta el freno y simula</span>
+                </div>
+                <p className="mt-2 text-[11px] text-zinc-400">
+                  Las 3 tarjetas bajo el veredicto te dicen al instante qué va bien y qué resta
+                  más puntos. Pulsa{' '}
+                  <strong className="text-indigo-300">Probar mejora en What-If</strong> para
+                  ver cuántos puntos subiría el repo.
+                </p>
+              </div>
+
+              <div className="rounded-xl border border-zinc-800/80 bg-zinc-950/60 p-3.5">
+                <div className="flex items-center gap-2 font-semibold text-zinc-100">
+                  <span className="flex h-5 w-5 items-center justify-center rounded-md bg-sky-500/20 font-mono text-[11px] text-sky-300">
+                    3
+                  </span>
+                  <BarChart3 className="h-3.5 w-3.5 text-sky-400" />
+                  <span>Compara organizaciones</span>
+                </div>
+                <p className="mt-2 text-[11px] text-zinc-400">
+                  En <strong className="text-zinc-200">Comparador &amp; Org</strong> puedes
+                  escanear una org entera, ver el resumen ejecutivo arriba, ordenar por cualquier
+                  métrica y guardar listas.
+                </p>
               </div>
             </div>
+          )}
 
-            <div className="overflow-hidden rounded-xl border border-zinc-800/80 bg-zinc-950/60">
-              <div className="grid grid-cols-[1fr_auto_auto] gap-2 border-b border-zinc-800/80 px-2.5 py-1.5 text-[10px] font-medium uppercase tracking-wider text-zinc-500">
-                <span>Pilar</span>
-                <span className="text-right text-emerald-400/90">Bien</span>
-                <span className="text-right text-rose-400/90">Mal</span>
+          {tab === 'metrics' && (
+            <div className="space-y-4">
+              {/* Traffic light */}
+              <div className="flex items-center justify-between rounded-xl border border-zinc-800/80 bg-zinc-950/60 px-3 py-2 text-[11px]">
+                <span className="font-medium text-zinc-400">Nota 0–100:</span>
+                <div className="flex items-center gap-2 font-mono">
+                  <span className="text-emerald-400">≥70 bien</span>
+                  <span className="text-amber-400">40–69 ojo</span>
+                  <span className="text-rose-400">&lt;40 mal</span>
+                </div>
               </div>
-              <div className="divide-y divide-zinc-800/60">
-                {PILLAR_GUIDE.map((p) => (
-                  <div
-                    key={p.name}
-                    className="grid grid-cols-[1fr_auto_auto] items-center gap-2 px-2.5 py-1.5 text-[11px]"
-                  >
-                    <div className="min-w-0 truncate text-zinc-200">
-                      {p.name}{' '}
-                      <span className="font-mono text-[10px] text-zinc-500">{p.weight}</span>
-                    </div>
-                    <span className="font-mono text-[10px] text-emerald-300">{p.good}</span>
-                    <span className="font-mono text-[10px] text-rose-300">{p.bad}</span>
+
+              {/* 5 Pillars compact */}
+              <div>
+                <div className="mb-1.5 flex items-center gap-1.5 text-[11px] font-semibold text-zinc-200">
+                  <Activity className="h-3.5 w-3.5 text-emerald-400" />
+                  Los 5 pilares
+                </div>
+                <div className="overflow-hidden rounded-xl border border-zinc-800/80 bg-zinc-950/60">
+                  <div className="grid grid-cols-[1fr_auto_auto] gap-2 border-b border-zinc-800/80 px-2.5 py-1.5 text-[10px] uppercase tracking-wider text-zinc-500">
+                    <span>Pilar</span>
+                    <span className="text-emerald-400/90">Bien</span>
+                    <span className="text-rose-400/90">Mal</span>
                   </div>
-                ))}
+                  <div className="divide-y divide-zinc-800/60">
+                    {PILLARS.map((p) => (
+                      <div
+                        key={p.name}
+                        className="grid grid-cols-[1fr_auto_auto] items-center gap-2 px-2.5 py-1.5 text-[11px]"
+                      >
+                        <span className="truncate text-zinc-200">
+                          {p.name}{' '}
+                          <span className="font-mono text-[10px] text-zinc-500">
+                            {p.weight}
+                          </span>
+                        </span>
+                        <span className="font-mono text-[10px] text-emerald-300">{p.good}</span>
+                        <span className="font-mono text-[10px] text-rose-300">{p.bad}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+                <p className="mt-1.5 text-[10px] text-zinc-500">
+                  Base mínima de <code className="text-zinc-300">100★</code> en repos pequeños.
+                  Pulsa <strong className="text-zinc-300">Ver fórmulas</strong> en la app para
+                  ver el cálculo exacto.
+                </p>
               </div>
-            </div>
-            <p className="text-[11px] text-zinc-500">
-              En repos pequeños (&lt;100★) se usa una base mínima de <code className="text-zinc-300">100★</code> para evitar distorsiones.
-            </p>
-          </section>
 
-          <div className="h-px bg-zinc-800/80" />
-
-          {/* 3. Diagnósticos */}
-          <section className="space-y-2.5">
-            <h3 className="text-xs font-semibold text-zinc-100">
-              3. Cómo leer los diagnósticos
-            </h3>
-            <div className="space-y-2">
-              {DIAGNOSIS_GUIDE.map((d) => (
-                <div
-                  key={d.label}
-                  className="rounded-xl border border-zinc-800/70 bg-zinc-950/50 p-2.5"
-                >
-                  <div className="flex flex-wrap items-center justify-between gap-1.5">
+              {/* Diagnoses compact */}
+              <div className="space-y-1.5">
+                <div className="text-[11px] font-semibold text-zinc-200">Diagnósticos</div>
+                {DIAGNOSES.map((d) => (
+                  <div
+                    key={d.label}
+                    className="rounded-lg border border-zinc-800/70 bg-zinc-950/40 px-2.5 py-2"
+                  >
                     <span
-                      className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${d.style}`}
+                      className={`inline-block rounded-full border px-2 py-0.5 text-[10px] font-semibold ${d.style}`}
                     >
                       {d.label}
                     </span>
-                    <span className="font-mono text-[10px] text-zinc-500">{d.rule}</span>
+                    <p className="mt-1 text-[11px] text-zinc-400">{d.hint}</p>
                   </div>
-                  <p className="mt-1.5 text-[11px] text-zinc-400">{d.desc}</p>
+                ))}
+              </div>
+
+              {/* 3 quick signals */}
+              <div className="rounded-xl border border-zinc-800/70 bg-zinc-950/50 p-3 text-[11px] text-zinc-400 space-y-1">
+                <div>
+                  <strong className="text-zinc-200">Presión pond.:</strong> PRs pesan ×2 (generan
+                  conflictos de merge).
                 </div>
-              ))}
+                <div>
+                  <strong className="text-zinc-200">Balance 30d:</strong>{' '}
+                  <span className="font-mono text-emerald-400">-X</span> limpia cola ·{' '}
+                  <span className="font-mono text-amber-400">+X</span> acumula cola.
+                </div>
+                <div>
+                  <strong className="text-zinc-200">Bus Factor:</strong> &gt;70% en top 2 commits
+                  = dependencia alta.
+                </div>
+              </div>
             </div>
-          </section>
+          )}
 
-          <div className="h-px bg-zinc-800/80" />
+          {tab === 'charts' && (
+            <div className="space-y-4">
+              {/* Token & GraphQL status */}
+              <div
+                className={`rounded-xl border p-3.5 ${
+                  hasToken
+                    ? 'border-emerald-500/30 bg-emerald-500/[0.06]'
+                    : 'border-indigo-500/30 bg-indigo-500/[0.06]'
+                }`}
+              >
+                <div className="flex items-center gap-1.5 text-xs font-semibold text-zinc-100">
+                  {hasToken ? (
+                    <>
+                      <CheckCircle2 className="h-4 w-4 text-emerald-400" />
+                      <span>Token activo · GraphQL 100%</span>
+                    </>
+                  ) : (
+                    <>
+                      <Zap className="h-4 w-4 text-indigo-400" />
+                      <span>Desbloquea historial completo</span>
+                    </>
+                  )}
+                </div>
+                <p className="mt-1.5 text-[11px] text-zinc-400">
+                  {hasToken ? (
+                    <>
+                      Tienes <strong className="text-zinc-200">5.000 req/h</strong> y consultas
+                      agregadas por <strong className="text-emerald-300">GraphQL</strong>:
+                      cobertura total del mes y desde creación (~2 pts por gráfica, caché 15m).
+                    </>
+                  ) : (
+                    <>
+                      Sin token solo hay <strong className="text-zinc-200">60 req/h</strong> y
+                      muestra reciente. Añade un{' '}
+                      <strong className="text-zinc-200">Classic Token sin scopes</strong> para
+                      activar GraphQL (100% cobertura incluso en repos de 10.000+ tickets/mes).
+                    </>
+                  )}
+                </p>
+                <button
+                  type="button"
+                  onClick={onOpenTokenModal}
+                  className="mt-2.5 inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-zinc-700/80 bg-zinc-900 px-2.5 py-1.5 text-[11px] font-medium text-zinc-200 transition-colors hover:border-indigo-500/40 hover:text-indigo-200"
+                >
+                  <KeyRound className="h-3.5 w-3.5 text-indigo-400" />
+                  {hasToken ? 'Gestionar GitHub Token' : 'Configurar GitHub Token'}
+                </button>
+              </div>
 
-          {/* 4. Otras métricas */}
-          <section className="space-y-2">
-            <h3 className="flex items-center gap-1.5 text-xs font-semibold text-zinc-100">
-              <Users className="h-3.5 w-3.5 text-sky-400" />
-              4. Señales de riesgo extra
-            </h3>
-            <div className="space-y-1.5 text-[11px] text-zinc-400">
-              <p>
-                <strong className="text-zinc-200">Presión ponderada:</strong>{' '}
-                <code className="text-zinc-300">(PRs×2 + Issues)/1k★</code>. Los PRs pesan el
-                doble porque el código pendiente genera conflictos de merge.
-              </p>
-              <p>
-                <strong className="text-zinc-200">Balance neto (30d):</strong> negativo (
-                <span className="font-mono text-emerald-400">-X</span>) indica que limpian cola;
-                positivo (<span className="font-mono text-amber-400">+X</span>) que crece.
-              </p>
-              <p>
-                <strong className="text-zinc-200">Bus Factor:</strong> sobre los últimos 50
-                commits. Si 1–2 personas superan el{' '}
-                <span className="font-mono text-amber-300">70%</span>, hay dependencia crítica.
-              </p>
+              {/* 3 chart views */}
+              <div className="rounded-xl border border-zinc-800/80 bg-zinc-950/60 p-3.5 space-y-1.5 text-[11px] text-zinc-400">
+                <div className="font-semibold text-zinc-200">3 vistas de la gráfica temporal</div>
+                <p>
+                  <strong className="text-zinc-200">Salud (0–100):</strong> nota total + pilares
+                  (pulsa cada chip para ocultar o mostrar líneas).
+                </p>
+                <p>
+                  <strong className="text-zinc-200">Métricas brutas:</strong> evolución de PRs e
+                  issues abiertos reales.
+                </p>
+                <p>
+                  <strong className="text-zinc-200">Flujo por tramo:</strong> barras de entradas
+                  vs. salidas en el periodo elegido.
+                </p>
+              </div>
+
+              {/* Why straight lines? */}
+              <div className="rounded-xl border border-zinc-800/80 bg-zinc-950/60 p-3.5 space-y-1.5 text-[11px] text-zinc-400">
+                <div className="font-semibold text-zinc-200">¿Por qué una línea va recta?</div>
+                <p>
+                  <strong className="text-zinc-200">Equilibrio en 100:</strong> es buena señal —
+                  el ratio PR/Issue estuvo sano (<code className="text-zinc-300">≤0.5x</code>).
+                </p>
+                <p>
+                  <strong className="text-zinc-200">Frescura en 100:</strong> el repo tiene menos
+                  de 60 días (no puede haber deuda +60d todavía).
+                </p>
+                <p>
+                  <strong className="text-zinc-200">Zona ámbar (sin token):</strong> fechas fuera
+                  de la muestra reciente; conecta tu token para verlas al 100%.
+                </p>
+              </div>
             </div>
-          </section>
-
-          <div className="h-px bg-zinc-800/80" />
-
-          {/* 5. FAQ de la gráfica */}
-          <section className="space-y-2">
-            <h3 className="text-xs font-semibold text-zinc-100">
-              5. ¿Por qué una línea puede ir recta?
-            </h3>
-            <ul className="space-y-1.5 text-[11px] text-zinc-400">
-              <li>
-                <strong className="text-zinc-200">Equilibrio en 100:</strong> significa buena
-                salud — mientras haya ≤ 1 PR por cada 2 issues (<code className="text-zinc-300">≤0.5x</code>), obtiene el máximo.
-              </li>
-              <li>
-                <strong className="text-zinc-200">Frescura en 100:</strong> en repos con menos
-                de 60 días de vida es imposible acumular tickets +60d sin actividad.
-              </li>
-              <li>
-                <strong className="text-zinc-200">Zona sombreada ámbar:</strong> fechas
-                anteriores a la muestra cargada; pulsa{' '}
-                <strong className="text-indigo-300">Ampliar historial</strong> para traer más
-                eventos.
-              </li>
-            </ul>
-          </section>
-
-          <div className="h-px bg-zinc-800/80" />
-
-          {/* 6. API y Token */}
-          <section className="space-y-2 rounded-xl border border-zinc-800/80 bg-zinc-900/40 p-3">
-            <h3 className="flex items-center gap-1.5 text-xs font-semibold text-zinc-100">
-              <Gauge className="h-3.5 w-3.5 text-amber-400" />
-              6. Cuota API y caché (15m)
-            </h3>
-            <p className="text-[11px] text-zinc-400">
-              Sin token: <span className="font-mono text-zinc-200">60 req/h</span> y{' '}
-              <span className="font-mono text-zinc-200">10 búsquedas/min</span> (cada repo usa
-              ~5–6 búsquedas para separar issues y PRs reales). Los resultados se cachean{' '}
-              <strong className="text-zinc-200">15 min</strong> en tu navegador.
-            </p>
-            <button
-              type="button"
-              onClick={onOpenTokenModal}
-              className="mt-1 inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-indigo-500/30 bg-indigo-500/10 px-2.5 py-1.5 text-[11px] font-medium text-indigo-300 transition-colors hover:bg-indigo-500/20"
-            >
-              <KeyRound className="h-3.5 w-3.5" />
-              Configurar GitHub Token (5.000 req/h)
-            </button>
-          </section>
+          )}
         </div>
       </aside>
     </>

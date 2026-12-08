@@ -12,21 +12,22 @@ Aplicación 100% cliente construida con **React + TypeScript + Vite + Tailwind C
 - **Búsqueda flexible:** acepta tanto `owner/repo` como URLs completas de GitHub, con tarjetas de acceso rápido (presets) y carga progresiva con *skeletons*.
 - **Veredicto automático (0–100):** anillo de puntuación, badge de diagnóstico en lenguaje natural, estrellas, última release y último push.
 - **Datos reales separados (sin sesgo de `open_issues_count`):** usa la API de búsqueda de GitHub (`/search/issues?per_page=1`) para separar estrictamente **issues abiertos reales** de **Pull Requests abiertos**.
-- **Desglose de 5 pilares + 4 KPIs con tooltips `?`:** PRs/1k★, Issues/1k★, Tasa de absorción (30d), Ratio PR/Issue y Presión ponderada.
+- **Diagnóstico accionable en 3 segundos:** detecta automáticamente tu mayor fortaleza, el mayor cuello de botella (cuántos puntos resta y cuánto ganaría) con salto en 1 clic al simulador *What-If*, botones **Añadir al comparador** y **Copiar resumen**, historial de **Recientes** y sincronización con URL (`?repo=owner/repo`).
+- **Desglose de 5 pilares + 4 KPIs con tooltips `?`:** aportación exacta en puntos de cada pilar (`+X/35 pts`), etiquetas de estado en lenguaje humano y fórmulas desplegables.
 - **Flujo 30d, Cola estancada (+60d) y Bus Factor:** gráfica de barras de entradas vs. salidas, detección de tickets sin actividad y concentración de los últimos 50 commits (alerta si 1–2 personas concentran `>70%`).
-- **Evolución de la salud en el tiempo:** gráfica de líneas interactiva (`24h`, `3 días`, `1 semana`, `1 mes`, `Desde creación`) con encendido/apagado individual de cada pilar y vista alternativa de métricas brutas.
-- **Simulador *What-If*:** desliza PRs abiertos, issues abiertos y tasa de absorción para proyectar cómo cambiaría la nota del repositorio.
-- **Guía rápida lateral acoplada:** panel desplegable a la derecha para consultar cómo interpretar cada métrica mientras pruebas la app.
+- **Evolución de la salud en el tiempo (GraphQL + REST):** gráfica interactiva (`24h`, `3 días`, `1 semana`, `1 mes`, `Desde creación`) con 3 vistas (*Salud 0–100*, *Métricas brutas* y *Flujo por tramo*), chips activables con valor actual y **motor automático vía GitHub GraphQL** con token para lograr **100% de cobertura real** incluso en repos con +10.000 tickets/mes (~2 pts de 5.000/h).
+- **Simulador *What-If*:** 4 sliders (PRs, issues, absorción y cola `+60d`), 3 escenarios rápidos en 1 clic y comparativa antes → después de los 5 pilares.
+- **Guía rápida lateral acoplada (por pestañas):** panel ligero en 3 pestañas (*Usar*, *Métricas*, *Gráfica y API*) para consultar sin tapar la app.
 
 ### 2. Comparador y Escáner de Organización
-- **Comparativa multi-repo o por organización:** añade repositorios manualmente o escribe el nombre de una organización/usuario para analizar sus 10–12 repos más activos.
+- **Comparativa multi-repo o por organización:** añade repositorios manualmente o escribe el nombre de una organización/usuario para analizar sus 10–12 repos más activos, con **barra de resumen ejecutivo** (salud media, más saludable, mayor atención requerida y PRs combinados).
 - **Gráfico horizontal interactivo:** alterna y ordena de mayor a menor por *Índice de Salud*, *PRs abiertos*, *Issues abiertos*, *PRs/1k★*, *Presión ponderada* o *Estrellas*.
 - **Tabla comparativa ordenable** con salto directo a la radiografía individual.
 - **Listas de seguimiento** guardadas en `localStorage`.
 
 ### 3. Gestión de límites de GitHub API
-- **GitHub Token opcional (solo lectura):** modal discreto en la cabecera (guardado únicamente en `localStorage`) para pasar de `60 req/h` (10 búsquedas/min) a `5.000 req/h` (30 búsquedas/min).
-- **Caché local de 15 minutos** por repositorio y cola con *throttling* para `/search/issues`.
+- **GitHub Token opcional (solo lectura):** modal discreto en la cabecera (guardado únicamente en `localStorage`) con enlace directo a **Classic Token sin scopes** para pasar de `60 req/h` a `5.000 req/h` y activar GraphQL (100% cobertura histórica).
+- **Caché local de 15 minutos** por repositorio y por rango temporal, cola con *throttling* para `/search/issues` y fallback automático vía Core API ante `HTTP 422`.
 - **Fallback a datos demo** ante errores `403/429` o para explorar sin consumir cuota.
 
 ---
