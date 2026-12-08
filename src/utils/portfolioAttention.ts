@@ -49,6 +49,8 @@ export interface PortfolioAttentionSummary {
   totalClosed30d: number;
   totalCreated30d: number;
   medianActivity: number;
+  /** Single unified X threshold used by BOTH the quadrant background dividers AND bubble classification */
+  attentionThreshold: number;
   topRepo: RepoAttentionEntry | null;
   abandonedCount: number;
   verdictTitle: string;
@@ -93,6 +95,7 @@ export function computePortfolioAttention(
       totalClosed30d: 0,
       totalCreated30d: 0,
       medianActivity: 0,
+      attentionThreshold: 1,
       topRepo: null,
       abandonedCount: 0,
       verdictTitle: 'Sin repositorios analizados',
@@ -125,7 +128,22 @@ export function computePortfolioAttention(
       ? (closedValues[mid - 1] + closedValues[mid]) / 2
       : closedValues[mid];
 
-  // High attention threshold: either >= 20% of portfolio share OR strictly above median (and > 0)
+  const maxClosed = closedValues[closedValues.length - 1] ?? 0;
+  const meanClosed = totalClosed30d / sortedByAttention.length;
+
+  // Single unified X boundary shared between quadrant background zones and bubble colors:
+  // max(mean, 35% of leader) keeps the left/right zones balanced even on 20+ repo orgs.
+  const attentionThreshold =
+    maxClosed <= 0
+      ? 1
+      : Math.max(
+          1,
+          Math.min(
+            Math.round(maxClosed * 0.85),
+            Math.round(Math.max(meanClosed, maxClosed * 0.35))
+          )
+        );
+
   const entries: RepoAttentionEntry[] = sortedByAttention.map((item, idx) => {
     const meta = item.metadata!;
     const met = item.metrics!;
@@ -142,10 +160,8 @@ export function computePortfolioAttention(
       ? Math.max(0, Math.floor((now - pushedMs) / (24 * 60 * 60 * 1000)))
       : 0;
 
-    const isHighAttention =
-      met.closed30d > 0 &&
-      (attentionSharePct >= 22 ||
-        (met.closed30d >= Math.max(10, medianActivity) && attentionSharePct >= 10));
+    // Strictly geometric classification matching (X >= attentionThreshold, Y >= 70)
+    const isHighAttention = met.closed30d >= attentionThreshold;
     const isHealthy = health.globalScore >= 70;
 
     let quadrant: AttentionQuadrant;
@@ -153,7 +169,7 @@ export function computePortfolioAttention(
       quadrant = 'foco_sano';
     } else if (isHighAttention && !isHealthy) {
       quadrant = 'foco_saturado';
-    } else if (!isHighAttention && isHealthy && daysSincePush < 45) {
+    } else if (!isHighAttention && isHealthy) {
       quadrant = 'piloto_automatico';
     } else {
       quadrant = 'abandonado';
@@ -248,6 +264,7 @@ export function computePortfolioAttention(
     totalClosed30d,
     totalCreated30d,
     medianActivity,
+    attentionThreshold,
     topRepo,
     abandonedCount,
     verdictTitle,

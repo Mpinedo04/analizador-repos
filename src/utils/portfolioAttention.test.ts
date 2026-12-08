@@ -24,6 +24,19 @@ describe('computePortfolioAttention', () => {
     const photocraft = result.entries.find((e) => e.shortName === 'photocraft');
     expect(photocraft?.quadrant).toBe('foco_sano');
 
+    // Geometric invariant: EVERY bubble's quadrant MUST match (closed30d >= attentionThreshold, score >= 70)
+    for (const e of result.entries) {
+      const expected =
+        e.closed30d >= result.attentionThreshold
+          ? e.score >= 70
+            ? 'foco_sano'
+            : 'foco_saturado'
+          : e.score >= 70
+            ? 'piloto_automatico'
+            : 'abandonado';
+      expect(e.quadrant).toBe(expected);
+    }
+
     // Shared developers should identify elena-core working across multiple repos
     const elena = result.sharedDevelopers.find((d) => d.login === 'elena-core');
     expect(elena).toBeDefined();

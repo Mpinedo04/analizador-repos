@@ -261,13 +261,10 @@ export function DeveloperAttentionPanel({
           ? 'border-rose-500/25 bg-rose-500/[0.06] text-rose-200'
           : 'border-indigo-500/25 bg-indigo-500/[0.06] text-indigo-200';
 
-  // Scatter axis bounds
+  // Scatter axis bounds — uses the EXACT same attentionThreshold as bubble classification
   const maxClosed = Math.max(10, ...summary.entries.map((e) => e.closed30d));
   const xDomainMax = Math.ceil(maxClosed * 1.15);
-  const splitX = Math.max(
-    1,
-    Math.min(xDomainMax * 0.65, Math.max(10, Math.round(summary.medianActivity)))
-  );
+  const splitX = summary.attentionThreshold;
 
   // Flatten timeline points for Recharts Stacked AreaChart
   const stackedData = useMemo(() => {
@@ -581,7 +578,10 @@ export function DeveloperAttentionPanel({
 
           <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-zinc-500">
             <span>
-              Eje X: <strong className="text-zinc-300">Cierres en 30 días</strong> (atención del equipo) · Eje Y: <strong className="text-zinc-300">Salud (0–100)</strong> · Tamaño: cola abierta
+              Eje X: <strong className="text-zinc-300">Cierres en 30 días</strong> (corte en{' '}
+              <span className="font-mono text-zinc-300">{formatCompactNumber(splitX)}</span>) ·
+              Eje Y: <strong className="text-zinc-300">Salud (0–100)</strong> (corte en{' '}
+              <span className="font-mono text-zinc-300">70</span>) · Tamaño: cola abierta
             </span>
           </div>
 
