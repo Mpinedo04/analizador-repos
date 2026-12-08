@@ -7,8 +7,9 @@ import type {
 
 const TOKEN_KEY = 'repopulse_github_token';
 const CACHE_PREFIX = 'repopulse_repo_cache_v1:';
-const HISTORY_CACHE_PREFIX = 'repopulse_history_cache_v1:';
+const HISTORY_CACHE_PREFIX = 'repopulse_history_cache_v2:';
 const WATCHLISTS_KEY = 'repopulse_watchlists_v1';
+const RECENT_REPOS_KEY = 'repopulse_recent_repos_v1';
 
 export const CACHE_TTL_MS = 15 * 60 * 1000; // 15 minutes
 
@@ -205,4 +206,28 @@ export function clearHistoryCache(fullName?: string): void {
   } catch {
     // Ignore
   }
+}
+
+export function getRecentRepos(): string[] {
+  try {
+    const raw = localStorage.getItem(RECENT_REPOS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.filter((x) => typeof x === 'string').slice(0, 6) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function addRecentRepo(fullName: string): string[] {
+  const existing = getRecentRepos().filter(
+    (item) => item.toLowerCase() !== fullName.toLowerCase()
+  );
+  const next = [fullName, ...existing].slice(0, 6);
+  try {
+    localStorage.setItem(RECENT_REPOS_KEY, JSON.stringify(next));
+  } catch {
+    // Ignore
+  }
+  return next;
 }

@@ -11,26 +11,37 @@ import { calculateHealthScore } from './healthScore';
 const HOUR_MS = 60 * 60 * 1000;
 const DAY_MS = 24 * HOUR_MS;
 const THIRTY_DAYS_MS = 30 * DAY_MS;
+const SIXTY_DAYS_MS = 60 * DAY_MS;
 
-function formatPointLabel(ts: number, range: TimeRangeKey): string {
+function clamp(value: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, value));
+}
+
+/**
+ * Formats X-axis tick labels dynamically based on the ACTUAL span duration,
+ * preventing repeated labels (like "nov 26" 11 times on a 1-month-old repo).
+ */
+export function formatAdaptivePointLabel(ts: number, spanMs: number): string {
   const d = new Date(ts);
-  if (range === '24h') {
+  const spanDays = spanMs / DAY_MS;
+
+  if (spanDays <= 2) {
     return d.toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' });
   }
-  if (range === '3d') {
+  if (spanDays <= 6) {
     const day = d.toLocaleDateString('es-ES', { day: '2-digit', month: 'short' });
     const hour = d.toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' });
     return `${day} ${hour}`;
   }
-  if (range === '7d' || range === '30d') {
+  if (spanDays <= 120) {
     return d.toLocaleDateString('es-ES', { day: '2-digit', month: 'short' });
   }
   return d.toLocaleDateString('es-ES', { month: 'short', year: '2-digit' });
 }
 
-function formatFullDateLabel(ts: number, range: TimeRangeKey): string {
+function formatFullDateLabel(ts: number, spanMs: number): string {
   const d = new Date(ts);
-  if (range === '24h' || range === '3d') {
+  if (spanMs / DAY_MS <= 6) {
     return d.toLocaleString('es-ES', {
       day: '2-digit',
       month: 'short',
@@ -45,39 +56,44 @@ function formatFullDateLabel(ts: number, range: TimeRangeKey): string {
   });
 }
 
-function buildTimestamps(range: TimeRangeKey, repoCreatedAtMs: number, now: number): number[] {
+function buildTimestamps(
+  range: TimeRangeKey,
+  repoCreatedAtMs: number,
+  now: number
+): { timestamps: number[]; spanMs: number } {
+  const minStart = Math.min(repoCreatedAtMs, now - HOUR_MS);
   let start = now - DAY_MS;
   let steps = 12;
 
   switch (range) {
     case '24h':
-      start = now - DAY_MS;
-      steps = 12; // every 2 hours
+      start = Math.max(minStart, now - DAY_MS);
+      steps = 12;
       break;
     case '3d':
-      start = now - 3 * DAY_MS;
-      steps = 12; // every 6 hours
+      start = Math.max(minStart, now - 3 * DAY_MS);
+      steps = 12;
       break;
     case '7d':
-      start = now - 7 * DAY_MS;
-      steps = 7; // daily
+      start = Math.max(minStart, now - 7 * DAY_MS);
+      steps = 7;
       break;
     case '30d':
-      start = now - 30 * DAY_MS;
-      steps = 15; // every 2 days
+      start = Math.max(minStart, now - 30 * DAY_MS);
+      steps = 15;
       break;
     case 'all':
-      start = Math.min(repoCreatedAtMs, now - 7 * DAY_MS);
+      start = minStart;
       steps = 14;
       break;
   }
 
+  const spanMs = Math.max(HOUR_MS, now - start);
   const timestamps: number[] = [];
-  const span = Math.max(1, now - start);
   for (let i = 0; i <= steps; i += 1) {
-    timestamps.push(i === steps ? now : Math.round(start + (span * i) / steps));
+    timestamps.push(i === steps ? now : Math.round(start + (spanMs * i) / steps));
   }
-  return timestamps;
+  return { timestamps, spanMs };
 }
 
 /**
@@ -100,7 +116,7 @@ function createSeededRandom(seedText: string): () => number {
 
 /**
  * Generates realistic synthetic issue/PR events for Demo Mode so all time ranges
- * (24h, 3d, 7d, 30d, all) exhibit believable dynamics anchored to the demo repo's real metrics.
+ * (24h, 3d, 7d, 30d, all) exhibit believable dynamics anchored to the demo repo's metrics.
  */
 export function generateDemoHistoryBundle(
   metadata: RepoMetadata,
@@ -114,22 +130,26 @@ export function generateDemoHistoryBundle(
 
   const totalRate30d = Math.max(12, metrics.created30d);
   const closeRatio = metrics.closed30d / Math.max(metrics.created30d, 1);
-  const prShare =
-    metrics.openPrs / Math.max(metrics.openPrs + metrics.openIssues, 1);
+  const prShare = metrics.openPrs / Math.max(metrics.openPrs + metrics.openIssues, 1);
+
+  let nextNumber = 1;
 
   // Recent 60 days dense events
-  const recentCount = Math.min(260, Math.max(40, Math.round(totalRate30d * 2.1)));
+  const recentCount = Math.min(260, Math.max(48, Math.round(totalRate30d * 2.1)));
   for (let i = 0; i < recentCount; i += 1) {
-    // Concentrate slightly more near recent days so 24h and 3d show live movement
     const bias = i < Math.floor(recentCount * 0.18) ? Math.pow(rand(), 3.2) : rand();
     const createdAt = Math.round(now - bias * 60 * DAY_MS);
-    const isPr = rand() < Math.min(0.85, Math.max(0.15, prShare + (rand() - 0.5) * 0.25));
-    const closes = rand() < Math.min(0.95, Math.max(0.15, closeRatio * 0.85));
+    const isPr = rand() < clamp(prShare + (rand() - 0.5) * 0.28, 0.12, 0.88);
+    const closes = rand() < clamp(closeRatio * 0.85, 0.15, 0.95);
     const maxLife = Math.max(HOUR_MS, now - createdAt);
     const closedAt = closes
-      ? Math.min(now - 5 * 60_000, Math.round(createdAt + rand() * Math.min(maxLife, 25 * DAY_MS)))
+      ? Math.min(
+          now - 5 * 60_000,
+          Math.round(createdAt + rand() * Math.min(maxLife, 22 * DAY_MS))
+        )
       : null;
     events.push({
+      number: nextNumber++,
       isPr,
       createdAt,
       closedAt,
@@ -137,16 +157,19 @@ export function generateDemoHistoryBundle(
     });
   }
 
-  // Older history back to repo creation
-  const olderCount = 90;
+  // Older history back to repo creation (including some stale items that closed recently)
+  const olderCount = 110;
   for (let i = 0; i < olderCount; i += 1) {
-    const createdAt = Math.round(createdMs + rand() * Math.max(DAY_MS, repoAgeMs - 60 * DAY_MS));
-    const isPr = rand() < Math.min(0.8, Math.max(0.15, prShare));
-    const closes = rand() < Math.min(0.92, Math.max(0.25, closeRatio * 0.9));
+    const createdAt = Math.round(
+      createdMs + rand() * Math.max(DAY_MS, repoAgeMs - 60 * DAY_MS)
+    );
+    const isPr = rand() < clamp(prShare, 0.12, 0.82);
+    const closes = rand() < clamp(closeRatio * 0.9, 0.25, 0.92);
     const closedAt = closes
-      ? Math.min(now - DAY_MS, Math.round(createdAt + rand() * 45 * DAY_MS))
+      ? Math.min(now - DAY_MS, Math.round(createdAt + rand() * 85 * DAY_MS))
       : null;
     events.push({
+      number: nextNumber++,
       isPr,
       createdAt,
       closedAt,
@@ -159,14 +182,23 @@ export function generateDemoHistoryBundle(
     fetchedAt: now,
     events,
     sampledCount: events.length,
+    createdSampled: events.length,
+    closedSampled: events.filter((e) => e.closedAt !== null).length,
+    pagesPerStream: 4,
+    reliableSinceMs: 0,
     truncated: false,
     isDemo: true,
   };
 }
 
 /**
- * Reconstructs historical health score and all pillar curves across the requested timeframe,
- * mathematically anchored so the final point (t = now) matches the exact current metrics.
+ * Reconstructs historical health score and all pillar curves across the requested timeframe:
+ * - Zero survivorship bias: rolling absorption restricts BOTH created and closed counts to
+ *   the verified overlap window `[Math.max(windowStart, reliableSinceMs), t]`.
+ * - Real Frescura replay: counts stale (+60d) transitions backwards from `metrics.staleOpen60d`
+ *   without self-cancelling algebra.
+ * - Real Equilibrio replay: never applies identical scaling factors to PRs and Issues.
+ * - Exact anchor: the final point (`t = now`) matches the live Verdict Header identically.
  */
 export function buildHealthTimeline(params: {
   metadata: RepoMetadata;
@@ -182,156 +214,209 @@ export function buildHealthTimeline(params: {
     : now - 365 * DAY_MS;
 
   const events = history?.events ?? [];
-  const timestamps = buildTimestamps(range, repoCreatedMs, now);
+  const reliableSinceMs = history?.reliableSinceMs ?? 0;
+  const { timestamps, spanMs } = buildTimestamps(range, repoCreatedMs, now);
 
-  // Calibrate rolling 30d event sample against exact Search API counts at t = now
-  const sampleCreatedNow30d = events.filter(
-    (e) => e.createdAt > now - THIRTY_DAYS_MS && e.createdAt <= now
+  // Calibrate sample against exact Search API counts ONLY on the verified overlap window at `now`
+  const nowWindowStart = Math.max(repoCreatedMs, reliableSinceMs, now - THIRTY_DAYS_MS);
+  const sampleCreatedNow = events.filter(
+    (e) => e.createdAt > nowWindowStart && e.createdAt <= now
   ).length;
-  const sampleClosedNow30d = events.filter(
-    (e) => e.closedAt !== null && e.closedAt > now - THIRTY_DAYS_MS && e.closedAt <= now
+  const sampleClosedNow = events.filter(
+    (e) => e.closedAt !== null && e.closedAt > nowWindowStart && e.closedAt <= now
   ).length;
 
+  // Only scale ratio mildly when full 30d window is covered; otherwise keep unbiased sample ratio
+  const full30dCoveredAtNow = reliableSinceMs <= now - THIRTY_DAYS_MS;
   const createdScale =
-    sampleCreatedNow30d > 0 ? metrics.created30d / sampleCreatedNow30d : 1;
+    full30dCoveredAtNow && sampleCreatedNow >= 5
+      ? clamp(metrics.created30d / sampleCreatedNow, 0.7, 1.45)
+      : 1;
   const closedScale =
-    sampleClosedNow30d > 0 ? metrics.closed30d / sampleClosedNow30d : 1;
+    full30dCoveredAtNow && sampleClosedNow >= 5
+      ? clamp(metrics.closed30d / sampleClosedNow, 0.7, 1.45)
+      : 1;
 
-  const totalOpenNow = Math.max(1, metrics.openPrs + metrics.openIssues);
-  const currentStaleRatio = Math.min(1, metrics.staleOpen60d / totalOpenNow);
+  const exactNowHealth = calculateHealthScore({
+    stars: metadata.stars,
+    openPrs: metrics.openPrs,
+    openIssues: metrics.openIssues,
+    created30d: metrics.created30d,
+    closed30d: metrics.closed30d,
+    staleOpen60d: metrics.staleOpen60d,
+  });
 
-  const repoSpanMs = Math.max(DAY_MS, now - repoCreatedMs);
+  const repoSpanMs = Math.max(HOUR_MS, now - repoCreatedMs);
 
-  return timestamps.map((t, index) => {
-    const isFinalPoint = index === timestamps.length - 1;
+  // First pass: compute raw points from newest to oldest so sparse quiet stretches
+  // or out-of-coverage segments can cleanly carry forward verified values (never dropping to 0!)
+  const points: HealthHistoryPoint[] = new Array(timestamps.length);
+
+  // Anchor final point (t = now) first
+  const finalIdx = timestamps.length - 1;
+  const prevBeforeNow =
+    finalIdx > 0 ? timestamps[finalIdx - 1] : now - spanMs / Math.max(1, timestamps.length);
+
+  const finalBucketCreated = events.filter(
+    (e) => e.createdAt > prevBeforeNow && e.createdAt <= now
+  ).length;
+  const finalBucketClosed = events.filter(
+    (e) => e.closedAt !== null && e.closedAt > prevBeforeNow && e.closedAt <= now
+  ).length;
+
+  points[finalIdx] = {
+    timestamp: now,
+    label: spanMs > 2 * DAY_MS ? 'Hoy' : formatAdaptivePointLabel(now, spanMs),
+    fullDateLabel: formatFullDateLabel(now, spanMs),
+    globalScore: exactNowHealth.globalScore,
+    scoreAbsorcion: exactNowHealth.pillars.scoreAbsorcion,
+    scorePRs: exactNowHealth.pillars.scorePRs,
+    scoreIssues: exactNowHealth.pillars.scoreIssues,
+    scoreEquilibrio: exactNowHealth.pillars.scoreEquilibrio,
+    scoreFrescura: exactNowHealth.pillars.scoreFrescura,
+    openPrs: metrics.openPrs,
+    openIssues: metrics.openIssues,
+    createdInBucket: finalBucketCreated,
+    closedInBucket: finalBucketClosed,
+    staleOpen60d: metrics.staleOpen60d,
+    absorptionRate: exactNowHealth.derived.absorptionRate30d,
+    prIssueRatio: exactNowHealth.derived.prIssueRatio,
+    weightedPressure1k: exactNowHealth.derived.weightedPressure1k,
+    isOutsideCoverage: false,
+  };
+
+  let lastValidAbsorptionRate = exactNowHealth.derived.absorptionRate30d;
+  let lastValidOpenPrs = metrics.openPrs;
+  let lastValidOpenIssues = metrics.openIssues;
+  let lastValidStaleOpen = metrics.staleOpen60d;
+
+  for (let index = finalIdx - 1; index >= 0; index -= 1) {
+    const t = timestamps[index];
     const prevT = index > 0 ? timestamps[index - 1] : t - (timestamps[1] - timestamps[0]);
+    const isOutsideCoverage = Boolean(reliableSinceMs > 0 && t < reliableSinceMs);
 
-    // Bucket delta counts (items created/closed during this step)
-    const rawBucketCreated = events.filter((e) => e.createdAt > prevT && e.createdAt <= t).length;
-    const rawBucketClosed = events.filter(
-      (e) => e.closedAt !== null && e.closedAt > prevT && e.closedAt <= t
-    ).length;
+    const rawBucketCreated = isOutsideCoverage
+      ? 0
+      : events.filter((e) => e.createdAt > prevT && e.createdAt <= t).length;
+    const rawBucketClosed = isOutsideCoverage
+      ? 0
+      : events.filter((e) => e.closedAt !== null && e.closedAt > prevT && e.closedAt <= t).length;
 
-    if (isFinalPoint) {
-      const exactHealth = calculateHealthScore({
-        stars: metadata.stars,
-        openPrs: metrics.openPrs,
-        openIssues: metrics.openIssues,
-        created30d: metrics.created30d,
-        closed30d: metrics.closed30d,
-        staleOpen60d: metrics.staleOpen60d,
-      });
+    let openPrsAtT: number;
+    let openIssuesAtT: number;
+    let staleOpenAtT: number;
+    let absorptionRateAtT: number;
 
-      return {
-        timestamp: t,
-        label: range === 'all' ? 'Hoy' : formatPointLabel(t, range),
-        fullDateLabel: formatFullDateLabel(t, range),
-        globalScore: exactHealth.globalScore,
-        scoreAbsorcion: exactHealth.pillars.scoreAbsorcion,
-        scorePRs: exactHealth.pillars.scorePRs,
-        scoreIssues: exactHealth.pillars.scoreIssues,
-        scoreEquilibrio: exactHealth.pillars.scoreEquilibrio,
-        scoreFrescura: exactHealth.pillars.scoreFrescura,
-        openPrs: metrics.openPrs,
-        openIssues: metrics.openIssues,
-        createdInBucket: rawBucketCreated,
-        closedInBucket: rawBucketClosed,
-        staleOpen60d: metrics.staleOpen60d,
-        absorptionRate: exactHealth.derived.absorptionRate30d,
-        weightedPressure1k: exactHealth.derived.weightedPressure1k,
-      };
-    }
-
-    // Exact backward replay identity anchored to openNow:
-    // openAt(t) = openNow - createdIn(t, now]_stillOpen + created<=t_closedIn(t, now]
-    let prDelta = 0;
-    let issueDelta = 0;
-    for (const e of events) {
-      if (e.createdAt > t && e.closedAt === null) {
-        if (e.isPr) prDelta -= 1;
-        else issueDelta -= 1;
-      } else if (e.createdAt <= t && e.closedAt !== null && e.closedAt > t) {
-        if (e.isPr) prDelta += 1;
-        else issueDelta += 1;
-      }
-    }
-
-    let openPrsAtT = Math.max(0, metrics.openPrs + prDelta);
-    let openIssuesAtT = Math.max(0, metrics.openIssues + issueDelta);
-
-    // For 'all' range on older repos where sample only covers part of history,
-    // taper early open counts realistically toward 0 near repo creation
-    const lifeProgress = Math.min(1, Math.max(0, (t - repoCreatedMs) / repoSpanMs));
-    if (range === 'all' && lifeProgress < 0.85) {
-      const maturity = Math.pow(lifeProgress, 0.72);
-      const sampledPrsOpenAtT = events.filter(
-        (e) => e.isPr && e.createdAt <= t && (e.closedAt === null || e.closedAt > t)
-      ).length;
-      const sampledIssuesOpenAtT = events.filter(
-        (e) => !e.isPr && e.createdAt <= t && (e.closedAt === null || e.closedAt > t)
-      ).length;
-
-      openPrsAtT = Math.max(
-        sampledPrsOpenAtT,
-        Math.round(openPrsAtT * (0.25 + 0.75 * maturity))
-      );
-      openIssuesAtT = Math.max(
-        sampledIssuesOpenAtT,
-        Math.round(openIssuesAtT * (0.25 + 0.75 * maturity))
-      );
-    }
-
-    // Rolling 30-day window at point t
-    const windowStart = t - THIRTY_DAYS_MS;
-    const rawCreated30d = events.filter(
-      (e) => e.createdAt > windowStart && e.createdAt <= t
-    ).length;
-    const rawClosed30d = events.filter(
-      (e) => e.closedAt !== null && e.closedAt > windowStart && e.closedAt <= t
-    ).length;
-
-    let created30dAtT: number;
-    let closed30dAtT: number;
-
-    if (rawCreated30d === 0 && rawClosed30d === 0) {
-      // Sparse historical gap: fall back smoothly to scaled baseline
-      const factor = range === 'all' ? 0.35 + 0.65 * lifeProgress : 1;
-      created30dAtT = Math.max(1, Math.round(metrics.created30d * factor));
-      closed30dAtT = Math.round(metrics.closed30d * factor);
+    if (isOutsideCoverage) {
+      // Outside verified event coverage: carry forward the earliest verified snapshot cleanly
+      // instead of fabricating a survivorship-biased drop to 0%.
+      openPrsAtT = lastValidOpenPrs;
+      openIssuesAtT = lastValidOpenIssues;
+      staleOpenAtT = lastValidStaleOpen;
+      absorptionRateAtT = lastValidAbsorptionRate;
     } else {
-      created30dAtT = Math.max(1, Math.round(rawCreated30d * createdScale));
-      closed30dAtT = Math.round(rawClosed30d * closedScale);
+      // Exact backward replay identity anchored to openNow:
+      // openAt(t) = openNow - createdIn(t, now]_stillOpen + created<=t_closedIn(t, now]
+      let prDelta = 0;
+      let issueDelta = 0;
+      let staleDelta = 0;
+
+      for (const e of events) {
+        if (e.createdAt > t && e.closedAt === null) {
+          if (e.isPr) prDelta -= 1;
+          else issueDelta -= 1;
+        } else if (e.createdAt <= t && e.closedAt !== null && e.closedAt > t) {
+          if (e.isPr) prDelta += 1;
+          else issueDelta += 1;
+        }
+
+        // Exact stale (+60d) replay delta relative to `now`
+        const wasStaleAtNow =
+          e.closedAt === null && now - e.updatedAt >= SIXTY_DAYS_MS;
+        const wasOpenAtT = e.createdAt <= t && (e.closedAt === null || e.closedAt > t);
+        const wasStaleAtT =
+          wasOpenAtT &&
+          t - e.createdAt >= SIXTY_DAYS_MS &&
+          (e.updatedAt <= t - SIXTY_DAYS_MS || e.updatedAt > t);
+
+        if (wasStaleAtT && !wasStaleAtNow) staleDelta += 1;
+        else if (!wasStaleAtT && wasStaleAtNow) staleDelta -= 1;
+      }
+
+      openPrsAtT = Math.max(0, metrics.openPrs + prDelta);
+      openIssuesAtT = Math.max(0, metrics.openIssues + issueDelta);
+
+      const ageAtTDays = (t - repoCreatedMs) / DAY_MS;
+      const totalOpenAtT = openPrsAtT + openIssuesAtT;
+      staleOpenAtT =
+        ageAtTDays < 60
+          ? 0
+          : clamp(metrics.staleOpen60d + staleDelta, 0, totalOpenAtT);
+
+      // Unbiased rolling absorption window: restrict BOTH numerator & denominator
+      // strictly to the verified overlap `[Math.max(repoCreatedMs, reliableSinceMs, t - 30d), t]`
+      const effectiveWindowStart = Math.max(
+        repoCreatedMs,
+        reliableSinceMs,
+        t - THIRTY_DAYS_MS
+      );
+      const effectiveWindowMs = Math.max(0, t - effectiveWindowStart);
+
+      const rawCreated = events.filter(
+        (e) => e.createdAt > effectiveWindowStart && e.createdAt <= t
+      ).length;
+      const rawClosed = events.filter(
+        (e) =>
+          e.closedAt !== null &&
+          e.closedAt > effectiveWindowStart &&
+          e.closedAt <= t
+      ).length;
+
+      // Shrink small-sliver / low-volume windows smoothly toward the verified baseline
+      // so narrow boundary slices near `reliableSinceMs` never produce artificial cliffs.
+      const observedVolume = rawCreated + rawClosed;
+      if (observedVolume === 0 || effectiveWindowMs < HOUR_MS) {
+        absorptionRateAtT = lastValidAbsorptionRate;
+      } else {
+        const scaledCreated = Math.max(1, rawCreated * createdScale);
+        const scaledClosed = rawClosed * closedScale;
+        const rawRate = (scaledClosed / scaledCreated) * 100;
+
+        const targetWindowMs = Math.min(7 * DAY_MS, Math.max(DAY_MS, spanMs * 0.35));
+        const durationConfidence = clamp(effectiveWindowMs / targetWindowMs, 0, 1);
+        const volumeConfidence = clamp(observedVolume / 10, 0, 1);
+        const confidence = durationConfidence * volumeConfidence;
+
+        absorptionRateAtT =
+          rawRate * confidence + lastValidAbsorptionRate * (1 - confidence);
+      }
+
+      lastValidOpenPrs = openPrsAtT;
+      lastValidOpenIssues = openIssuesAtT;
+      lastValidStaleOpen = staleOpenAtT;
+      lastValidAbsorptionRate = absorptionRateAtT;
     }
 
-    // Stars progression for 'all' vs stable current stars for short ranges
+    const lifeProgress = clamp((t - repoCreatedMs) / repoSpanMs, 0, 1);
     const starsAtT =
       range === 'all'
-        ? Math.max(1, Math.round(metadata.stars * Math.pow(lifeProgress, 1.15)))
+        ? Math.max(1, Math.round(metadata.stars * Math.pow(Math.max(0.05, lifeProgress), 1.1)))
         : metadata.stars;
-
-    // Stale count at point t (young repo has lower staleness at start)
-    const totalOpenAtT = openPrsAtT + openIssuesAtT;
-    const ageAtTDays = (t - repoCreatedMs) / DAY_MS;
-    const stalenessFactor =
-      ageAtTDays < 60 ? Math.max(0, (ageAtTDays / 60) * 0.4) : 1;
-    const staleOpenAtT = Math.min(
-      totalOpenAtT,
-      Math.round(totalOpenAtT * currentStaleRatio * stalenessFactor)
-    );
 
     const healthAtT = calculateHealthScore({
       stars: starsAtT,
       openPrs: openPrsAtT,
       openIssues: openIssuesAtT,
-      created30d: created30dAtT,
-      closed30d: closed30dAtT,
+      created30d: 100,
+      closed30d: Math.round(absorptionRateAtT),
       staleOpen60d: staleOpenAtT,
+      absorptionRateOverride: absorptionRateAtT,
     });
 
-    return {
+    points[index] = {
       timestamp: t,
-      label: formatPointLabel(t, range),
-      fullDateLabel: formatFullDateLabel(t, range),
+      label: formatAdaptivePointLabel(t, spanMs),
+      fullDateLabel: formatFullDateLabel(t, spanMs),
       globalScore: healthAtT.globalScore,
       scoreAbsorcion: healthAtT.pillars.scoreAbsorcion,
       scorePRs: healthAtT.pillars.scorePRs,
@@ -344,7 +429,11 @@ export function buildHealthTimeline(params: {
       closedInBucket: rawBucketClosed,
       staleOpen60d: staleOpenAtT,
       absorptionRate: healthAtT.derived.absorptionRate30d,
+      prIssueRatio: healthAtT.derived.prIssueRatio,
       weightedPressure1k: healthAtT.derived.weightedPressure1k,
+      isOutsideCoverage,
     };
-  });
+  }
+
+  return points;
 }

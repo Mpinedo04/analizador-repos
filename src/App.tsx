@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { GuideSidebar } from './components/GuideSidebar';
 import { Header } from './components/Header';
 import { TokenModal } from './components/TokenModal';
@@ -14,8 +14,10 @@ import {
   syncRateLimit,
 } from './services/githubApi';
 import {
+  addRecentRepo,
   clearHistoryCache,
   clearRepoCache,
+  getRecentRepos,
   getStoredToken,
   getWatchlists,
   pruneExpiredCache,
@@ -54,6 +56,7 @@ export default function App() {
 
   // Mode 1: Radiography state
   const [radiographyAnalysis, setRadiographyAnalysis] = useState<RepoAnalysis | null>(null);
+  const [recentRepos, setRecentRepos] = useState<string[]>(() => getRecentRepos());
   const radioAbortRef = useRef<AbortController | null>(null);
 
   // Mode 2: Comparator & Org Scanner state
@@ -71,17 +74,6 @@ export default function App() {
     resetAt?: number | null;
   } | null>(null);
   const batchAbortRef = useRef<AbortController | null>(null);
-
-  useEffect(() => {
-    pruneExpiredCache();
-    const unsubscribe = subscribeRateLimit(setRateLimit);
-    void syncRateLimit();
-    return () => {
-      unsubscribe();
-      radioAbortRef.current?.abort();
-      batchAbortRef.current?.abort();
-    };
-  }, []);
 
   const handleSaveToken = useCallback((token: string) => {
     setStoredToken(token);
@@ -103,7 +95,7 @@ export default function App() {
       }
 
       try {
-        await analyzeRepository(owner, repo, {
+        const completed = await analyzeRepository(owner, repo, {
           forceRefresh,
           includeMergedPrs: true,
           signal: controller.signal,
@@ -113,6 +105,16 @@ export default function App() {
             }
           },
         });
+        if (!controller.signal.aborted) {
+          setRecentRepos(addRecentRepo(completed.fullName));
+          try {
+            const url = new URL(window.location.href);
+            url.searchParams.set('repo', completed.fullName);
+            window.history.replaceState({}, '', url.toString());
+          } catch {
+            // Ignore URL history errors
+          }
+        }
       } catch (err) {
         if ((err as Error)?.name === 'AbortError') return;
 
@@ -153,6 +155,31 @@ export default function App() {
     radioAbortRef.current?.abort();
     setRadiographyAnalysis(getDemoRepoAnalysis(fullName));
   }, []);
+
+  useEffect(() => {
+    pruneExpiredCache();
+    const unsubscribe = subscribeRateLimit(setRateLimit);
+    void syncRateLimit();
+
+    // Auto-load repository from ?repo=owner/repo URL parameter if present
+    try {
+      const repoParam = new URLSearchParams(window.location.search).get('repo');
+      if (repoParam) {
+        const parsed = parseRepoInput(repoParam);
+        if (parsed) {
+          void handleAnalyzeSingle(parsed.owner, parsed.repo);
+        }
+      }
+    } catch {
+      // Ignore
+    }
+
+    return () => {
+      unsubscribe();
+      radioAbortRef.current?.abort();
+      batchAbortRef.current?.abort();
+    };
+  }, [handleAnalyzeSingle]);
 
   // Helper to upsert a repo inside comparedRepos
   const upsertComparedRepo = useCallback((entry: RepoAnalysis) => {
@@ -436,6 +463,26 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }, []);
 
+  const comparedRepoNames = useMemo(
+    () => new Set(comparedRepos.map((r) => r.fullName.toLowerCase())),
+    [comparedRepos]
+  );
+
+  const handleAddCurrentToComparator = useCallback(
+    (analysis: RepoAnalysis) => {
+      const alreadyPresent = comparedRepos.some(
+        (r) => r.fullName.toLowerCase() === analysis.fullName.toLowerCase()
+      );
+      if (alreadyPresent) {
+        setMode('comparator');
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+        return;
+      }
+      upsertComparedRepo(analysis);
+    },
+    [comparedRepos, upsertComparedRepo]
+  );
+
   return (
     <div className="flex min-h-screen flex-col">
       <Header
@@ -453,9 +500,12 @@ export default function App() {
             {mode === 'radiography' ? (
               <RadiographyView
                 analysis={radiographyAnalysis}
+                recentRepos={recentRepos}
+                comparedRepoNames={comparedRepoNames}
                 onAnalyze={handleAnalyzeSingle}
                 onLoadDemo={handleLoadDemoSingle}
                 onOpenTokenModal={() => setTokenModalOpen(true)}
+                onAddToComparator={handleAddCurrentToComparator}
               />
             ) : (
               <ComparatorView

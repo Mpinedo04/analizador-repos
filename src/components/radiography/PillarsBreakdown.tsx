@@ -1,13 +1,25 @@
-import type { HealthScoreResult } from '../../types/github';
-import { getScoreTone } from '../../utils/healthScore';
+import { Calculator } from 'lucide-react';
+import { useState } from 'react';
+import type { HealthScoreResult, RepoMetadata } from '../../types/github';
+import { PILLAR_WEIGHTS, getScoreTone } from '../../utils/healthScore';
 import { InfoTooltip } from '../Tooltip';
 
 interface PillarsBreakdownProps {
   health: HealthScoreResult | null;
+  metadata?: RepoMetadata | null;
   loading: boolean;
 }
 
-export function PillarsBreakdown({ health, loading }: PillarsBreakdownProps) {
+function getStatusLabel(score: number): string {
+  if (score >= 85) return 'Óptimo';
+  if (score >= 70) return 'Sano';
+  if (score >= 40) return 'Congestionado';
+  return 'Crítico';
+}
+
+export function PillarsBreakdown({ health, metadata, loading }: PillarsBreakdownProps) {
+  const [showFormulas, setShowFormulas] = useState(false);
+
   if (loading || !health) {
     return (
       <section className="rounded-2xl border border-zinc-800/80 bg-[#111114] p-5">
@@ -28,45 +40,66 @@ export function PillarsBreakdown({ health, loading }: PillarsBreakdownProps) {
   }
 
   const { pillars, derived } = health;
+  const repoAgeDays = metadata
+    ? Math.max(
+        1,
+        Math.floor((Date.now() - new Date(metadata.createdAt).getTime()) / (24 * 60 * 60 * 1000))
+      )
+    : 365;
 
   const items = [
     {
       name: 'Absorción mensual (30d)',
-      weight: '35%',
+      weight: PILLAR_WEIGHTS.absorcion,
+      weightLabel: '35%',
       score: pillars.scoreAbsorcion,
+      status: getStatusLabel(pillars.scoreAbsorcion),
       detail: `${derived.absorptionRate30d.toFixed(0)}% cerrados / creados`,
+      formula: `min(100, ${derived.absorptionRate30d.toFixed(1)}%) = ${pillars.scoreAbsorcion.toFixed(1)}`,
       tooltip:
         'Mide si el equipo cierra al mismo ritmo que recibe tickets nuevos. >= 70 verde (saludable), 40-69 ámbar, < 40 rojo.',
     },
     {
       name: 'Carga de PRs abiertos',
-      weight: '25%',
+      weight: PILLAR_WEIGHTS.prs,
+      weightLabel: '25%',
       score: pillars.scorePRs,
+      status: getStatusLabel(pillars.scorePRs),
       detail: `${derived.prDensity1k.toFixed(1)} PRs / 1k★`,
+      formula: `100 / (1 + ${derived.prDensity1k.toFixed(1)} / 40) = ${pillars.scorePRs.toFixed(1)}`,
       tooltip:
         'Penaliza colas grandes de PRs relativos al tamaño del repo, ya que el código sin mergear genera conflictos rápidamente.',
     },
     {
       name: 'Carga de Issues abiertos',
-      weight: '15%',
+      weight: PILLAR_WEIGHTS.issues,
+      weightLabel: '15%',
       score: pillars.scoreIssues,
+      status: getStatusLabel(pillars.scoreIssues),
       detail: `${derived.issueDensity1k.toFixed(1)} issues / 1k★`,
+      formula: `100 / (1 + ${derived.issueDensity1k.toFixed(1)} / 80) = ${pillars.scoreIssues.toFixed(1)}`,
       tooltip:
         'Evalúa el volumen real de issues abiertos (excluyendo PRs) por cada 1.000 estrellas.',
     },
     {
       name: 'Equilibrio PR / Issue',
-      weight: '15%',
+      weight: PILLAR_WEIGHTS.equilibrio,
+      weightLabel: '15%',
       score: pillars.scoreEquilibrio,
+      status: derived.prIssueRatio <= 0.5 ? 'Sano (≤0.5x)' : getStatusLabel(pillars.scoreEquilibrio),
       detail: `Ratio ${derived.prIssueRatio.toFixed(2)}x`,
+      formula: `100 / (1 + max(0, ${derived.prIssueRatio.toFixed(2)} - 0.5)) = ${pillars.scoreEquilibrio.toFixed(1)}`,
       tooltip:
         'Un ratio <= 0.5 obtiene 100 puntos. Valores altos revelan que entran más PRs de los que el equipo logra revisar.',
     },
     {
       name: 'Frescura de la cola',
-      weight: '10%',
+      weight: PILLAR_WEIGHTS.frescura,
+      weightLabel: '10%',
       score: pillars.scoreFrescura,
+      status: repoAgeDays < 60 ? `Repo < 60d (${repoAgeDays}d)` : getStatusLabel(pillars.scoreFrescura),
       detail: `${derived.stalePercentage.toFixed(0)}% estancados (+60d)`,
+      formula: `max(0, 100 - ${derived.stalePercentage.toFixed(1)}%) = ${pillars.scoreFrescura.toFixed(1)}`,
       tooltip:
         'Porcentaje de la cola abierta con actividad reciente en los últimos 60 días. Cuanto menos estancamiento, mayor puntuación.',
     },
@@ -80,10 +113,22 @@ export function PillarsBreakdown({ health, loading }: PillarsBreakdownProps) {
             Desglose de los 5 pilares
           </h2>
           <p className="text-xs text-zinc-500">
-            Fórmula transparente ponderada de 0 a 100
+            Aportación exacta de cada pilar al Índice Global ({health.globalScore}/100)
           </p>
         </div>
-        <div className="flex items-center gap-3 text-[11px] text-zinc-400">
+        <div className="flex flex-wrap items-center gap-3 text-[11px] text-zinc-400">
+          <button
+            type="button"
+            onClick={() => setShowFormulas((prev) => !prev)}
+            className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-medium transition-colors ${
+              showFormulas
+                ? 'border-indigo-500/40 bg-indigo-500/15 text-indigo-200'
+                : 'border-zinc-800 bg-zinc-900/70 text-zinc-400 hover:text-zinc-200'
+            }`}
+          >
+            <Calculator className="h-3 w-3" />
+            {showFormulas ? 'Ocultar fórmulas' : 'Ver fórmulas'}
+          </button>
           <span className="inline-flex items-center gap-1">
             <span className="h-2 w-2 rounded-full bg-emerald-400" />
             &ge;70
@@ -114,22 +159,42 @@ export function PillarsBreakdown({ health, loading }: PillarsBreakdownProps) {
               : tone === 'amber'
                 ? 'text-amber-400'
                 : 'text-rose-400';
+          const badgeColor =
+            tone === 'emerald'
+              ? 'border-emerald-500/25 bg-emerald-500/10 text-emerald-300'
+              : tone === 'amber'
+                ? 'border-amber-500/25 bg-amber-500/10 text-amber-300'
+                : 'border-rose-500/25 bg-rose-500/10 text-rose-300';
+
+          const maxPts = Math.round(item.weight * 100);
+          const earnedPts = (item.score * item.weight).toFixed(1);
 
           return (
             <div key={item.name} className="space-y-1.5">
-              <div className="flex items-center justify-between gap-2 text-xs">
-                <div className="flex items-center gap-1.5">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div className="flex flex-wrap items-center gap-1.5">
                   <span className="font-medium text-zinc-200">{item.name}</span>
                   <span className="rounded bg-zinc-800/90 px-1.5 py-0.5 font-mono text-[10px] text-zinc-400">
-                    {item.weight}
+                    {item.weightLabel}
+                  </span>
+                  <span
+                    className={`rounded-full border px-2 py-0.5 text-[10px] font-medium ${badgeColor}`}
+                  >
+                    {item.status}
                   </span>
                   <InfoTooltip text={item.tooltip} align="left" />
                 </div>
                 <div className="flex items-center gap-2.5 font-mono tabular-nums">
-                  <span className="hidden text-[11px] text-zinc-500 sm:inline">
+                  <span className="hidden text-[11px] text-zinc-500 md:inline">
                     {item.detail}
                   </span>
-                  <span className={`w-10 text-right font-semibold ${textColor}`}>
+                  <span
+                    title={`Aporta ${earnedPts} de ${maxPts} puntos posibles al Índice Global`}
+                    className="rounded bg-zinc-900 px-1.5 py-0.5 text-[10px] text-zinc-400"
+                  >
+                    +{earnedPts}/{maxPts} pts
+                  </span>
+                  <span className={`w-8 text-right font-semibold ${textColor}`}>
                     {Math.round(item.score)}
                   </span>
                 </div>
@@ -140,6 +205,11 @@ export function PillarsBreakdown({ health, loading }: PillarsBreakdownProps) {
                   style={{ width: `${Math.min(100, Math.max(2, item.score))}%` }}
                 />
               </div>
+              {showFormulas && (
+                <div className="font-mono text-[11px] text-zinc-500">
+                  {item.formula}
+                </div>
+              )}
             </div>
           );
         })}

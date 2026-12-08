@@ -1,5 +1,9 @@
 import {
+  BarChart3,
+  Calendar,
+  Check,
   Clock,
+  Copy,
   Database,
   ExternalLink,
   GitFork,
@@ -8,28 +12,33 @@ import {
   Star,
   Tag,
 } from 'lucide-react';
+import { useState } from 'react';
 import type { RepoAnalysis } from '../../types/github';
 import { formatCompactNumber, formatRelativeDate } from '../../utils/format';
 import { getScoreTone } from '../../utils/healthScore';
 
 interface VerdictHeaderProps {
   analysis: RepoAnalysis;
+  isInComparator: boolean;
   onRefresh: () => void;
+  onAddToComparator: (analysis: RepoAnalysis) => void;
 }
 
-export function VerdictHeader({ analysis, onRefresh }: VerdictHeaderProps) {
-  const { metadata, health, loadingPhase, fromCache, isDemo } = analysis;
+export function VerdictHeader({
+  analysis,
+  isInComparator,
+  onRefresh,
+  onAddToComparator,
+}: VerdictHeaderProps) {
+  const { metadata, health, metrics, loadingPhase, fromCache, isDemo } = analysis;
   const isMetricsLoading = loadingPhase === 'metrics';
+  const [copied, setCopied] = useState(false);
 
   const score = health?.globalScore ?? 0;
   const tone = health ? getScoreTone(score) : 'amber';
 
   const strokeColor =
-    tone === 'emerald'
-      ? '#10b981'
-      : tone === 'amber'
-        ? '#f59e0b'
-        : '#f43f5e';
+    tone === 'emerald' ? '#10b981' : tone === 'amber' ? '#f59e0b' : '#f43f5e';
 
   const glowClass =
     tone === 'emerald'
@@ -45,7 +54,6 @@ export function VerdictHeader({ analysis, onRefresh }: VerdictHeaderProps) {
         ? 'border-amber-500/30 bg-amber-500/15 text-amber-300'
         : 'border-rose-500/30 bg-rose-500/15 text-rose-300';
 
-  // SVG Ring calculations
   const size = 124;
   const strokeWidth = 9;
   const radius = (size - strokeWidth) / 2;
@@ -53,6 +61,25 @@ export function VerdictHeader({ analysis, onRefresh }: VerdictHeaderProps) {
   const dashOffset = circumference - (score / 100) * circumference;
 
   if (!metadata) return null;
+
+  const handleCopySummary = async () => {
+    if (!health || !metrics) return;
+    const summary = [
+      `RepoPulse — ${metadata.fullName} (${health.globalScore}/100)`,
+      `Diagnóstico: ${health.diagnosis.label} — ${health.diagnosis.description}`,
+      `Estrellas: ${metadata.stars} | PRs abiertos: ${metrics.openPrs} | Issues abiertos: ${metrics.openIssues}`,
+      `Absorción 30d: ${Math.round(health.derived.absorptionRate30d)}% (${metrics.closed30d} cerrados / ${metrics.created30d} nuevos) | Ratio PR/Issue: ${health.derived.prIssueRatio.toFixed(2)}x | Estancados +60d: ${Math.round(health.derived.stalePercentage)}%`,
+      metadata.htmlUrl,
+    ].join('\n');
+
+    try {
+      await navigator.clipboard.writeText(summary);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch {
+      // Ignore clipboard failures
+    }
+  };
 
   return (
     <section className="rounded-2xl border border-zinc-800/90 bg-[#111114] p-5 sm:p-6">
@@ -73,7 +100,7 @@ export function VerdictHeader({ analysis, onRefresh }: VerdictHeaderProps) {
                   rel="noreferrer"
                   className="inline-flex items-center gap-1.5 truncate text-lg font-semibold tracking-tight text-zinc-100 hover:text-indigo-300"
                 >
-                  <span className="text-zinc-400 font-normal">{metadata.owner}/</span>
+                  <span className="font-normal text-zinc-400">{metadata.owner}/</span>
                   <span>{metadata.name}</span>
                   <ExternalLink className="h-3.5 w-3.5 text-zinc-500" />
                 </a>
@@ -159,24 +186,74 @@ export function VerdictHeader({ analysis, onRefresh }: VerdictHeaderProps) {
             </span>
             <span className="inline-flex items-center gap-1.5">
               <Clock className="h-3.5 w-3.5 text-zinc-500" />
-              Último push {formatRelativeDate(metadata.pushedAt)}
+              Push {formatRelativeDate(metadata.pushedAt)}
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <Calendar className="h-3.5 w-3.5 text-zinc-500" />
+              Creado {formatRelativeDate(metadata.createdAt)}
             </span>
             {metadata.language && (
               <span className="rounded border border-zinc-800 bg-zinc-900 px-2 py-0.5 text-[11px] text-zinc-300">
                 {metadata.language}
               </span>
             )}
-            <button
-              type="button"
-              onClick={onRefresh}
-              disabled={isMetricsLoading}
-              title="Actualizar datos desde GitHub ignorando la caché"
-              className="ml-auto inline-flex items-center gap-1 rounded-lg border border-zinc-800 bg-zinc-900/70 px-2.5 py-1 text-[11px] font-medium text-zinc-300 transition-colors hover:border-zinc-700 hover:text-zinc-100 disabled:opacity-50"
-            >
-              <RefreshCw className={`h-3 w-3 ${isMetricsLoading ? 'animate-spin' : ''}`} />
-              Actualizar
-            </button>
           </div>
+
+          {/* Quick Action Buttons */}
+          {health && !isMetricsLoading && (
+            <div className="flex flex-wrap items-center gap-2 pt-0.5">
+              <button
+                type="button"
+                onClick={() => onAddToComparator(analysis)}
+                className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                  isInComparator
+                    ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
+                    : 'border-zinc-800 bg-zinc-900/70 text-zinc-300 hover:border-indigo-500/40 hover:text-indigo-200'
+                }`}
+              >
+                {isInComparator ? (
+                  <>
+                    <Check className="h-3 w-3" />
+                    En comparador (abrir)
+                  </>
+                ) : (
+                  <>
+                    <BarChart3 className="h-3 w-3" />
+                    Añadir al comparador
+                  </>
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={handleCopySummary}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-800 bg-zinc-900/70 px-2.5 py-1 text-[11px] font-medium text-zinc-300 transition-colors hover:border-zinc-700 hover:text-zinc-100"
+              >
+                {copied ? (
+                  <>
+                    <Check className="h-3 w-3 text-emerald-400" />
+                    Resumen copiado
+                  </>
+                ) : (
+                  <>
+                    <Copy className="h-3 w-3" />
+                    Copiar resumen
+                  </>
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={onRefresh}
+                disabled={isMetricsLoading}
+                title="Actualizar datos desde GitHub ignorando la caché"
+                className="inline-flex items-center gap-1 rounded-lg border border-zinc-800 bg-zinc-900/70 px-2.5 py-1 text-[11px] font-medium text-zinc-300 transition-colors hover:border-zinc-700 hover:text-zinc-100 disabled:opacity-50"
+              >
+                <RefreshCw className={`h-3 w-3 ${isMetricsLoading ? 'animate-spin' : ''}`} />
+                Actualizar
+              </button>
+            </div>
+          )}
         </div>
 
         {/* Right: Circular Health Score Gauge */}

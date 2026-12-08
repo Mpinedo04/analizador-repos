@@ -47,7 +47,7 @@ export function Header({
                 RepoPulse
               </span>
               <span className="hidden rounded border border-zinc-800 bg-zinc-900 px-1.5 py-0.5 font-mono text-[10px] text-zinc-400 sm:inline-block">
-                v1.0
+                v2.0
               </span>
             </div>
             <p className="hidden text-[11px] text-zinc-500 md:block">

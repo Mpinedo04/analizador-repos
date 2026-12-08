@@ -1,27 +1,64 @@
-import { ArrowRight, ChevronDown, ChevronUp, RotateCcw, SlidersHorizontal } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
-import type { HealthScoreResult, RepoActivityMetrics, RepoMetadata } from '../../types/github';
+import {
+  ArrowRight,
+  ChevronDown,
+  ChevronUp,
+  RotateCcw,
+  SlidersHorizontal,
+  Wand2,
+} from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import type {
+  HealthScoreResult,
+  RepoActivityMetrics,
+  RepoMetadata,
+  WhatIfPresetRequest,
+} from '../../types/github';
 import { getScoreTone, simulateHealthScore } from '../../utils/healthScore';
 
 interface WhatIfSimulatorProps {
   metadata: RepoMetadata | null;
   metrics: RepoActivityMetrics | null;
   health: HealthScoreResult | null;
+  externalPreset?: WhatIfPresetRequest | null;
 }
 
-export function WhatIfSimulator({ metadata, metrics, health }: WhatIfSimulatorProps) {
+export function WhatIfSimulator({
+  metadata,
+  metrics,
+  health,
+  externalPreset,
+}: WhatIfSimulatorProps) {
+  const sectionRef = useRef<HTMLElement | null>(null);
   const [expanded, setExpanded] = useState(false);
   const [simPrs, setSimPrs] = useState(0);
   const [simIssues, setSimIssues] = useState(0);
   const [simAbsorption, setSimAbsorption] = useState(0);
+  const [simStalePct, setSimStalePct] = useState(0);
+  const [activePresetLabel, setActivePresetLabel] = useState<string | null>(null);
 
   useEffect(() => {
     if (metrics && health) {
       setSimPrs(metrics.openPrs);
       setSimIssues(metrics.openIssues);
       setSimAbsorption(Math.min(150, Math.round(health.derived.absorptionRate30d)));
+      setSimStalePct(Math.round(health.derived.stalePercentage));
+      setActivePresetLabel(null);
     }
   }, [metrics, health]);
+
+  useEffect(() => {
+    if (!externalPreset) return;
+    setExpanded(true);
+    setSimPrs(externalPreset.openPrs);
+    setSimIssues(externalPreset.openIssues);
+    setSimAbsorption(Math.min(150, Math.round(externalPreset.absorptionRate30d)));
+    setSimStalePct(Math.round(externalPreset.stalePercentage));
+    setActivePresetLabel(externalPreset.reason);
+
+    setTimeout(() => {
+      sectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }, 60);
+  }, [externalPreset]);
 
   const simulated = useMemo(() => {
     if (!metadata || !health) return null;
@@ -30,9 +67,9 @@ export function WhatIfSimulator({ metadata, metrics, health }: WhatIfSimulatorPr
       openPrs: simPrs,
       openIssues: simIssues,
       absorptionRate30d: simAbsorption,
-      stalePercentage: health.derived.stalePercentage,
+      stalePercentage: simStalePct,
     });
-  }, [metadata, health, simPrs, simIssues, simAbsorption]);
+  }, [metadata, health, simPrs, simIssues, simAbsorption, simStalePct]);
 
   if (!metadata || !metrics || !health || !simulated) return null;
 
@@ -52,10 +89,67 @@ export function WhatIfSimulator({ metadata, metrics, health }: WhatIfSimulatorPr
     setSimPrs(metrics.openPrs);
     setSimIssues(metrics.openIssues);
     setSimAbsorption(Math.min(150, Math.round(health.derived.absorptionRate30d)));
+    setSimStalePct(Math.round(health.derived.stalePercentage));
+    setActivePresetLabel(null);
   };
 
+  const quickScenarios = [
+    {
+      label: 'Reducir PRs al 50%',
+      apply: () => {
+        setSimPrs(Math.floor(metrics.openPrs * 0.5));
+        setActivePresetLabel('Escenario rápido: reducir PRs abiertos a la mitad');
+      },
+    },
+    {
+      label: 'Absorción al 100%',
+      apply: () => {
+        setSimAbsorption(100);
+        setActivePresetLabel('Escenario rápido: cerrar el 100% de lo que entra al mes');
+      },
+    },
+    {
+      label: 'Limpiar cola +60d',
+      apply: () => {
+        setSimStalePct(10);
+        setActivePresetLabel('Escenario rápido: reducir estancamiento +60d al 10%');
+      },
+    },
+  ];
+
+  const pillarDiffs = [
+    {
+      label: 'Absorción',
+      before: Math.round(health.pillars.scoreAbsorcion),
+      after: Math.round(simulated.pillars.scoreAbsorcion),
+    },
+    {
+      label: 'PRs',
+      before: Math.round(health.pillars.scorePRs),
+      after: Math.round(simulated.pillars.scorePRs),
+    },
+    {
+      label: 'Issues',
+      before: Math.round(health.pillars.scoreIssues),
+      after: Math.round(simulated.pillars.scoreIssues),
+    },
+    {
+      label: 'Equilibrio',
+      before: Math.round(health.pillars.scoreEquilibrio),
+      after: Math.round(simulated.pillars.scoreEquilibrio),
+    },
+    {
+      label: 'Frescura',
+      before: Math.round(health.pillars.scoreFrescura),
+      after: Math.round(simulated.pillars.scoreFrescura),
+    },
+  ];
+
   return (
-    <section className="rounded-2xl border border-zinc-800/80 bg-[#111114] transition-colors">
+    <section
+      ref={sectionRef}
+      className="rounded-2xl border border-zinc-800/80 bg-[#111114] transition-colors"
+    >
       <button
         type="button"
         onClick={() => setExpanded((prev) => !prev)}
@@ -70,7 +164,7 @@ export function WhatIfSimulator({ metadata, metrics, health }: WhatIfSimulatorPr
               Simulador &ldquo;What-If&rdquo;
             </h2>
             <p className="text-xs text-zinc-500">
-              Ajusta PRs, issues y tasa de absorción para proyectar la nota del repositorio
+              Ajusta PRs, issues, absorción o deuda +60d para proyectar la nota del repositorio
             </p>
           </div>
         </div>
@@ -82,9 +176,33 @@ export function WhatIfSimulator({ metadata, metrics, health }: WhatIfSimulatorPr
 
       {expanded && (
         <div className="border-t border-zinc-800/80 p-5">
+          {/* Quick 1-click scenarios */}
+          <div className="mb-5 flex flex-wrap items-center gap-2">
+            <span className="inline-flex items-center gap-1 text-[11px] font-medium text-zinc-400">
+              <Wand2 className="h-3 w-3 text-indigo-400" />
+              Escenarios rápidos:
+            </span>
+            {quickScenarios.map((sc) => (
+              <button
+                key={sc.label}
+                type="button"
+                onClick={sc.apply}
+                className="rounded-lg border border-zinc-800 bg-zinc-950/70 px-2.5 py-1 text-[11px] font-medium text-zinc-300 transition-colors hover:border-indigo-500/40 hover:text-indigo-200"
+              >
+                {sc.label}
+              </button>
+            ))}
+          </div>
+
+          {activePresetLabel && (
+            <div className="mb-4 rounded-xl border border-indigo-500/25 bg-indigo-500/10 px-3 py-2 text-xs text-indigo-200">
+              {activePresetLabel}
+            </div>
+          )}
+
           <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
             {/* Sliders */}
-            <div className="space-y-5 lg:col-span-7">
+            <div className="space-y-4 lg:col-span-7">
               <div>
                 <div className="mb-2 flex items-center justify-between text-xs">
                   <label htmlFor="whatif-prs" className="font-medium text-zinc-300">
@@ -101,7 +219,10 @@ export function WhatIfSimulator({ metadata, metrics, health }: WhatIfSimulatorPr
                   min={0}
                   max={maxPrSlider}
                   value={simPrs}
-                  onChange={(e) => setSimPrs(Number(e.target.value))}
+                  onChange={(e) => {
+                    setSimPrs(Number(e.target.value));
+                    setActivePresetLabel(null);
+                  }}
                   className="rp-slider w-full"
                 />
               </div>
@@ -122,7 +243,10 @@ export function WhatIfSimulator({ metadata, metrics, health }: WhatIfSimulatorPr
                   min={0}
                   max={maxIssueSlider}
                   value={simIssues}
-                  onChange={(e) => setSimIssues(Number(e.target.value))}
+                  onChange={(e) => {
+                    setSimIssues(Number(e.target.value));
+                    setActivePresetLabel(null);
+                  }}
                   className="rp-slider w-full"
                 />
               </div>
@@ -145,7 +269,36 @@ export function WhatIfSimulator({ metadata, metrics, health }: WhatIfSimulatorPr
                   min={0}
                   max={150}
                   value={simAbsorption}
-                  onChange={(e) => setSimAbsorption(Number(e.target.value))}
+                  onChange={(e) => {
+                    setSimAbsorption(Number(e.target.value));
+                    setActivePresetLabel(null);
+                  }}
+                  className="rp-slider w-full"
+                />
+              </div>
+
+              <div>
+                <div className="mb-2 flex items-center justify-between text-xs">
+                  <label htmlFor="whatif-stale" className="font-medium text-zinc-300">
+                    Cola estancada (+60d)
+                  </label>
+                  <span className="font-mono tabular-nums text-zinc-200">
+                    {simStalePct}%{' '}
+                    <span className="text-zinc-500">
+                      (actual: {Math.round(health.derived.stalePercentage)}%)
+                    </span>
+                  </span>
+                </div>
+                <input
+                  id="whatif-stale"
+                  type="range"
+                  min={0}
+                  max={100}
+                  value={simStalePct}
+                  onChange={(e) => {
+                    setSimStalePct(Number(e.target.value));
+                    setActivePresetLabel(null);
+                  }}
                   className="rp-slider w-full"
                 />
               </div>
@@ -196,9 +349,39 @@ export function WhatIfSimulator({ metadata, metrics, health }: WhatIfSimulatorPr
                     {simulated.diagnosis.description}
                   </p>
                 </div>
+
+                {/* Before -> After per-pillar diff */}
+                <div className="mt-3 space-y-1 rounded-lg border border-zinc-800/60 bg-zinc-900/30 p-2.5 text-[11px]">
+                  {pillarDiffs.map((p) => {
+                    const diff = p.after - p.before;
+                    return (
+                      <div
+                        key={p.label}
+                        className="flex items-center justify-between font-mono tabular-nums"
+                      >
+                        <span className="font-sans text-zinc-400">{p.label}</span>
+                        <span className="flex items-center gap-1.5">
+                          <span className="text-zinc-500">{p.before}</span>
+                          <span className="text-zinc-600">→</span>
+                          <span
+                            className={
+                              diff > 0
+                                ? 'font-semibold text-emerald-400'
+                                : diff < 0
+                                  ? 'font-semibold text-rose-400'
+                                  : 'text-zinc-300'
+                            }
+                          >
+                            {p.after}
+                          </span>
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
               </div>
 
-              <div className="mt-4 grid grid-cols-3 gap-2 border-t border-zinc-800/80 pt-3 font-mono text-[11px] tabular-nums">
+              <div className="mt-3 grid grid-cols-3 gap-2 border-t border-zinc-800/80 pt-3 font-mono text-[11px] tabular-nums">
                 <div>
                   <div className="text-zinc-500">PRs/1k★</div>
                   <div className="text-zinc-200">{simulated.derived.prDensity1k.toFixed(1)}</div>

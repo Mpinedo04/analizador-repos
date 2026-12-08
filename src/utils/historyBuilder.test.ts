@@ -1,9 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import type { RepoActivityMetrics, RepoHistoryBundle, RepoMetadata } from '../types/github';
 import { calculateHealthScore } from './healthScore';
-import { buildHealthTimeline, generateDemoHistoryBundle } from './historyBuilder';
+import {
+  buildHealthTimeline,
+  formatAdaptivePointLabel,
+  generateDemoHistoryBundle,
+} from './historyBuilder';
 
-const NOW = 1_760_000_000_000;
+const NOW = 1_765_200_000_000; // Dec 2025 reference epoch
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 const SAMPLE_META: RepoMetadata = {
@@ -67,7 +71,6 @@ describe('buildHealthTimeline', () => {
       });
 
       expect(points.length).toBeGreaterThanOrEqual(8);
-      // Timestamps strictly ascending
       for (let i = 1; i < points.length; i += 1) {
         expect(points[i].timestamp).toBeGreaterThan(points[i - 1].timestamp);
       }
@@ -76,6 +79,7 @@ describe('buildHealthTimeline', () => {
       expect(last.globalScore).toBe(exactNow.globalScore);
       expect(last.openPrs).toBe(SAMPLE_METRICS.openPrs);
       expect(last.openIssues).toBe(SAMPLE_METRICS.openIssues);
+      expect(last.isOutsideCoverage).toBe(false);
     }
   });
 
@@ -84,11 +88,13 @@ describe('buildHealthTimeline', () => {
       fullName: SAMPLE_META.fullName,
       fetchedAt: NOW,
       sampledCount: 2,
+      reliableSinceMs: 0,
       truncated: false,
       isDemo: false,
       events: [
         // Opened 12 hours ago and still open -> was NOT open 24h ago (-1 PR)
         {
+          number: 101,
           isPr: true,
           createdAt: NOW - 12 * 60 * 60 * 1000,
           closedAt: null,
@@ -96,6 +102,7 @@ describe('buildHealthTimeline', () => {
         },
         // Opened 5 days ago, closed 6 hours ago -> WAS open 24h ago (+1 Issue)
         {
+          number: 102,
           isPr: false,
           createdAt: NOW - 5 * DAY_MS,
           closedAt: NOW - 6 * 60 * 60 * 1000,
@@ -115,5 +122,120 @@ describe('buildHealthTimeline', () => {
     const first = points[0]; // 24h ago
     expect(first.openPrs).toBe(SAMPLE_METRICS.openPrs - 1);
     expect(first.openIssues).toBe(SAMPLE_METRICS.openIssues + 1);
+  });
+
+  it('prevents the survivorship-bias drop to 0% absorption when sample is truncated', () => {
+    // Reproduces the exact autocraft scenario: a young 25-day repo whose closed stream
+    // was truncated at NOW - 10 days, while old still-open issues appear from NOW - 20 days.
+    const youngMeta: RepoMetadata = {
+      ...SAMPLE_META,
+      createdAt: new Date(NOW - 25 * DAY_MS).toISOString(),
+    };
+    const youngMetrics: RepoActivityMetrics = {
+      ...SAMPLE_METRICS,
+      created30d: 250,
+      closed30d: 220, // 88% absorption
+      staleOpen60d: 0,
+    };
+
+    const reliableSinceMs = NOW - 10 * DAY_MS;
+    const events = [
+      // Old open issues created BEFORE reliableSinceMs (updated recently)
+      ...Array.from({ length: 15 }, (_, i) => ({
+        number: i + 1,
+        isPr: false,
+        createdAt: NOW - (18 - (i % 5)) * DAY_MS,
+        closedAt: null,
+        updatedAt: NOW - DAY_MS,
+      })),
+      // Balanced created + closed inside reliableSinceMs..NOW (~87.5% closed evenly distributed)
+      ...Array.from({ length: 40 }, (_, i) => ({
+        number: 100 + i,
+        isPr: i % 3 === 0,
+        createdAt: NOW - Math.round(((i + 1) / 40) * 9.5 * DAY_MS),
+        closedAt: i % 8 !== 0 ? NOW - Math.round(((i + 0.5) / 40) * 9 * DAY_MS) : null,
+        updatedAt: NOW - Math.round(((i + 0.5) / 40) * 9 * DAY_MS),
+      })),
+    ];
+
+    const history: RepoHistoryBundle = {
+      fullName: youngMeta.fullName,
+      fetchedAt: NOW,
+      events,
+      sampledCount: events.length,
+      reliableSinceMs,
+      truncated: true,
+      isDemo: false,
+    };
+
+    const points = buildHealthTimeline({
+      metadata: youngMeta,
+      metrics: youngMetrics,
+      history,
+      range: 'all',
+      now: NOW,
+    });
+
+    // Not a single point should collapse to 0% absorption!
+    for (const pt of points) {
+      expect(pt.scoreAbsorcion).toBeGreaterThan(50);
+    }
+
+    // Earlier points before reliableSinceMs are honestly marked outside coverage
+    expect(points[0].isOutsideCoverage).toBe(true);
+    expect(points[points.length - 1].isOutsideCoverage).toBe(false);
+  });
+
+  it('updates Frescura dynamically when old stale tickets close (no algebraic cancellation)', () => {
+    const history: RepoHistoryBundle = {
+      fullName: SAMPLE_META.fullName,
+      fetchedAt: NOW,
+      sampledCount: 15,
+      reliableSinceMs: 0,
+      truncated: false,
+      isDemo: false,
+      events: Array.from({ length: 15 }, (_, i) => ({
+        number: 200 + i,
+        isPr: false,
+        // Created 120 days ago, closed 5 days ago -> WERE stale 15 days ago!
+        createdAt: NOW - 120 * DAY_MS,
+        closedAt: NOW - 5 * DAY_MS,
+        updatedAt: NOW - 5 * DAY_MS,
+      })),
+    };
+
+    const points = buildHealthTimeline({
+      metadata: SAMPLE_META,
+      metrics: { ...SAMPLE_METRICS, openIssues: 20, openPrs: 5, staleOpen60d: 2 },
+      history,
+      range: '30d',
+      now: NOW,
+    });
+
+    const thirtyDaysAgo = points[0];
+    const today = points[points.length - 1];
+
+    // 30 days ago there were 15 additional stale open tickets -> significantly lower Frescura
+    expect(thirtyDaysAgo.staleOpen60d).toBeGreaterThan(today.staleOpen60d);
+    expect(thirtyDaysAgo.scoreFrescura).toBeLessThan(today.scoreFrescura);
+  });
+
+  it('uses day-month labels instead of repeated month-year labels for young repos on "all"', () => {
+    const youngMeta: RepoMetadata = {
+      ...SAMPLE_META,
+      createdAt: new Date(NOW - 28 * DAY_MS).toISOString(),
+    };
+    const points = buildHealthTimeline({
+      metadata: youngMeta,
+      metrics: SAMPLE_METRICS,
+      history: null,
+      range: 'all',
+      now: NOW,
+    });
+
+    const uniqueLabels = new Set(points.map((p) => p.label));
+    // With 15 points over 28 days, labels must be distinct dates (not "nov 25" repeated 11x)
+    expect(uniqueLabels.size).toBeGreaterThanOrEqual(10);
+    expect(formatAdaptivePointLabel(NOW, 25 * DAY_MS)).toMatch(/\d{1,2}/);
   });
 });

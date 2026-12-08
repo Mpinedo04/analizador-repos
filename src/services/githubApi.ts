@@ -731,6 +731,7 @@ export async function fetchOrgTopRepos(
 }
 
 interface GitHubIssueListItem {
+  number: number;
   created_at: string;
   closed_at: string | null;
   updated_at: string;
@@ -738,58 +739,117 @@ interface GitHubIssueListItem {
 }
 
 /**
- * Fetches recent (and optionally early) issue/PR lifecycle events via Core API
- * (`/repos/{owner}/{repo}/issues?state=all`) without consuming Search API quota.
- * Cached for 15 minutes in localStorage.
+ * Fetches TWO balanced Core API streams (no Search API quota consumed):
+ * 1) `state=all&sort=created&direction=desc` — unbiased creation history
+ * 2) `state=closed&sort=updated&direction=desc` — unbiased recent closures
+ *
+ * Deduplicates by issue number and calculates `reliableSinceMs`: the earliest
+ * timestamp where BOTH streams have complete coverage, preventing survivorship bias.
  */
 export async function fetchRepoHistoryEvents(
   owner: string,
   repo: string,
-  options: { forceRefresh?: boolean; signal?: AbortSignal } = {}
+  options: { forceRefresh?: boolean; pagesPerStream?: number; signal?: AbortSignal } = {}
 ): Promise<RepoHistoryBundle> {
   const fullName = `${owner}/${repo}`;
+  const hasToken = Boolean(getStoredToken());
+  const defaultPages = hasToken ? 4 : 2;
+  const pagesPerStream = Math.min(6, Math.max(1, options.pagesPerStream ?? defaultPages));
   const { forceRefresh = false, signal } = options;
 
   if (!forceRefresh) {
     const cached = getCachedHistory(fullName);
-    if (cached) return cached;
-  }
-
-  const hasToken = Boolean(getStoredToken());
-  const maxRecentPages = hasToken ? 3 : 2;
-  const collected: GitHubIssueListItem[] = [];
-  let truncated = false;
-
-  for (let page = 1; page <= maxRecentPages; page += 1) {
-    const items = await githubFetch<GitHubIssueListItem[]>(
-      `/repos/${owner}/${repo}/issues?state=all&sort=updated&direction=desc&per_page=100&page=${page}`,
-      'core',
-      signal
-    );
-
-    if (!Array.isArray(items) || items.length === 0) break;
-    collected.push(...items);
-
-    if (items.length < 100) {
-      break;
-    }
-    if (page === maxRecentPages) {
-      truncated = true;
+    if (cached && (cached.pagesPerStream ?? 2) >= pagesPerStream) {
+      return cached;
     }
   }
 
-  const events: RepoIssueEvent[] = collected.map((item) => ({
-    isPr: Boolean(item.pull_request),
-    createdAt: new Date(item.created_at).getTime(),
-    closedAt: item.closed_at ? new Date(item.closed_at).getTime() : null,
-    updatedAt: new Date(item.updated_at).getTime(),
-  }));
+  const fetchStream = async (query: string) => {
+    const collected: GitHubIssueListItem[] = [];
+    let streamTruncated = false;
+
+    for (let page = 1; page <= pagesPerStream; page += 1) {
+      const items = await githubFetch<GitHubIssueListItem[]>(
+        `/repos/${owner}/${repo}/issues?${query}&per_page=100&page=${page}`,
+        'core',
+        signal
+      );
+
+      if (!Array.isArray(items) || items.length === 0) break;
+      collected.push(...items);
+
+      if (items.length < 100) {
+        break;
+      }
+      if (page === pagesPerStream) {
+        streamTruncated = true;
+      }
+    }
+
+    return { collected, streamTruncated };
+  };
+
+  // Run the two streams in parallel (both use Core API, 60/h or 5000/h)
+  const [createdStream, closedStream] = await Promise.all([
+    fetchStream('state=all&sort=created&direction=desc'),
+    fetchStream('state=closed&sort=updated&direction=desc'),
+  ]);
+
+  const byNumber = new Map<number, RepoIssueEvent>();
+  const addItems = (items: GitHubIssueListItem[]) => {
+    for (const item of items) {
+      const createdAt = new Date(item.created_at).getTime();
+      const closedAt = item.closed_at ? new Date(item.closed_at).getTime() : null;
+      const updatedAt = new Date(item.updated_at).getTime();
+      if (!Number.isFinite(createdAt)) continue;
+
+      byNumber.set(item.number, {
+        number: item.number,
+        isPr: Boolean(item.pull_request),
+        createdAt,
+        closedAt: closedAt && Number.isFinite(closedAt) ? closedAt : null,
+        updatedAt: Number.isFinite(updatedAt) ? updatedAt : createdAt,
+      });
+    }
+  };
+
+  addItems(createdStream.collected);
+  addItems(closedStream.collected);
+
+  const oldestCreatedMs = createdStream.collected.reduce<number>(
+    (min, item) => Math.min(min, new Date(item.created_at).getTime()),
+    Infinity
+  );
+
+  // For closed stream sorted by updated desc, the safe complete lower bound for closed_at
+  // is the oldest updated_at returned (since closed_at <= updated_at for every closed issue)
+  const oldestClosedUpdatedMs = closedStream.collected.reduce<number>(
+    (min, item) => Math.min(min, new Date(item.updated_at).getTime()),
+    Infinity
+  );
+
+  const createdFloor =
+    createdStream.streamTruncated && Number.isFinite(oldestCreatedMs)
+      ? oldestCreatedMs
+      : 0;
+  const closedFloor =
+    closedStream.streamTruncated && Number.isFinite(oldestClosedUpdatedMs)
+      ? oldestClosedUpdatedMs
+      : 0;
+
+  const reliableSinceMs = Math.max(createdFloor, closedFloor);
+  const truncated = createdStream.streamTruncated || closedStream.streamTruncated;
+  const events = Array.from(byNumber.values());
 
   const bundle: RepoHistoryBundle = {
     fullName,
     fetchedAt: Date.now(),
     events,
     sampledCount: events.length,
+    createdSampled: createdStream.collected.length,
+    closedSampled: closedStream.collected.length,
+    pagesPerStream,
+    reliableSinceMs,
     truncated,
     isDemo: false,
   };

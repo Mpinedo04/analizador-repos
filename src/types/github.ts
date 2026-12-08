@@ -132,6 +132,7 @@ export type ComparisonMetricKey =
 export type TimeRangeKey = '24h' | '3d' | '7d' | '30d' | 'all';
 
 export interface RepoIssueEvent {
+  number?: number;
   isPr: boolean;
   createdAt: number; // epoch ms
   closedAt: number | null; // epoch ms
@@ -143,6 +144,11 @@ export interface RepoHistoryBundle {
   fetchedAt: number;
   events: RepoIssueEvent[];
   sampledCount: number;
+  createdSampled?: number;
+  closedSampled?: number;
+  pagesPerStream?: number;
+  /** Earliest timestamp (epoch ms) where BOTH created and closed streams have complete coverage; 0 means full repo history */
+  reliableSinceMs: number;
   truncated: boolean;
   isDemo: boolean;
 }
@@ -163,5 +169,16 @@ export interface HealthHistoryPoint {
   closedInBucket: number;
   staleOpen60d: number;
   absorptionRate: number;
+  prIssueRatio: number;
   weightedPressure1k: number;
+  isOutsideCoverage: boolean;
+}
+
+export interface WhatIfPresetRequest {
+  id: number;
+  openPrs: number;
+  openIssues: number;
+  absorptionRate30d: number;
+  stalePercentage: number;
+  reason: string;
 }

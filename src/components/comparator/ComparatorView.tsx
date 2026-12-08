@@ -1,15 +1,20 @@
 import {
+  Activity,
+  AlertTriangle,
   Building2,
+  GitPullRequest,
   KeyRound,
   Loader2,
   Plus,
   Sparkles,
   Square,
   Trash2,
+  Trophy,
 } from 'lucide-react';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import type { RateLimitState, RepoAnalysis, Watchlist } from '../../types/github';
-import { parseOrgInput, parseRepoInput } from '../../utils/format';
+import { formatCompactNumber, parseOrgInput, parseRepoInput } from '../../utils/format';
+import { getScoreTone } from '../../utils/healthScore';
 import { RateLimitBanner } from '../RateLimitBanner';
 import { ComparisonChart } from './ComparisonChart';
 import { ComparisonTable } from './ComparisonTable';
@@ -57,6 +62,27 @@ export function ComparatorView({
   const [repoInput, setRepoInput] = useState('');
   const [orgInput, setOrgInput] = useState('');
   const [formError, setFormError] = useState<string | null>(null);
+
+  const summary = useMemo(() => {
+    const completed = items.filter(
+      (i) => i.loadingPhase === 'complete' && i.health && i.metrics && i.metadata
+    );
+    if (completed.length < 2) return null;
+
+    const avgScore = Math.round(
+      completed.reduce((acc, i) => acc + (i.health?.globalScore ?? 0), 0) /
+        completed.length
+    );
+    const best = [...completed].sort(
+      (a, b) => (b.health?.globalScore ?? 0) - (a.health?.globalScore ?? 0)
+    )[0];
+    const worst = [...completed].sort(
+      (a, b) => (a.health?.globalScore ?? 0) - (b.health?.globalScore ?? 0)
+    )[0];
+    const totalPrs = completed.reduce((acc, i) => acc + (i.metrics?.openPrs ?? 0), 0);
+
+    return { avgScore, best, worst, totalPrs, count: completed.length };
+  }, [items]);
 
   const handleAddRepoSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -263,6 +289,77 @@ export function ComparatorView({
             Explorar comparativa de demostración
           </button>
         </div>
+      )}
+
+      {/* Executive Summary Strip */}
+      {summary && (
+        <section className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="rounded-2xl border border-zinc-800/80 bg-[#111114] p-4">
+            <div className="flex items-center gap-1.5 text-xs text-zinc-400">
+              <Activity className="h-3.5 w-3.5 text-indigo-400" />
+              <span>Salud media ({summary.count} repos)</span>
+            </div>
+            <div
+              className={`mt-2 font-mono text-2xl font-bold tabular-nums ${
+                getScoreTone(summary.avgScore) === 'emerald'
+                  ? 'text-emerald-400'
+                  : getScoreTone(summary.avgScore) === 'amber'
+                    ? 'text-amber-400'
+                    : 'text-rose-400'
+              }`}
+            >
+              {summary.avgScore}
+              <span className="text-xs font-normal text-zinc-500"> / 100</span>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => onOpenRadiography(summary.best)}
+            className="rounded-2xl border border-emerald-500/20 bg-emerald-500/[0.04] p-4 text-left transition-colors hover:border-emerald-500/40"
+          >
+            <div className="flex items-center gap-1.5 text-xs text-emerald-300">
+              <Trophy className="h-3.5 w-3.5" />
+              <span>Más saludable</span>
+            </div>
+            <div className="mt-2 truncate font-mono text-sm font-semibold text-zinc-100">
+              {summary.best.fullName}
+            </div>
+            <div className="mt-0.5 font-mono text-xs text-emerald-400">
+              {summary.best.health?.globalScore}/100 · {summary.best.health?.diagnosis.label}
+            </div>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onOpenRadiography(summary.worst)}
+            className="rounded-2xl border border-rose-500/20 bg-rose-500/[0.04] p-4 text-left transition-colors hover:border-rose-500/40"
+          >
+            <div className="flex items-center gap-1.5 text-xs text-rose-300">
+              <AlertTriangle className="h-3.5 w-3.5" />
+              <span>Mayor atención requerida</span>
+            </div>
+            <div className="mt-2 truncate font-mono text-sm font-semibold text-zinc-100">
+              {summary.worst.fullName}
+            </div>
+            <div className="mt-0.5 font-mono text-xs text-rose-400">
+              {summary.worst.health?.globalScore}/100 · {summary.worst.health?.diagnosis.label}
+            </div>
+          </button>
+
+          <div className="rounded-2xl border border-zinc-800/80 bg-[#111114] p-4">
+            <div className="flex items-center gap-1.5 text-xs text-zinc-400">
+              <GitPullRequest className="h-3.5 w-3.5 text-purple-400" />
+              <span>PRs abiertos combinados</span>
+            </div>
+            <div className="mt-2 font-mono text-2xl font-bold tabular-nums text-zinc-100">
+              {formatCompactNumber(summary.totalPrs)}
+            </div>
+            <div className="mt-0.5 text-[11px] text-zinc-500">
+              Pendientes de revisión en toda la lista
+            </div>
+          </div>
+        </section>
       )}
 
       {/* Interactive Chart */}

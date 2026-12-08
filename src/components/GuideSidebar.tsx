@@ -232,11 +232,36 @@ export function GuideSidebar({
 
           <div className="h-px bg-zinc-800/80" />
 
-          {/* 5. API y Token */}
+          {/* 5. FAQ de la gráfica */}
+          <section className="space-y-2">
+            <h3 className="text-xs font-semibold text-zinc-100">
+              5. ¿Por qué una línea puede ir recta?
+            </h3>
+            <ul className="space-y-1.5 text-[11px] text-zinc-400">
+              <li>
+                <strong className="text-zinc-200">Equilibrio en 100:</strong> significa buena
+                salud — mientras haya ≤ 1 PR por cada 2 issues (<code className="text-zinc-300">≤0.5x</code>), obtiene el máximo.
+              </li>
+              <li>
+                <strong className="text-zinc-200">Frescura en 100:</strong> en repos con menos
+                de 60 días de vida es imposible acumular tickets +60d sin actividad.
+              </li>
+              <li>
+                <strong className="text-zinc-200">Zona sombreada ámbar:</strong> fechas
+                anteriores a la muestra cargada; pulsa{' '}
+                <strong className="text-indigo-300">Ampliar historial</strong> para traer más
+                eventos.
+              </li>
+            </ul>
+          </section>
+
+          <div className="h-px bg-zinc-800/80" />
+
+          {/* 6. API y Token */}
           <section className="space-y-2 rounded-xl border border-zinc-800/80 bg-zinc-900/40 p-3">
             <h3 className="flex items-center gap-1.5 text-xs font-semibold text-zinc-100">
               <Gauge className="h-3.5 w-3.5 text-amber-400" />
-              5. Cuota API y caché (15m)
+              6. Cuota API y caché (15m)
             </h3>
             <p className="text-[11px] text-zinc-400">
               Sin token: <span className="font-mono text-zinc-200">60 req/h</span> y{' '}
