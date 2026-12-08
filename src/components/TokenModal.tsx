@@ -111,9 +111,10 @@ export function TokenModal({
                   Guardado únicamente en tu navegador (<code className="text-zinc-200">localStorage</code>).
                 </p>
                 <p>
-                  No hace falta marcar ningún permiso especial (un Fine-grained PAT con acceso{' '}
-                  <span className="text-zinc-200">Public Repositories (read-only)</span> es suficiente).
-                  Nunca se envía a ningún servidor propio.
+                  <strong className="text-zinc-200">Recomendado:</strong> crea un{' '}
+                  <span className="text-zinc-200">Classic Token sin marcar ninguna casilla</span>{' '}
+                  (funciona en todos los repos públicos sin errores 422), o un Fine-grained PAT con{' '}
+                  <span className="text-zinc-200">Public Repositories (read-only)</span>.
                 </p>
               </div>
             </div>
@@ -146,12 +147,12 @@ export function TokenModal({
               </button>
             ) : (
               <a
-                href="https://github.com/settings/personal-access-tokens/new"
+                href="https://github.com/settings/tokens/new?description=RepoPulse%20(solo%20lectura%20publica)"
                 target="_blank"
                 rel="noreferrer"
                 className="text-xs text-indigo-400 hover:text-indigo-300 hover:underline"
               >
-                Crear token en GitHub →
+                Crear Classic Token (sin scopes) →
               </a>
             )}
 

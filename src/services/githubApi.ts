@@ -211,6 +211,14 @@ async function githubFetch<T>(
     throw new GitHubApiError(detail, response.status, 'rate_limit', resetAt, bucket);
   }
 
+  if (response.status === 401) {
+    throw new GitHubApiError(
+      'Tu GitHub Token no es válido o ha caducado (HTTP 401). Ábrelo en «GitHub Token» para corregirlo o eliminarlo.',
+      401,
+      'unknown'
+    );
+  }
+
   if (response.status === 404) {
     throw new GitHubApiError(
       'No se encontró el repositorio u organización en GitHub (comprueba que sea público y esté bien escrito).',
@@ -220,8 +228,32 @@ async function githubFetch<T>(
   }
 
   if (!response.ok) {
+    let apiDetail = '';
+    try {
+      const body = (await response.json()) as {
+        message?: string;
+        errors?: Array<{ message?: string }>;
+      };
+      const firstErr = body?.errors?.[0]?.message;
+      apiDetail = firstErr || body?.message || '';
+    } catch {
+      // Ignore JSON parse errors
+    }
+
+    if (response.status === 422) {
+      const hasToken = Boolean(getStoredToken());
+      const hint = hasToken
+        ? 'Si usas un Fine-Grained Token (github_pat_...), asegúrate de elegir «Public Repositories (read-only)» o usa un Classic Token sin marcar ningún permiso.'
+        : 'Comprueba que el repositorio sea público y tenga issues/PRs accesibles.';
+      throw new GitHubApiError(
+        `GitHub rechazó la consulta (HTTP 422)${apiDetail ? `: ${apiDetail}` : ''}. ${hint}`,
+        422,
+        'unknown'
+      );
+    }
+
     throw new GitHubApiError(
-      `Error de GitHub API (HTTP ${response.status}).`,
+      `Error de GitHub API (HTTP ${response.status})${apiDetail ? `: ${apiDetail}` : ''}.`,
       response.status,
       'unknown'
     );
@@ -601,30 +633,98 @@ export async function analyzeRepository(
     fetchBusFactor(canonicalOwner, canonicalRepo, signal),
   ]);
 
-  // Note: Search calls run sequentially through SearchRequestQueue when unauthenticated
-  const openIssues = await searchIssuesCount(`${repoFilter} is:issue is:open`, signal);
-  const openPrs = await searchIssuesCount(`${repoFilter} is:pr is:open`, signal);
-  const created30d = await searchIssuesCount(`${repoFilter} created:>=${date30d}`, signal);
-  const closed30d = await searchIssuesCount(
-    `${repoFilter} is:closed closed:>=${date30d}`,
-    signal
-  );
-  const staleOpen60d = await searchIssuesCount(
-    `${repoFilter} is:open updated:<=${date60d}`,
-    signal
-  );
-
+  // Note: Search calls run sequentially through SearchRequestQueue when unauthenticated.
+  // If GitHub Search returns HTTP 422 (e.g. Fine-Grained PAT scope restriction or repo not yet indexed),
+  // fall back automatically to counting separated issues & PRs via Core API `/repos/{owner}/{repo}/issues`.
+  let openIssues = 0;
+  let openPrs = 0;
+  let created30d = 0;
+  let closed30d = 0;
+  let staleOpen60d = 0;
   let mergedPrs30d: number | null = null;
-  if (includeMergedPrs) {
-    try {
-      mergedPrs30d = await searchIssuesCount(
-        `${repoFilter} is:pr is:merged merged:>=${date30d}`,
-        signal
-      );
-    } catch (err) {
-      if ((err as Error)?.name === 'AbortError') throw err;
-      // Optional metric: if search quota just ran out on the 6th call, keep the 5 core metrics
+
+  try {
+    openIssues = await searchIssuesCount(`${repoFilter} is:issue is:open`, signal);
+    openPrs = await searchIssuesCount(`${repoFilter} is:pr is:open`, signal);
+    created30d = await searchIssuesCount(`${repoFilter} created:>=${date30d}`, signal);
+    closed30d = await searchIssuesCount(
+      `${repoFilter} is:closed closed:>=${date30d}`,
+      signal
+    );
+    staleOpen60d = await searchIssuesCount(
+      `${repoFilter} is:open updated:<=${date60d}`,
+      signal
+    );
+
+    if (includeMergedPrs) {
+      try {
+        mergedPrs30d = await searchIssuesCount(
+          `${repoFilter} is:pr is:merged merged:>=${date30d}`,
+          signal
+        );
+      } catch (err) {
+        if ((err as Error)?.name === 'AbortError') throw err;
+        mergedPrs30d = null;
+      }
+    }
+  } catch (err) {
+    if (err instanceof GitHubApiError && err.status === 422) {
+      const nowMs = Date.now();
+      const cutoff30dMs = nowMs - 30 * 24 * 60 * 60 * 1000;
+      const cutoff60dMs = nowMs - 60 * 24 * 60 * 60 * 1000;
+
+      const openItems: GitHubIssueListItem[] = [];
+      for (let page = 1; page <= 3; page += 1) {
+        const batch = await githubFetch<GitHubIssueListItem[]>(
+          `/repos/${canonicalOwner}/${canonicalRepo}/issues?state=open&per_page=100&page=${page}`,
+          'core',
+          signal
+        );
+        if (!Array.isArray(batch) || batch.length === 0) break;
+        openItems.push(...batch);
+        if (batch.length < 100) break;
+      }
+
+      const recentClosed: GitHubIssueListItem[] = [];
+      for (let page = 1; page <= 2; page += 1) {
+        const batch = await githubFetch<GitHubIssueListItem[]>(
+          `/repos/${canonicalOwner}/${canonicalRepo}/issues?state=closed&sort=updated&direction=desc&per_page=100&page=${page}`,
+          'core',
+          signal
+        );
+        if (!Array.isArray(batch) || batch.length === 0) break;
+        recentClosed.push(...batch);
+        if (batch.length < 100) break;
+      }
+
+      const byNum = new Map<number, GitHubIssueListItem>();
+      openItems.forEach((it) => byNum.set(it.number, it));
+      recentClosed.forEach((it) => byNum.set(it.number, it));
+
+      for (const it of openItems) {
+        if (it.pull_request) openPrs += 1;
+        else openIssues += 1;
+        const updatedMs = new Date(it.updated_at).getTime();
+        if (Number.isFinite(updatedMs) && updatedMs <= cutoff60dMs) {
+          staleOpen60d += 1;
+        }
+      }
+
+      for (const it of byNum.values()) {
+        const createdMs = new Date(it.created_at).getTime();
+        if (Number.isFinite(createdMs) && createdMs >= cutoff30dMs) {
+          created30d += 1;
+        }
+        if (it.closed_at) {
+          const closedMs = new Date(it.closed_at).getTime();
+          if (Number.isFinite(closedMs) && closedMs >= cutoff30dMs) {
+            closed30d += 1;
+          }
+        }
+      }
       mergedPrs30d = null;
+    } else {
+      throw err;
     }
   }
 
