@@ -1,4 +1,12 @@
-import { Activity, BarChart3, BookOpen, Gauge, KeyRound, Radar } from 'lucide-react';
+import {
+  Activity,
+  BarChart3,
+  BookOpen,
+  Gauge,
+  KeyRound,
+  Radar,
+  UserSearch,
+} from 'lucide-react';
 import type { AppMode, RateLimitState } from '../types/github';
 import { formatResetCountdown } from '../utils/format';
 
@@ -75,6 +83,18 @@ export function Header({
           </button>
           <button
             type="button"
+            onClick={() => onModeChange('profile')}
+            className={`flex flex-1 items-center justify-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-all sm:flex-initial ${
+              mode === 'profile'
+                ? 'bg-zinc-800 text-zinc-100 shadow-sm'
+                : 'text-zinc-400 hover:text-zinc-200'
+            }`}
+          >
+            <UserSearch className="h-3.5 w-3.5" />
+            Usuario / Org
+          </button>
+          <button
+            type="button"
             onClick={() => onModeChange('comparator')}
             className={`flex flex-1 items-center justify-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-all sm:flex-initial ${
               mode === 'comparator'
@@ -83,7 +103,7 @@ export function Header({
             }`}
           >
             <BarChart3 className="h-3.5 w-3.5" />
-            Comparador &amp; Org
+            Comparador
           </button>
         </nav>
 

@@ -212,12 +212,13 @@ export function GuideSidebar({
                     3
                   </span>
                   <BarChart3 className="h-3.5 w-3.5 text-sky-400" />
-                  <span>Compara organizaciones</span>
+                  <span>Explora perfiles y compara</span>
                 </div>
                 <p className="mt-2 text-[11px] text-zinc-400">
-                  En <strong className="text-zinc-200">Comparador &amp; Org</strong> puedes
-                  escanear una org entera, ver el resumen ejecutivo arriba, ordenar por cualquier
-                  métrica y guardar listas.
+                  En <strong className="text-zinc-200">Usuario / Org</strong> eliges qué repos
+                  de una cuenta analizar en bloque y ves sus radiografías in-situ. En{' '}
+                  <strong className="text-zinc-200">Comparador</strong> los enfrentas en
+                  gráficas y guardas listas.
                 </p>
               </div>
             </div>

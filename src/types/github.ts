@@ -119,7 +119,49 @@ export interface Watchlist {
   createdAt: number;
 }
 
-export type AppMode = 'radiography' | 'comparator';
+export type AppMode = 'radiography' | 'profile' | 'comparator';
+
+export interface GitHubProfile {
+  login: string;
+  name: string | null;
+  avatarUrl: string;
+  bio: string | null;
+  htmlUrl: string;
+  type: 'User' | 'Organization';
+  publicRepos: number;
+  followers: number;
+}
+
+export interface ProfileRepoItem {
+  fullName: string;
+  owner: string;
+  name: string;
+  description: string | null;
+  stars: number;
+  forks: number;
+  language: string | null;
+  pushedAt: string;
+  archived: boolean;
+  isFork: boolean;
+  htmlUrl: string;
+}
+
+export interface AttentionTimelinePoint {
+  label: string;
+  fullRange: string;
+  totalClosed: number;
+  /** Keyed by repo short name -> closed count in that week */
+  counts: Record<string, number>;
+  /** Keyed by repo short name -> % share of total closed in that week */
+  shares: Record<string, number>;
+}
+
+export interface PortfolioAttentionTimeline {
+  repos: string[]; // short names matching keys in counts/shares
+  points: AttentionTimelinePoint[];
+  graphqlCost: number;
+  isDemo: boolean;
+}
 
 export type ComparisonMetricKey =
   | 'globalScore'

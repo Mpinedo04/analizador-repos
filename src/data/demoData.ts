@@ -1,4 +1,10 @@
-import type { RepoActivityMetrics, RepoAnalysis, RepoMetadata } from '../types/github';
+import type {
+  GitHubProfile,
+  ProfileRepoItem,
+  RepoActivityMetrics,
+  RepoAnalysis,
+  RepoMetadata,
+} from '../types/github';
 import { calculateHealthScore } from '../utils/healthScore';
 
 export interface PresetRepoInfo {
@@ -363,4 +369,46 @@ export function getDemoOrgAnalyses(orgName?: string): RepoAnalysis[] {
     if (filtered.length > 0) return filtered.map(seedToAnalysis);
   }
   return DEMO_SEEDS.map(seedToAnalysis);
+}
+
+export function getDemoProfileBundle(): {
+  profile: GitHubProfile;
+  repos: ProfileRepoItem[];
+  analyses: Record<string, RepoAnalysis>;
+} {
+  const storytoldSeeds = DEMO_SEEDS.filter(
+    (s) => s.metadata.owner.toLowerCase() === 'storytold'
+  );
+
+  const profile: GitHubProfile = {
+    login: 'storytold',
+    name: 'Storytold (Demo)',
+    avatarUrl: 'https://avatars.githubusercontent.com/u/9919?v=4',
+    bio: 'Ecosistema de herramientas creativas y motores open-source (datos de demostración).',
+    htmlUrl: 'https://github.com/storytold',
+    type: 'Organization',
+    publicRepos: storytoldSeeds.length,
+    followers: 1240,
+  };
+
+  const repos: ProfileRepoItem[] = storytoldSeeds.map((s) => ({
+    fullName: s.metadata.fullName,
+    owner: s.metadata.owner,
+    name: s.metadata.name,
+    description: s.metadata.description,
+    stars: s.metadata.stars,
+    forks: s.metadata.forks,
+    language: s.metadata.language,
+    pushedAt: s.metadata.pushedAt,
+    archived: s.metadata.archived,
+    isFork: false,
+    htmlUrl: s.metadata.htmlUrl,
+  }));
+
+  const analyses: Record<string, RepoAnalysis> = {};
+  storytoldSeeds.forEach((s) => {
+    analyses[s.metadata.fullName.toLowerCase()] = seedToAnalysis(s);
+  });
+
+  return { profile, repos, analyses };
 }

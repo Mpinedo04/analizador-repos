@@ -3,11 +3,18 @@ import { GuideSidebar } from './components/GuideSidebar';
 import { Header } from './components/Header';
 import { TokenModal } from './components/TokenModal';
 import { ComparatorView } from './components/comparator/ComparatorView';
+import { ProfileExplorerView } from './components/profile/ProfileExplorerView';
 import { RadiographyView } from './components/radiography/RadiographyView';
-import { getAllDemoAnalyses, getDemoRepoAnalysis } from './data/demoData';
+import {
+  getAllDemoAnalyses,
+  getDemoProfileBundle,
+  getDemoRepoAnalysis,
+} from './data/demoData';
 import {
   GitHubApiError,
+  analyzeRepositoriesBatchGraphQL,
   analyzeRepository,
+  fetchGitHubProfileAndRepos,
   fetchOrgTopRepos,
   getRateLimitState,
   subscribeRateLimit,
@@ -17,6 +24,7 @@ import {
   addRecentRepo,
   clearHistoryCache,
   clearRepoCache,
+  getCachedRepo,
   getRecentRepos,
   getStoredToken,
   getWatchlists,
@@ -24,8 +32,16 @@ import {
   saveWatchlists,
   setStoredToken,
 } from './services/storage';
-import type { AppMode, RateLimitState, RepoAnalysis, Watchlist } from './types/github';
+import type {
+  AppMode,
+  GitHubProfile,
+  ProfileRepoItem,
+  RateLimitState,
+  RepoAnalysis,
+  Watchlist,
+} from './types/github';
 import { parseRepoInput } from './utils/format';
+import { calculateHealthScore } from './utils/healthScore';
 
 export default function App() {
   const [mode, setMode] = useState<AppMode>('radiography');
@@ -74,6 +90,25 @@ export default function App() {
     resetAt?: number | null;
   } | null>(null);
   const batchAbortRef = useRef<AbortController | null>(null);
+
+  // Mode 3: Profile / User Explorer state
+  const [profileData, setProfileData] = useState<GitHubProfile | null>(null);
+  const [profileRepos, setProfileRepos] = useState<ProfileRepoItem[]>([]);
+  const [profileAnalyses, setProfileAnalyses] = useState<Record<string, RepoAnalysis>>({});
+  const [profileSelected, setProfileSelected] = useState<Set<string>>(() => new Set());
+  const [profileActiveRepo, setProfileActiveRepo] = useState<string | null>(null);
+  const [loadingProfile, setLoadingProfile] = useState(false);
+  const [isProfileAnalyzing, setIsProfileAnalyzing] = useState(false);
+  const [profileProgress, setProfileProgress] = useState<{
+    completed: number;
+    total: number;
+  } | null>(null);
+  const [profileError, setProfileError] = useState<{
+    message: string;
+    isRateLimit: boolean;
+    resetAt?: number | null;
+  } | null>(null);
+  const profileAbortRef = useRef<AbortController | null>(null);
 
   const handleSaveToken = useCallback((token: string) => {
     setStoredToken(token);
@@ -178,6 +213,7 @@ export default function App() {
       unsubscribe();
       radioAbortRef.current?.abort();
       batchAbortRef.current?.abort();
+      profileAbortRef.current?.abort();
     };
   }, [handleAnalyzeSingle]);
 
@@ -274,6 +310,35 @@ export default function App() {
 
       const hasToken = Boolean(getStoredToken());
       let completedCount = 0;
+
+      // Fast path with token: batch via GitHub GraphQL (3 repos/call, 0 REST Search calls!)
+      if (hasToken) {
+        const parsedTargets = repoNames
+          .map((name) => parseRepoInput(name))
+          .filter((p): p is { owner: string; repo: string; fullName: string } => Boolean(p));
+
+        try {
+          await analyzeRepositoriesBatchGraphQL(parsedTargets, {
+            signal: controller.signal,
+            onRepoComplete: (result) => {
+              if (controller.signal.aborted) return;
+              upsertComparedRepo(result);
+              completedCount += 1;
+              setScanProgress({ completed: completedCount, total: repoNames.length, label });
+            },
+          });
+
+          if (!controller.signal.aborted) {
+            setIsBatchScanning(false);
+            setScanProgress(null);
+          }
+          return;
+        } catch (err) {
+          if ((err as Error)?.name === 'AbortError') return;
+          // Fall back gracefully to sequential REST if GraphQL rejects the token
+          completedCount = 0;
+        }
+      }
 
       for (const fullName of repoNames) {
         if (controller.signal.aborted) break;
@@ -483,6 +548,239 @@ export default function App() {
     [comparedRepos, upsertComparedRepo]
   );
 
+  // Mode 3: Profile / User Explorer handlers
+  const handleSearchProfile = useCallback(async (username: string) => {
+    profileAbortRef.current?.abort();
+    const controller = new AbortController();
+    profileAbortRef.current = controller;
+
+    setLoadingProfile(true);
+    setProfileError(null);
+    setIsProfileAnalyzing(false);
+    setProfileProgress(null);
+
+    try {
+      const { profile, repos } = await fetchGitHubProfileAndRepos(
+        username,
+        controller.signal
+      );
+      if (controller.signal.aborted) return;
+
+      // Hydrate any repos already present in the 15-min cache immediately
+      const cachedMap: Record<string, RepoAnalysis> = {};
+      for (const r of repos) {
+        const cached = getCachedRepo(r.fullName);
+        if (cached) {
+          const health = calculateHealthScore({
+            stars: cached.metadata.stars,
+            openPrs: cached.metrics.openPrs,
+            openIssues: cached.metrics.openIssues,
+            created30d: cached.metrics.created30d,
+            closed30d: cached.metrics.closed30d,
+            staleOpen60d: cached.metrics.staleOpen60d,
+          });
+          cachedMap[r.fullName.toLowerCase()] = {
+            fullName: cached.fullName,
+            loadingPhase: 'complete',
+            fromCache: true,
+            cachedAt: cached.cachedAt,
+            isDemo: false,
+            metadata: cached.metadata,
+            metrics: cached.metrics,
+            health,
+            error: null,
+          };
+        }
+      }
+
+      setProfileData(profile);
+      setProfileRepos(repos);
+      setProfileAnalyses(cachedMap);
+      setProfileSelected(new Set());
+      const firstCached = Object.values(cachedMap)[0]?.fullName ?? null;
+      setProfileActiveRepo(firstCached);
+    } catch (err) {
+      if ((err as Error)?.name === 'AbortError') return;
+      setProfileError({
+        message:
+          err instanceof GitHubApiError
+            ? err.message
+            : `No se pudo cargar el perfil "${username}".`,
+        isRateLimit: err instanceof GitHubApiError && err.type === 'rate_limit',
+        resetAt: err instanceof GitHubApiError ? err.resetAt : null,
+      });
+    } finally {
+      if (!controller.signal.aborted) {
+        setLoadingProfile(false);
+      }
+    }
+  }, []);
+
+  const handleLoadDemoProfile = useCallback(() => {
+    profileAbortRef.current?.abort();
+    const demo = getDemoProfileBundle();
+    setProfileError(null);
+    setLoadingProfile(false);
+    setIsProfileAnalyzing(false);
+    setProfileProgress(null);
+    setProfileData(demo.profile);
+    setProfileRepos(demo.repos);
+    setProfileAnalyses(demo.analyses);
+    setProfileSelected(new Set(demo.repos.slice(0, 3).map((r) => r.fullName.toLowerCase())));
+    setProfileActiveRepo(demo.repos[0]?.fullName ?? null);
+  }, []);
+
+  const handleToggleProfileSelect = useCallback((fullName: string) => {
+    const key = fullName.toLowerCase();
+    setProfileSelected((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  }, []);
+
+  const handleSetProfileSelected = useCallback((names: string[]) => {
+    setProfileSelected(new Set(names.map((n) => n.toLowerCase())));
+  }, []);
+
+  const handleAnalyzeProfileSelected = useCallback(async () => {
+    const selectedFullNames = profileRepos
+      .filter((r) => profileSelected.has(r.fullName.toLowerCase()))
+      .map((r) => r.fullName);
+
+    if (selectedFullNames.length === 0) return;
+
+    profileAbortRef.current?.abort();
+    const controller = new AbortController();
+    profileAbortRef.current = controller;
+
+    setProfileError(null);
+    setIsProfileAnalyzing(true);
+    setProfileProgress({ completed: 0, total: selectedFullNames.length });
+
+    const hasToken = Boolean(getStoredToken());
+    let completed = 0;
+
+    const recordResult = (result: RepoAnalysis) => {
+      setProfileAnalyses((prev) => ({
+        ...prev,
+        [result.fullName.toLowerCase()]: result,
+      }));
+      if (result.loadingPhase === 'complete') {
+        setProfileActiveRepo((prev) => prev ?? result.fullName);
+      }
+    };
+
+    // Fast path with token: GraphQL batch (3 repos/request, 0 Search REST calls)
+    if (hasToken) {
+      const targets = selectedFullNames
+        .map((n) => parseRepoInput(n))
+        .filter((p): p is { owner: string; repo: string; fullName: string } => Boolean(p));
+
+      try {
+        await analyzeRepositoriesBatchGraphQL(targets, {
+          signal: controller.signal,
+          onRepoComplete: (res) => {
+            if (controller.signal.aborted) return;
+            recordResult(res);
+            completed += 1;
+            setProfileProgress({ completed, total: selectedFullNames.length });
+          },
+        });
+        if (!controller.signal.aborted) {
+          setIsProfileAnalyzing(false);
+          setProfileProgress(null);
+        }
+        return;
+      } catch (err) {
+        if ((err as Error)?.name === 'AbortError') return;
+        // Fallback to REST if GraphQL rejects the token
+        completed = 0;
+      }
+    }
+
+    for (const fullName of selectedFullNames) {
+      if (controller.signal.aborted) break;
+      const parsed = parseRepoInput(fullName);
+      if (!parsed) {
+        completed += 1;
+        setProfileProgress({ completed, total: selectedFullNames.length });
+        continue;
+      }
+
+      try {
+        const res = await analyzeRepository(parsed.owner, parsed.repo, {
+          includeMergedPrs: hasToken,
+          signal: controller.signal,
+        });
+        if (!controller.signal.aborted) {
+          recordResult(res);
+        }
+      } catch (err) {
+        if ((err as Error)?.name === 'AbortError') break;
+        if (err instanceof GitHubApiError && err.type === 'rate_limit') {
+          setProfileError({
+            message: `${err.message} Se detuvo tras ${completed}/${selectedFullNames.length} repositorios.`,
+            isRateLimit: true,
+            resetAt: err.resetAt,
+          });
+          break;
+        }
+      }
+
+      completed += 1;
+      setProfileProgress({ completed, total: selectedFullNames.length });
+    }
+
+    if (!controller.signal.aborted) {
+      setIsProfileAnalyzing(false);
+      setProfileProgress(null);
+    }
+  }, [profileRepos, profileSelected]);
+
+  const handleCancelProfileAnalysis = useCallback(() => {
+    profileAbortRef.current?.abort();
+    setIsProfileAnalyzing(false);
+    setProfileProgress(null);
+  }, []);
+
+  const handleRefreshProfileSingleRepo = useCallback(async (owner: string, repo: string) => {
+    const fullName = `${owner}/${repo}`;
+    clearRepoCache(fullName);
+    clearHistoryCache(fullName);
+
+    try {
+      const res = await analyzeRepository(owner, repo, {
+        forceRefresh: true,
+        includeMergedPrs: true,
+      });
+      setProfileAnalyses((prev) => ({
+        ...prev,
+        [res.fullName.toLowerCase()]: res,
+      }));
+      setProfileActiveRepo(res.fullName);
+    } catch (err) {
+      if (err instanceof GitHubApiError) {
+        setProfileError({
+          message: err.message,
+          isRateLimit: err.type === 'rate_limit',
+          resetAt: err.resetAt,
+        });
+      }
+    }
+  }, []);
+
+  const handleSendProfileToComparator = useCallback((list: RepoAnalysis[]) => {
+    setComparedRepos((prev) => {
+      const map = new Map(prev.map((r) => [r.fullName.toLowerCase(), r]));
+      list.forEach((item) => map.set(item.fullName.toLowerCase(), item));
+      return Array.from(map.values());
+    });
+    setMode('comparator');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }, []);
+
   return (
     <div className="flex min-h-screen flex-col">
       <Header
@@ -507,6 +805,31 @@ export default function App() {
                 onLoadDemo={handleLoadDemoSingle}
                 onOpenTokenModal={() => setTokenModalOpen(true)}
                 onAddToComparator={handleAddCurrentToComparator}
+              />
+            ) : mode === 'profile' ? (
+              <ProfileExplorerView
+                profile={profileData}
+                repos={profileRepos}
+                analyses={profileAnalyses}
+                selectedRepoNames={profileSelected}
+                activeRepoName={profileActiveRepo}
+                loadingProfile={loadingProfile}
+                isAnalyzing={isProfileAnalyzing}
+                progress={profileProgress}
+                error={profileError}
+                hasToken={Boolean(storedToken)}
+                comparedRepoNames={comparedRepoNames}
+                onSearchProfile={handleSearchProfile}
+                onLoadDemoProfile={handleLoadDemoProfile}
+                onToggleSelectRepo={handleToggleProfileSelect}
+                onSetSelectedRepos={handleSetProfileSelected}
+                onAnalyzeSelected={handleAnalyzeProfileSelected}
+                onCancelAnalysis={handleCancelProfileAnalysis}
+                onSelectActiveRepo={setProfileActiveRepo}
+                onRefreshSingleRepo={handleRefreshProfileSingleRepo}
+                onSendAllToComparator={handleSendProfileToComparator}
+                onAddSingleToComparator={handleAddCurrentToComparator}
+                onOpenTokenModal={() => setTokenModalOpen(true)}
               />
             ) : (
               <ComparatorView
