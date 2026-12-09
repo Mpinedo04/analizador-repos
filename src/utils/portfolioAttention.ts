@@ -1,10 +1,13 @@
 import type {
   AttentionTimelinePoint,
+  DeveloperRangeKey,
   MotionFramePoint,
   MotionRangeKey,
   PortfolioAttentionTimeline,
+  PortfolioDevelopersBundle,
   PortfolioMotionBundle,
   RepoAnalysis,
+  RepoContributorWindowData,
   RepoMotionTrajectory,
 } from '../types/github';
 
@@ -577,4 +580,243 @@ export function interpolateMotionFrame(
         trail,
       };
     });
+}
+
+export type DeveloperSortBy = 'repos' | 'commits' | 'repoPct';
+export type SortDirection = 'desc' | 'asc';
+
+export interface SortedDeveloperEntry extends SharedDeveloperEntry {
+  /** Highest % share this developer holds in any single visible project */
+  maxRepoPct: number;
+  /** Name of the project where this developer holds their highest % share */
+  topRepoShortName: string;
+  /** Exact % share in the targeted project (when filtering/sorting by a specific repo), else maxRepoPct */
+  targetRepoPct: number;
+  /** Whether this developer contributed (>0 commits) to the targeted project */
+  inTargetRepo: boolean;
+}
+
+/**
+ * Generates realistic, range-differentiated developer activity for Demo mode so users
+ * can explore 24h vs 7d vs 30d vs 90d vs all-time ("Desde creación") instantly.
+ */
+export function buildDemoDevelopersBundle(
+  entries: RepoAttentionEntry[],
+  range: DeveloperRangeKey
+): PortfolioDevelopersBundle {
+  const multiplierByRange: Record<DeveloperRangeKey, number> = {
+    '24h': 0.08,
+    '7d': 0.35,
+    '30d': 1,
+    '90d': 2.7,
+    all: 11.5,
+  };
+
+  const mult = multiplierByRange[range];
+
+  const repos: RepoContributorWindowData[] = entries.map((entry) => {
+    const baseContribs = entry.analysis.metrics?.busFactor.topContributors ?? [];
+    const short = entry.shortName.toLowerCase();
+
+    // Realistic narrative: legacy-exporter is quiet in 24h/7d, active historically; photocraft dominates short windows
+    const repoFactor =
+      range === '24h'
+        ? short.includes('legacy')
+          ? 0
+          : short.includes('design')
+            ? 0.45
+            : short.includes('photo')
+              ? 1.5
+              : 0.9
+        : range === '7d'
+          ? short.includes('legacy')
+            ? 0.25
+            : short.includes('photo')
+              ? 1.35
+              : 0.95
+          : range === 'all'
+            ? short.includes('legacy')
+              ? 2.2
+              : short.includes('anything')
+                ? 1.5
+                : 1.15
+            : 1;
+
+    const scaled = baseContribs
+      .map((c, idx) => {
+        // Slightly shift contributor weights between short-term and all-time so percentages visibly vary by range
+        const rangeBias =
+          range === '24h' || range === '7d'
+            ? idx === 0
+              ? 1.25
+              : idx === 1
+                ? 0.95
+                : 0.55
+            : range === 'all'
+              ? idx === 0
+                ? 0.85
+                : idx === 1
+                  ? 1.15
+                  : 1.3
+              : 1;
+        const commits = Math.round(c.commits * mult * repoFactor * rangeBias);
+        return {
+          login: c.login,
+          avatarUrl: c.avatarUrl,
+          commits,
+        };
+      })
+      .filter((c) => c.commits > 0);
+
+    const total = scaled.reduce((sum, c) => sum + c.commits, 0);
+    const contributors = scaled
+      .sort((a, b) => b.commits - a.commits)
+      .map((c) => ({
+        ...c,
+        percentage: total > 0 ? round1((c.commits / total) * 100) : 0,
+      }));
+
+    return {
+      fullName: entry.fullName,
+      shortName: entry.shortName,
+      totalCommitsInRange: total,
+      sampledCommits: total,
+      truncated: false,
+      contributors,
+    };
+  });
+
+  return {
+    range,
+    fetchedAt: Date.now(),
+    source: 'demo',
+    graphqlCost: 0,
+    repos,
+  };
+}
+
+/**
+ * Cross-aggregates per-repo contributor counts over ONLY the currently visible Radar repos,
+ * and sorts developers by:
+ * - `'repos'`: number of repositories touched
+ * - `'commits'`: total commits across visible repositories in the chosen time window
+ * - `'repoPct'`: % share in a specific target repository (or highest % in any visible repository)
+ */
+export function aggregateAndSortDevelopers(params: {
+  bundle: PortfolioDevelopersBundle;
+  visibleRepoKeys: Set<string>;
+  colorByFullName: Map<string, string>;
+  sortBy: DeveloperSortBy;
+  sortDir: SortDirection;
+  targetRepoFullName: string | null;
+  onlyShared: boolean;
+}): SortedDeveloperEntry[] {
+  const {
+    bundle,
+    visibleRepoKeys,
+    colorByFullName,
+    sortBy,
+    sortDir,
+    targetRepoFullName,
+    onlyShared,
+  } = params;
+
+  const targetKey = targetRepoFullName ? targetRepoFullName.toLowerCase() : null;
+  const devMap = new Map<string, SharedDeveloperEntry>();
+
+  for (const repo of bundle.repos) {
+    const repoKey = repo.fullName.toLowerCase();
+    if (!visibleRepoKeys.has(repoKey)) continue;
+    const color = colorByFullName.get(repoKey) ?? '#818cf8';
+
+    for (const c of repo.contributors) {
+      if (c.commits <= 0) continue;
+      const devKey = c.login.toLowerCase();
+      const slice = {
+        fullName: repo.fullName,
+        shortName: repo.shortName,
+        commits: c.commits,
+        percentage: c.percentage,
+        color,
+      };
+      const existing = devMap.get(devKey);
+      if (!existing) {
+        devMap.set(devKey, {
+          login: c.login,
+          avatarUrl: c.avatarUrl,
+          totalCommits: c.commits,
+          repos: [slice],
+        });
+      } else {
+        existing.totalCommits += c.commits;
+        existing.avatarUrl = existing.avatarUrl ?? c.avatarUrl;
+        existing.repos.push(slice);
+      }
+    }
+  }
+
+  let list: SortedDeveloperEntry[] = Array.from(devMap.values()).map((dev) => {
+    // Sort slices inside each developer card: put targeted repo first if set, else highest % first
+    const orderedRepos = [...dev.repos].sort((a, b) => {
+      if (targetKey) {
+        const aIsTarget = a.fullName.toLowerCase() === targetKey;
+        const bIsTarget = b.fullName.toLowerCase() === targetKey;
+        if (aIsTarget !== bIsTarget) return aIsTarget ? -1 : 1;
+      }
+      if (b.percentage !== a.percentage) return b.percentage - a.percentage;
+      return b.commits - a.commits;
+    });
+
+    const maxSlice = orderedRepos.reduce(
+      (best, r) => (r.percentage > best.percentage ? r : best),
+      orderedRepos[0]
+    );
+    const targetSlice = targetKey
+      ? orderedRepos.find((r) => r.fullName.toLowerCase() === targetKey) ?? null
+      : null;
+
+    return {
+      ...dev,
+      repos: orderedRepos,
+      maxRepoPct: maxSlice?.percentage ?? 0,
+      topRepoShortName: maxSlice?.shortName ?? '',
+      targetRepoPct: targetKey ? targetSlice?.percentage ?? 0 : maxSlice?.percentage ?? 0,
+      inTargetRepo: targetKey ? Boolean(targetSlice) : true,
+    };
+  });
+
+  if (onlyShared) {
+    list = list.filter((d) => d.repos.length >= 2);
+  }
+
+  const dir = sortDir === 'desc' ? -1 : 1;
+
+  list.sort((a, b) => {
+    if (sortBy === 'repos') {
+      if (a.repos.length !== b.repos.length) return (a.repos.length - b.repos.length) * dir;
+      if (a.totalCommits !== b.totalCommits) return (a.totalCommits - b.totalCommits) * dir;
+      return b.maxRepoPct - a.maxRepoPct;
+    }
+
+    if (sortBy === 'commits') {
+      if (a.totalCommits !== b.totalCommits) return (a.totalCommits - b.totalCommits) * dir;
+      if (a.repos.length !== b.repos.length) return (a.repos.length - b.repos.length) * dir;
+      return b.maxRepoPct - a.maxRepoPct;
+    }
+
+    // sortBy === 'repoPct'
+    if (targetKey && a.inTargetRepo !== b.inTargetRepo) {
+      // Always keep developers who actually contributed to the targeted repo ahead of 0% developers
+      return a.inTargetRepo ? -1 : 1;
+    }
+    if (a.targetRepoPct !== b.targetRepoPct) {
+      return (a.targetRepoPct - b.targetRepoPct) * dir;
+    }
+    if (a.totalCommits !== b.totalCommits) {
+      return (a.totalCommits - b.totalCommits) * dir;
+    }
+    return b.repos.length - a.repos.length;
+  });
+
+  return list;
 }

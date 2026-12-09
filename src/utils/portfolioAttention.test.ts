@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { getDemoProfileBundle } from '../data/demoData';
 import {
+  aggregateAndSortDevelopers,
   buildDemoAttentionTimeline,
+  buildDemoDevelopersBundle,
   buildDemoMotionBundle,
   computeDynamicMotionThreshold,
   computePortfolioAttention,
@@ -106,5 +108,111 @@ describe('computePortfolioAttention', () => {
 
     // At least one demo repo (e.g. photocraft or legacy-exporter) crosses quadrants
     expect(endBubbles.some((b) => b.changedQuadrant)).toBe(true);
+  });
+
+  it('generates distinct demo developer bundles per time range and sorts by repos, commits, and project %', () => {
+    const demo = getDemoProfileBundle();
+    const summary = computePortfolioAttention(Object.values(demo.analyses));
+    const allVisible = new Set(summary.entries.map((e) => e.fullName.toLowerCase()));
+    const colorMap = new Map(summary.entries.map((e) => [e.fullName.toLowerCase(), e.color]));
+
+    const b24h = buildDemoDevelopersBundle(summary.entries, '24h');
+    const b30d = buildDemoDevelopersBundle(summary.entries, '30d');
+    const bAll = buildDemoDevelopersBundle(summary.entries, 'all');
+
+    const sumCommits = (b: typeof b30d) =>
+      b.repos.reduce((acc, r) => acc + r.totalCommitsInRange, 0);
+
+    expect(sumCommits(b24h)).toBeLessThan(sumCommits(b30d));
+    expect(sumCommits(b30d)).toBeLessThan(sumCommits(bAll));
+
+    // Sort by repos desc vs asc
+    const byReposDesc = aggregateAndSortDevelopers({
+      bundle: b30d,
+      visibleRepoKeys: allVisible,
+      colorByFullName: colorMap,
+      sortBy: 'repos',
+      sortDir: 'desc',
+      targetRepoFullName: null,
+      onlyShared: false,
+    });
+    const byReposAsc = aggregateAndSortDevelopers({
+      bundle: b30d,
+      visibleRepoKeys: allVisible,
+      colorByFullName: colorMap,
+      sortBy: 'repos',
+      sortDir: 'asc',
+      targetRepoFullName: null,
+      onlyShared: false,
+    });
+    expect(byReposDesc[0].repos.length).toBeGreaterThanOrEqual(
+      byReposDesc[byReposDesc.length - 1].repos.length
+    );
+    expect(byReposAsc[0].repos.length).toBeLessThanOrEqual(
+      byReposAsc[byReposAsc.length - 1].repos.length
+    );
+
+    // Sort by total commits desc
+    const byCommits = aggregateAndSortDevelopers({
+      bundle: b30d,
+      visibleRepoKeys: allVisible,
+      colorByFullName: colorMap,
+      sortBy: 'commits',
+      sortDir: 'desc',
+      targetRepoFullName: null,
+      onlyShared: false,
+    });
+    for (let i = 1; i < byCommits.length; i += 1) {
+      expect(byCommits[i - 1].totalCommits).toBeGreaterThanOrEqual(byCommits[i].totalCommits);
+    }
+
+    // Sort by % in a specific project (storytold/photocraft)
+    const byPhotoPct = aggregateAndSortDevelopers({
+      bundle: b30d,
+      visibleRepoKeys: allVisible,
+      colorByFullName: colorMap,
+      sortBy: 'repoPct',
+      sortDir: 'desc',
+      targetRepoFullName: 'storytold/photocraft',
+      onlyShared: false,
+    });
+    expect(byPhotoPct[0].inTargetRepo).toBe(true);
+    expect(byPhotoPct[0].repos[0].shortName).toBe('photocraft');
+    for (let i = 1; i < byPhotoPct.length; i += 1) {
+      if (byPhotoPct[i - 1].inTargetRepo && byPhotoPct[i].inTargetRepo) {
+        expect(byPhotoPct[i - 1].targetRepoPct).toBeGreaterThanOrEqual(
+          byPhotoPct[i].targetRepoPct
+        );
+      }
+    }
+
+    // onlyShared filters strictly to developers with >= 2 repos
+    const sharedOnly = aggregateAndSortDevelopers({
+      bundle: b30d,
+      visibleRepoKeys: allVisible,
+      colorByFullName: colorMap,
+      sortBy: 'repos',
+      sortDir: 'desc',
+      targetRepoFullName: null,
+      onlyShared: true,
+    });
+    expect(sharedOnly.length).toBeGreaterThan(0);
+    expect(sharedOnly.every((d) => d.repos.length >= 2)).toBe(true);
+
+    // Hiding storytold/photocraft excludes it from developer aggregation immediately
+    const withoutPhoto = new Set(allVisible);
+    withoutPhoto.delete('storytold/photocraft');
+    const filtered = aggregateAndSortDevelopers({
+      bundle: b30d,
+      visibleRepoKeys: withoutPhoto,
+      colorByFullName: colorMap,
+      sortBy: 'commits',
+      sortDir: 'desc',
+      targetRepoFullName: null,
+      onlyShared: false,
+    });
+    expect(
+      filtered.every((d) => d.repos.every((r) => r.shortName !== 'photocraft'))
+    ).toBe(true);
   });
 });

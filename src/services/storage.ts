@@ -1,6 +1,8 @@
 import type {
   AggregatedHistoryBundle,
+  DeveloperRangeKey,
   MotionRangeKey,
+  PortfolioDevelopersBundle,
   PortfolioMotionBundle,
   RepoActivityMetrics,
   RepoHistoryBundle,
@@ -14,6 +16,7 @@ const CACHE_PREFIX = 'repopulse_repo_cache_v1:';
 const HISTORY_CACHE_PREFIX = 'repopulse_history_cache_v2:';
 const GQL_HISTORY_CACHE_PREFIX = 'repopulse_gql_history_v1:';
 const MOTION_CACHE_PREFIX = 'repopulse_motion_v1:';
+const DEV_RANGE_CACHE_PREFIX = 'repopulse_devs_v1:';
 const WATCHLISTS_KEY = 'repopulse_watchlists_v1';
 const RECENT_REPOS_KEY = 'repopulse_recent_repos_v1';
 
@@ -296,6 +299,47 @@ export function setCachedMotionBundle(
     pruneExpiredCache();
     try {
       const key = `${MOTION_CACHE_PREFIX}${bundle.range}:${signature}`;
+      localStorage.setItem(key, JSON.stringify(bundle));
+    } catch {
+      // Ignore
+    }
+  }
+}
+
+export function getCachedDevelopersBundle(
+  signature: string,
+  range: DeveloperRangeKey
+): PortfolioDevelopersBundle | null {
+  try {
+    const key = `${DEV_RANGE_CACHE_PREFIX}${range}:${signature}`;
+    const raw = localStorage.getItem(key);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as PortfolioDevelopersBundle;
+    if (!parsed || typeof parsed.fetchedAt !== 'number' || !Array.isArray(parsed.repos)) {
+      localStorage.removeItem(key);
+      return null;
+    }
+    if (Date.now() - parsed.fetchedAt > CACHE_TTL_MS) {
+      localStorage.removeItem(key);
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+export function setCachedDevelopersBundle(
+  signature: string,
+  bundle: PortfolioDevelopersBundle
+): void {
+  try {
+    const key = `${DEV_RANGE_CACHE_PREFIX}${bundle.range}:${signature}`;
+    localStorage.setItem(key, JSON.stringify(bundle));
+  } catch {
+    pruneExpiredCache();
+    try {
+      const key = `${DEV_RANGE_CACHE_PREFIX}${bundle.range}:${signature}`;
       localStorage.setItem(key, JSON.stringify(bundle));
     } catch {
       // Ignore

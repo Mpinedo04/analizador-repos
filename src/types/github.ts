@@ -196,6 +196,33 @@ export interface PortfolioMotionBundle {
   isDemo: boolean;
 }
 
+export type DeveloperRangeKey = '24h' | '7d' | '30d' | '90d' | 'all';
+
+export interface RepoContributorWindowData {
+  fullName: string;
+  shortName: string;
+  /** Total commits in the selected time range (or all-time total for 'all') */
+  totalCommitsInRange: number;
+  /** Number of commits actually inspected/counted */
+  sampledCommits: number;
+  /** True if repo had more commits/contributors in the window than sampled */
+  truncated: boolean;
+  contributors: Array<{
+    login: string;
+    avatarUrl?: string;
+    commits: number;
+    percentage: number;
+  }>;
+}
+
+export interface PortfolioDevelopersBundle {
+  range: DeveloperRangeKey;
+  fetchedAt: number;
+  source: 'graphql' | 'rest' | 'demo';
+  graphqlCost: number;
+  repos: RepoContributorWindowData[];
+}
+
 export type ComparisonMetricKey =
   | 'globalScore'
   | 'openPrs'

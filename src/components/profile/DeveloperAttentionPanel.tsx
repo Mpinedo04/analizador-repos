@@ -2,7 +2,6 @@ import {
   AlertTriangle,
   ArrowUpRight,
   Compass,
-  GitBranch,
   KeyRound,
   Layers,
   Loader2,
@@ -30,6 +29,7 @@ import {
 } from '../../utils/portfolioAttention';
 import { InfoTooltip } from '../Tooltip';
 import { AttentionMotionMatrix } from './AttentionMotionMatrix';
+import { SharedDevelopersPanel } from './SharedDevelopersPanel';
 
 interface DeveloperAttentionPanelProps {
   analyses: RepoAnalysis[];
@@ -907,88 +907,18 @@ export function DeveloperAttentionPanel({
         </div>
       )}
 
-      {/* TAB 3: Shared Developers Across the Repo Family */}
+      {/* TAB 3: Shared Developers Across the Repo Family (Time-ranged + Sortable) */}
       {activeTab === 'devs' && (
-        <div className="mt-4 space-y-3">
-          <p className="text-xs text-zinc-400">
-            Cruce automático de los últimos 50 commits de cada repositorio (sin peticiones extra): muestra qué desarrolladores se reparten entre varias apps y dónde concentran su código reciente.
-          </p>
-
-          {activeSummary.sharedDevelopers.length === 0 ? (
-            <div className="rounded-xl border border-zinc-800/80 bg-zinc-950/60 p-6 text-center text-xs text-zinc-500">
-              No hay suficientes commits recientes para cruzar contribuidores.
-            </div>
-          ) : (
-            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-              {activeSummary.sharedDevelopers.map((dev) => (
-                <div
-                  key={dev.login}
-                  className="rounded-xl border border-zinc-800/80 bg-zinc-950/60 p-3.5"
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2">
-                      {dev.avatarUrl ? (
-                        <img
-                          src={dev.avatarUrl}
-                          alt={dev.login}
-                          className="h-6 w-6 rounded-full border border-zinc-800 object-cover"
-                        />
-                      ) : (
-                        <div className="flex h-6 w-6 items-center justify-center rounded-full bg-zinc-800 text-[10px] font-semibold text-zinc-300">
-                          {dev.login.slice(0, 2).toUpperCase()}
-                        </div>
-                      )}
-                      <span className="font-mono text-xs font-semibold text-zinc-100">
-                        {dev.login}
-                      </span>
-                    </div>
-                    <span className="inline-flex items-center gap-1 font-mono text-[11px] text-zinc-400">
-                      <GitBranch className="h-3 w-3 text-zinc-500" />
-                      {dev.repos.length} {dev.repos.length === 1 ? 'repo' : 'repos'} ·{' '}
-                      {dev.totalCommits} commits
-                    </span>
-                  </div>
-
-                  <div className="mt-2.5 flex flex-wrap gap-1.5">
-                    {dev.repos.map((r) => {
-                      const isHovered = hoveredKey === r.fullName.toLowerCase();
-                      const isDimmed = hoveredKey !== null && !isHovered;
-                      return (
-                        <button
-                          key={r.fullName}
-                          type="button"
-                          onClick={() => onSelectRepo(r.fullName)}
-                          onMouseEnter={() => setHoveredRepoFullName(r.fullName)}
-                          onMouseLeave={() => setHoveredRepoFullName(null)}
-                          style={{
-                            borderColor: isHovered ? r.color : undefined,
-                            boxShadow: isHovered ? `0 0 10px ${r.color}40` : undefined,
-                          }}
-                          className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 text-[11px] font-medium transition-colors duration-150 ${
-                            isHovered
-                              ? 'bg-zinc-800 text-white'
-                              : isDimmed
-                                ? 'border-zinc-800/70 bg-zinc-900/40 opacity-45'
-                                : 'border-zinc-800 bg-zinc-900/80 hover:border-zinc-700'
-                          }`}
-                        >
-                          <span
-                            className="h-2 w-2 rounded-full"
-                            style={{ backgroundColor: r.color }}
-                          />
-                          <span className="font-mono text-zinc-200">{r.shortName}</span>
-                          <span className="font-mono text-[10px] text-zinc-400">
-                            {r.percentage.toFixed(0)}%
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
+        <SharedDevelopersPanel
+          entries={fullSummary.entries}
+          visibleRepos={visibleRepos}
+          hasToken={hasToken}
+          isDemo={isDemo}
+          hoveredRepoName={hoveredRepoFullName}
+          onHoverRepo={setHoveredRepoFullName}
+          onSelectRepo={onSelectRepo}
+          onOpenTokenModal={onOpenTokenModal}
+        />
       )}
     </section>
   );
