@@ -1,7 +1,11 @@
 import type {
   AttentionTimelinePoint,
+  MotionFramePoint,
+  MotionRangeKey,
   PortfolioAttentionTimeline,
+  PortfolioMotionBundle,
   RepoAnalysis,
+  RepoMotionTrajectory,
 } from '../types/github';
 
 export type AttentionQuadrant =
@@ -333,4 +337,244 @@ export function buildDemoAttentionTimeline(
     graphqlCost: 0,
     isDemo: true,
   };
+}
+
+export function classifyAttentionQuadrant(
+  closed: number,
+  score: number,
+  threshold: number
+): AttentionQuadrant {
+  const isHigh = closed >= threshold;
+  const isHealthy = score >= 70;
+  if (isHigh && isHealthy) return 'foco_sano';
+  if (isHigh && !isHealthy) return 'foco_saturado';
+  if (!isHigh && isHealthy) return 'piloto_automatico';
+  return 'abandonado';
+}
+
+export function computeDynamicMotionThreshold(values: number[]): number {
+  if (values.length === 0) return 1;
+  const maxVal = Math.max(...values, 0);
+  if (maxVal <= 0) return 1;
+  const meanVal = values.reduce((acc, v) => acc + v, 0) / values.length;
+  return Math.max(
+    1,
+    Math.min(
+      Math.round(maxVal * 0.85),
+      Math.round(Math.max(meanVal, maxVal * 0.35))
+    )
+  );
+}
+
+/**
+ * Generates realistic 6-frame 2D trajectories for Demo Mode so users can immediately
+ * watch bubbles glide across quadrants (e.g., photocraft rising into green, craft-anything
+ * getting congested, legacy-exporter drifting into the abandoned red zone).
+ */
+export function buildDemoMotionBundle(
+  entries: RepoAttentionEntry[],
+  range: MotionRangeKey,
+  now = Date.now()
+): PortfolioMotionBundle {
+  const DAY_MS = 24 * 60 * 60 * 1000;
+  const spanDays =
+    range === '7d' ? 7 : range === '30d' ? 30 : range === '90d' ? 90 : 180;
+  const FRAME_COUNT = 6;
+  const bucketFraction = (spanDays / FRAME_COUNT) / 30;
+
+  const fmtLabel = (ms: number, isLast: boolean) => {
+    if (isLast) return 'Hoy';
+    const d = new Date(ms);
+    return spanDays > 120
+      ? d.toLocaleDateString('es-ES', { month: 'short', year: '2-digit' })
+      : d.toLocaleDateString('es-ES', { day: '2-digit', month: 'short' });
+  };
+
+  const fmtFull = (ms: number) =>
+    new Date(ms).toLocaleDateString('es-ES', {
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+    });
+
+  const timestamps = Array.from({ length: FRAME_COUNT }, (_, i) =>
+    i === FRAME_COUNT - 1
+      ? now
+      : Math.round(now - spanDays * DAY_MS + (spanDays * DAY_MS * (i + 1)) / FRAME_COUNT)
+  );
+
+  const trajectories: RepoMotionTrajectory[] = entries.map((entry, idx) => {
+    const endClosed = Math.max(1, Math.round(entry.closed30d * bucketFraction));
+    const endCreated = Math.max(1, Math.round(entry.created30d * bucketFraction));
+    const endScore = entry.score;
+
+    // Give each demo repo a distinct realistic arc ending at its exact current coordinates
+    let startScoreOffset = 0;
+    let startClosedMult = 1;
+    if (entry.shortName === 'photocraft' || idx === 0) {
+      // Rose from amber/reddish into strong green high-attention focus
+      startScoreOffset = -34;
+      startClosedMult = 0.42;
+    } else if (entry.shortName === 'craft-anything' || idx === 1) {
+      // Started healthy, got flooded with PRs and dipped into saturated amber
+      startScoreOffset = 22;
+      startClosedMult = 0.72;
+    } else if (entry.shortName === 'legacy-exporter') {
+      // Started moderately active & healthy, gradually abandoned into red quadrant!
+      startScoreOffset = 34;
+      startClosedMult = 4.2;
+    } else if (entry.shortName === 'canvas-engine') {
+      // Climbed steadily from congested into healthy green
+      startScoreOffset = -18;
+      startClosedMult = 0.85;
+    } else {
+      startScoreOffset = -6;
+      startClosedMult = 1.15;
+    }
+
+    const frames: MotionFramePoint[] = timestamps.map((ts, fIdx) => {
+      const p = fIdx / (FRAME_COUNT - 1); // 0 -> 1
+      const wave = Math.sin(p * Math.PI) * (idx % 2 === 0 ? 4 : -4);
+      const isLast = fIdx === FRAME_COUNT - 1;
+
+      const score = isLast
+        ? endScore
+        : Math.max(
+            8,
+            Math.min(100, Math.round(endScore + startScoreOffset * (1 - p) + wave))
+          );
+
+      const closedInBucket = isLast
+        ? endClosed
+        : Math.max(
+            0,
+            Math.round(endClosed * (startClosedMult + (1 - startClosedMult) * p))
+          );
+
+      const createdInBucket = isLast
+        ? endCreated
+        : Math.max(0, Math.round(endCreated * (0.85 + 0.15 * p)));
+
+      const openTotal = isLast
+        ? entry.openTotal
+        : Math.max(5, Math.round(entry.openTotal * (0.7 + 0.3 * p)));
+
+      return {
+        timestamp: ts,
+        label: fmtLabel(ts, isLast),
+        fullDateLabel: fmtFull(ts),
+        closedInBucket,
+        createdInBucket,
+        score,
+        openTotal,
+      };
+    });
+
+    return {
+      fullName: entry.fullName,
+      shortName: entry.shortName,
+      color: entry.color,
+      frames,
+      scoreDelta: frames[frames.length - 1].score - frames[0].score,
+    };
+  });
+
+  return {
+    range,
+    fetchedAt: now,
+    frameLabels: timestamps.map((ts, i) => fmtLabel(ts, i === FRAME_COUNT - 1)),
+    frameFullDates: timestamps.map((ts) => fmtFull(ts)),
+    trajectories,
+    graphqlCost: 0,
+    isDemo: true,
+  };
+}
+
+export interface InterpolatedMotionBubble {
+  fullName: string;
+  shortName: string;
+  color: string;
+  x: number; // interpolated closedInBucket
+  y: number; // interpolated score (0-100)
+  openTotal: number;
+  createdInBucket: number;
+  quadrant: AttentionQuadrant;
+  startQuadrant: AttentionQuadrant;
+  endQuadrant: AttentionQuadrant;
+  changedQuadrant: boolean;
+  scoreDelta: number;
+  /** Exact trail coordinates from frame 0 up to current interpolated point (x, y) */
+  trail: Array<{ x: number; y: number; label: string }>;
+}
+
+/**
+ * Smoothly interpolates all trajectory bubbles at any float progress `frameProgress`
+ * in `[0, frameCount - 1]` and returns both current `(x, y)` and full motion trails.
+ */
+export function interpolateMotionFrame(
+  trajectories: RepoMotionTrajectory[],
+  frameProgress: number,
+  thresholdX: number
+): InterpolatedMotionBubble[] {
+  return trajectories
+    .filter((t) => t.frames.length > 0)
+    .map((traj) => {
+      const maxIdx = traj.frames.length - 1;
+      const clamped = Math.min(maxIdx, Math.max(0, frameProgress));
+      const idx0 = Math.floor(clamped);
+      const idx1 = Math.min(maxIdx, idx0 + 1);
+      const frac = clamped - idx0;
+
+      const f0 = traj.frames[idx0];
+      const f1 = traj.frames[idx1];
+
+      const x = f0.closedInBucket + (f1.closedInBucket - f0.closedInBucket) * frac;
+      const y = f0.score + (f1.score - f0.score) * frac;
+      const openTotal = Math.round(f0.openTotal + (f1.openTotal - f0.openTotal) * frac);
+      const createdInBucket = Math.round(
+        f0.createdInBucket + (f1.createdInBucket - f0.createdInBucket) * frac
+      );
+
+      const trail: Array<{ x: number; y: number; label: string }> = [];
+      for (let i = 0; i <= idx0; i += 1) {
+        trail.push({
+          x: traj.frames[i].closedInBucket,
+          y: traj.frames[i].score,
+          label: traj.frames[i].label,
+        });
+      }
+      if (frac > 0.001) {
+        trail.push({ x, y, label: f1.label });
+      }
+
+      const firstFrame = traj.frames[0];
+      const lastFrame = traj.frames[maxIdx];
+      const startQuadrant = classifyAttentionQuadrant(
+        firstFrame.closedInBucket,
+        firstFrame.score,
+        thresholdX
+      );
+      const endQuadrant = classifyAttentionQuadrant(
+        lastFrame.closedInBucket,
+        lastFrame.score,
+        thresholdX
+      );
+      const quadrant = classifyAttentionQuadrant(x, y, thresholdX);
+
+      return {
+        fullName: traj.fullName,
+        shortName: traj.shortName,
+        color: traj.color,
+        x,
+        y,
+        openTotal,
+        createdInBucket,
+        quadrant,
+        startQuadrant,
+        endQuadrant,
+        changedQuadrant: startQuadrant !== endQuadrant,
+        scoreDelta: traj.scoreDelta,
+        trail,
+      };
+    });
 }

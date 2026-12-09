@@ -2,7 +2,10 @@ import { describe, expect, it } from 'vitest';
 import { getDemoProfileBundle } from '../data/demoData';
 import {
   buildDemoAttentionTimeline,
+  buildDemoMotionBundle,
+  computeDynamicMotionThreshold,
   computePortfolioAttention,
+  interpolateMotionFrame,
 } from './portfolioAttention';
 
 describe('computePortfolioAttention', () => {
@@ -72,5 +75,36 @@ describe('computePortfolioAttention', () => {
       expect(shareSum).toBeGreaterThan(98);
       expect(shareSum).toBeLessThanOrEqual(101);
     }
+  });
+
+  it('interpolates 2D motion frames smoothly, builds growing trails, and detects quadrant crossings', () => {
+    const demo = getDemoProfileBundle();
+    const summary = computePortfolioAttention(Object.values(demo.analyses));
+    const motion = buildDemoMotionBundle(summary.entries, '30d');
+
+    expect(motion.trajectories.length).toBe(summary.entries.length);
+    expect(motion.frameLabels).toHaveLength(6);
+
+    const allClosed = motion.trajectories.flatMap((t) =>
+      t.frames.map((f) => f.closedInBucket)
+    );
+    const threshold = computeDynamicMotionThreshold(allClosed);
+
+    // At frame 0, trail has 1 point; at midpoint 2.5, trail has 4 points (0, 1, 2, interpolated 2.5)
+    const startBubbles = interpolateMotionFrame(motion.trajectories, 0, threshold);
+    const midBubbles = interpolateMotionFrame(motion.trajectories, 2.5, threshold);
+    const endBubbles = interpolateMotionFrame(motion.trajectories, 5, threshold);
+
+    expect(startBubbles[0].trail).toHaveLength(1);
+    expect(midBubbles[0].trail).toHaveLength(4);
+    expect(endBubbles[0].trail).toHaveLength(6);
+
+    // Midpoint interpolation is strictly between frame 2 and frame 3
+    const traj0 = motion.trajectories[0];
+    const expectedMidY = (traj0.frames[2].score + traj0.frames[3].score) / 2;
+    expect(midBubbles[0].y).toBeCloseTo(expectedMidY, 4);
+
+    // At least one demo repo (e.g. photocraft or legacy-exporter) crosses quadrants
+    expect(endBubbles.some((b) => b.changedQuadrant)).toBe(true);
   });
 });

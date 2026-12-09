@@ -14,27 +14,20 @@ import {
   Area,
   AreaChart,
   CartesianGrid,
-  Cell,
-  ReferenceArea,
-  ReferenceLine,
   ResponsiveContainer,
-  Scatter,
-  ScatterChart,
   Tooltip as RechartsTooltip,
   XAxis,
   YAxis,
-  ZAxis,
 } from 'recharts';
 import { fetchPortfolioAttentionTimelineGraphQL } from '../../services/githubApi';
 import type { PortfolioAttentionTimeline, RepoAnalysis } from '../../types/github';
 import { formatCompactNumber } from '../../utils/format';
 import {
-  type AttentionQuadrant,
-  type RepoAttentionEntry,
   buildDemoAttentionTimeline,
   computePortfolioAttention,
 } from '../../utils/portfolioAttention';
 import { InfoTooltip } from '../Tooltip';
+import { AttentionMotionMatrix } from './AttentionMotionMatrix';
 
 interface DeveloperAttentionPanelProps {
   analyses: RepoAnalysis[];
@@ -47,85 +40,12 @@ type AttentionTab = 'matrix' | 'flow' | 'devs';
 type ShareMetric = 'attention' | 'demand';
 type FlowScale = 'percent' | 'volume';
 
-const QUADRANT_META: Record<
-  AttentionQuadrant,
-  { color: string; pill: string; desc: string }
-> = {
-  foco_sano: {
-    color: '#10b981',
-    pill: 'border-emerald-500/30 bg-emerald-500/15 text-emerald-300',
-    desc: 'Alta atención y buena salud (≥70)',
-  },
-  foco_saturado: {
-    color: '#f59e0b',
-    pill: 'border-amber-500/30 bg-amber-500/15 text-amber-300',
-    desc: 'Absorbe equipo pero sigue congestionado (<70)',
-  },
-  piloto_automatico: {
-    color: '#38bdf8',
-    pill: 'border-sky-500/30 bg-sky-500/15 text-sky-300',
-    desc: 'Poca atención pero sano y estable',
-  },
-  abandonado: {
-    color: '#f43f5e',
-    pill: 'border-rose-500/30 bg-rose-500/15 text-rose-300',
-    desc: 'Baja atención y salud débil / estancado',
-  },
-};
-
-function QuadrantTooltip({
-  active,
-  payload,
-}: {
-  active?: boolean;
-  payload?: Array<{ payload?: RepoAttentionEntry }>;
-}) {
-  const entry = payload?.[0]?.payload;
-  if (!active || !entry) return null;
-
-  return (
-    <div className="min-w-[215px] rounded-xl border border-zinc-700/90 bg-[#18181c]/95 px-3 py-2.5 text-xs shadow-2xl backdrop-blur-md">
-      <div className="flex items-center justify-between gap-3 border-b border-zinc-800 pb-1.5">
-        <span className="font-mono font-semibold text-zinc-100">{entry.shortName}</span>
-        <span
-          className={`rounded-full border px-2 py-0.5 text-[10px] font-medium ${QUADRANT_META[entry.quadrant].pill}`}
-        >
-          {entry.quadrantLabel}
-        </span>
-      </div>
-      <div className="mt-2 space-y-1 text-[11px]">
-        <div className="flex justify-between gap-4">
-          <span className="text-zinc-400">Índice de Salud</span>
-          <span className="font-mono font-semibold text-zinc-100">{entry.score}/100</span>
-        </div>
-        <div className="flex justify-between gap-4">
-          <span className="text-zinc-400">Cuota de atención</span>
-          <span className="font-mono font-semibold text-indigo-300">
-            {entry.attentionSharePct.toFixed(1)}% ({formatCompactNumber(entry.closed30d)} cierres)
-          </span>
-        </div>
-        <div className="flex justify-between gap-4">
-          <span className="text-zinc-400">Demanda entrante (30d)</span>
-          <span className="font-mono text-zinc-200">
-            {entry.demandSharePct.toFixed(1)}% ({formatCompactNumber(entry.created30d)} nuevos)
-          </span>
-        </div>
-        <div className="flex justify-between gap-4">
-          <span className="text-zinc-400">Cola abierta / último push</span>
-          <span className="font-mono text-zinc-300">
-            {formatCompactNumber(entry.openTotal)} · hace {entry.daysSincePush}d
-          </span>
-        </div>
-      </div>
-    </div>
-  );
-}
-
 function FlowTimelineTooltip({
   active,
   payload,
   scale,
   colorMap,
+  highlightedRepo,
 }: {
   active?: boolean;
   payload?: Array<{
@@ -136,6 +56,7 @@ function FlowTimelineTooltip({
   }>;
   scale: FlowScale;
   colorMap: Map<string, string>;
+  highlightedRepo?: string | null;
 }) {
   if (!active || !payload || payload.length === 0) return null;
   const meta = payload[0]?.payload;
@@ -151,14 +72,23 @@ function FlowTimelineTooltip({
         {sorted.map((item) => {
           const name = String(item.name ?? '');
           const val = Number(item.value ?? 0);
+          const isHighlighted = highlightedRepo === name;
+          const isMuted = Boolean(highlightedRepo) && !isHighlighted;
           return (
-            <div key={name} className="flex items-center justify-between gap-4 text-[11px]">
+            <div
+              key={name}
+              className={`flex items-center justify-between gap-4 rounded px-1.5 py-0.5 -mx-1.5 text-[11px] transition-opacity ${
+                isHighlighted ? 'bg-zinc-800/90' : isMuted ? 'opacity-45' : ''
+              }`}
+            >
               <span className="inline-flex items-center gap-1.5 text-zinc-300">
                 <span
                   className="h-2 w-2 rounded-full"
                   style={{ backgroundColor: colorMap.get(name) ?? item.color }}
                 />
-                <span className="font-mono">{name}</span>
+                <span className={`font-mono ${isHighlighted ? 'font-semibold text-white' : ''}`}>
+                  {name}
+                </span>
               </span>
               <span className="font-mono font-semibold tabular-nums text-zinc-100">
                 {scale === 'percent'
@@ -182,6 +112,7 @@ export function DeveloperAttentionPanel({
   const [activeTab, setActiveTab] = useState<AttentionTab>('matrix');
   const [shareMetric, setShareMetric] = useState<ShareMetric>('attention');
   const [flowScale, setFlowScale] = useState<FlowScale>('percent');
+  const [hoveredRepoFullName, setHoveredRepoFullName] = useState<string | null>(null);
   const [timeline, setTimeline] = useState<PortfolioAttentionTimeline | null>(null);
   const [loadingTimeline, setLoadingTimeline] = useState(false);
   const [timelineError, setTimelineError] = useState<string | null>(null);
@@ -194,10 +125,11 @@ export function DeveloperAttentionPanel({
     [summary.entries]
   );
 
-  // Reset timeline when the analyzed repo set changes
+  // Reset timeline & hover state when the analyzed repo set changes
   useEffect(() => {
     setTimeline(null);
     setTimelineError(null);
+    setHoveredRepoFullName(null);
   }, [repoSignature]);
 
   // Auto-load 6-week migration stream when user opens the Flow tab (instant in demo, 1–2 pts in GraphQL)
@@ -246,27 +178,7 @@ export function DeveloperAttentionPanel({
     };
   }, [activeTab, timeline, summary.entries, isDemo, hasToken]);
 
-  if (summary.entries.length < 2) return null;
-
-  const colorMap = new Map<string, string>(
-    summary.entries.map((e) => [e.shortName, e.color])
-  );
-
-  const verdictStyle =
-    summary.verdictTone === 'emerald'
-      ? 'border-emerald-500/25 bg-emerald-500/[0.06] text-emerald-200'
-      : summary.verdictTone === 'amber'
-        ? 'border-amber-500/25 bg-amber-500/[0.06] text-amber-200'
-        : summary.verdictTone === 'rose'
-          ? 'border-rose-500/25 bg-rose-500/[0.06] text-rose-200'
-          : 'border-indigo-500/25 bg-indigo-500/[0.06] text-indigo-200';
-
-  // Scatter axis bounds — uses the EXACT same attentionThreshold as bubble classification
-  const maxClosed = Math.max(10, ...summary.entries.map((e) => e.closed30d));
-  const xDomainMax = Math.ceil(maxClosed * 1.15);
-  const splitX = summary.attentionThreshold;
-
-  // Flatten timeline points for Recharts Stacked AreaChart
+  // Flatten timeline points for Recharts Stacked AreaChart (kept above early return for Rules of Hooks)
   const stackedData = useMemo(() => {
     if (!timeline) return [];
     return timeline.points.map((pt) => {
@@ -282,6 +194,54 @@ export function DeveloperAttentionPanel({
       return row;
     });
   }, [timeline, flowScale]);
+
+  if (summary.entries.length < 2) return null;
+
+  const colorMap = new Map<string, string>(
+    summary.entries.map((e) => [e.shortName, e.color])
+  );
+  const shortToFullName = new Map<string, string>(
+    summary.entries.map((e) => [e.shortName, e.fullName])
+  );
+
+  const hoveredKey = hoveredRepoFullName ? hoveredRepoFullName.toLowerCase() : null;
+  const hoveredEntry = hoveredKey
+    ? summary.entries.find((e) => e.fullName.toLowerCase() === hoveredKey) ?? null
+    : null;
+  const hoveredFlowRepo =
+    hoveredEntry && timeline?.repos.includes(hoveredEntry.shortName)
+      ? hoveredEntry.shortName
+      : null;
+
+  const hoveredFlowTrend =
+    hoveredFlowRepo && timeline && timeline.points.length >= 2
+      ? (() => {
+          const firstPt = timeline.points[0];
+          const lastPt = timeline.points[timeline.points.length - 1];
+          const startVal =
+            flowScale === 'percent'
+              ? firstPt.shares[hoveredFlowRepo] ?? 0
+              : firstPt.counts[hoveredFlowRepo] ?? 0;
+          const endVal =
+            flowScale === 'percent'
+              ? lastPt.shares[hoveredFlowRepo] ?? 0
+              : lastPt.counts[hoveredFlowRepo] ?? 0;
+          return {
+            startVal,
+            endVal,
+            delta: endVal - startVal,
+          };
+        })()
+      : null;
+
+  const verdictStyle =
+    summary.verdictTone === 'emerald'
+      ? 'border-emerald-500/25 bg-emerald-500/[0.06] text-emerald-200'
+      : summary.verdictTone === 'amber'
+        ? 'border-amber-500/25 bg-amber-500/[0.06] text-amber-200'
+        : summary.verdictTone === 'rose'
+          ? 'border-rose-500/25 bg-rose-500/[0.06] text-rose-200'
+          : 'border-indigo-500/25 bg-indigo-500/[0.06] text-indigo-200';
 
   return (
     <section className="rounded-2xl border border-zinc-800/90 bg-[#111114] p-5 sm:p-6">
@@ -344,7 +304,9 @@ export function DeveloperAttentionPanel({
               ? `Reparto de cierres del último mes (${formatCompactNumber(summary.totalClosed30d)} totales)`
               : `Reparto de entradas del último mes (${formatCompactNumber(summary.totalCreated30d)} totales)`}
           </span>
-          <span className="text-zinc-500">Haz clic en un segmento para abrir su radiografía</span>
+          <span className="text-zinc-500">
+            Pasa el ratón sobre un repo para resaltarlo · Clic para abrir su radiografía
+          </span>
         </div>
 
         <div className="flex h-4 w-full overflow-hidden rounded-full bg-zinc-900 ring-1 ring-inset ring-zinc-800">
@@ -354,18 +316,28 @@ export function DeveloperAttentionPanel({
                 ? entry.attentionSharePct
                 : entry.demandSharePct;
             if (pct <= 0) return null;
+            const isHovered = hoveredKey === entry.fullName.toLowerCase();
+            const isDimmed = hoveredKey !== null && !isHovered;
             return (
               <button
                 key={entry.fullName}
                 type="button"
                 onClick={() => onSelectRepo(entry.fullName)}
+                onMouseEnter={() => setHoveredRepoFullName(entry.fullName)}
+                onMouseLeave={() => setHoveredRepoFullName(null)}
                 title={`${entry.shortName}: ${pct.toFixed(1)}% (${
                   shareMetric === 'attention'
                     ? `${entry.closed30d} cierres`
                     : `${entry.created30d} entradas`
                 }) · Salud ${entry.score}/100`}
                 style={{ width: `${Math.max(pct, 1.5)}%`, backgroundColor: entry.color }}
-                className="h-full border-r border-[#09090b]/80 transition-opacity last:border-r-0 hover:opacity-85"
+                className={`h-full border-r border-[#09090b]/80 transition-all duration-150 last:border-r-0 ${
+                  isHovered
+                    ? 'opacity-100 brightness-125 ring-1 ring-inset ring-white/75'
+                    : isDimmed
+                      ? 'opacity-30'
+                      : 'hover:opacity-90'
+                }`}
               />
             );
           })}
@@ -379,18 +351,41 @@ export function DeveloperAttentionPanel({
                 ? entry.attentionSharePct
                 : entry.demandSharePct;
             const showUnderserved = entry.attentionGapPct <= -8;
+            const isHovered = hoveredKey === entry.fullName.toLowerCase();
+            const isDimmed = hoveredKey !== null && !isHovered;
             return (
               <button
                 key={entry.fullName}
                 type="button"
                 onClick={() => onSelectRepo(entry.fullName)}
-                className="inline-flex items-center gap-2 rounded-lg border border-zinc-800/80 bg-zinc-950/60 px-2.5 py-1.5 text-[11px] transition-colors hover:border-zinc-700"
+                onMouseEnter={() => setHoveredRepoFullName(entry.fullName)}
+                onMouseLeave={() => setHoveredRepoFullName(null)}
+                style={{
+                  borderColor: isHovered ? entry.color : undefined,
+                  boxShadow: isHovered ? `0 0 14px ${entry.color}3d` : undefined,
+                }}
+                className={`inline-flex items-center gap-2 rounded-lg border px-2.5 py-1.5 text-[11px] transition-all duration-150 ${
+                  isHovered
+                    ? 'scale-[1.02] bg-zinc-900 text-white'
+                    : isDimmed
+                      ? 'border-zinc-800/70 bg-zinc-950/45 opacity-55'
+                      : 'border-zinc-800/80 bg-zinc-950/60 hover:border-zinc-700'
+                }`}
               >
                 <span
-                  className="h-2.5 w-2.5 shrink-0 rounded-full"
-                  style={{ backgroundColor: entry.color }}
+                  className="h-2.5 w-2.5 shrink-0 rounded-full transition-transform duration-150"
+                  style={{
+                    backgroundColor: entry.color,
+                    transform: isHovered ? 'scale(1.25)' : undefined,
+                  }}
                 />
-                <span className="font-mono font-medium text-zinc-200">{entry.shortName}</span>
+                <span
+                  className={`font-mono font-medium ${
+                    isHovered ? 'text-white' : 'text-zinc-200'
+                  }`}
+                >
+                  {entry.shortName}
+                </span>
                 <span className="font-mono font-semibold tabular-nums text-zinc-100">
                   {pct.toFixed(0)}%
                 </span>
@@ -480,144 +475,17 @@ export function DeveloperAttentionPanel({
         )}
       </div>
 
-      {/* TAB 1: 4-Quadrant Attention vs. Health Matrix */}
+      {/* TAB 1: Animated 2D Motion Matrix (Play + Trails + Individual Repo Toggles) */}
       {activeTab === 'matrix' && (
-        <div className="mt-4 space-y-4">
-          <div className="h-72 w-full">
-            <ResponsiveContainer width="100%" height="100%">
-              <ScatterChart margin={{ top: 14, right: 20, left: -12, bottom: 10 }}>
-                <CartesianGrid strokeDasharray="3 3" stroke="#27272a" />
-
-                {/* 4 shaded semantic quadrants */}
-                <ReferenceArea
-                  x1={0}
-                  x2={splitX}
-                  y1={0}
-                  y2={70}
-                  fill="#f43f5e"
-                  fillOpacity={0.05}
-                />
-                <ReferenceArea
-                  x1={0}
-                  x2={splitX}
-                  y1={70}
-                  y2={100}
-                  fill="#38bdf8"
-                  fillOpacity={0.04}
-                />
-                <ReferenceArea
-                  x1={splitX}
-                  x2={xDomainMax}
-                  y1={0}
-                  y2={70}
-                  fill="#f59e0b"
-                  fillOpacity={0.05}
-                />
-                <ReferenceArea
-                  x1={splitX}
-                  x2={xDomainMax}
-                  y1={70}
-                  y2={100}
-                  fill="#10b981"
-                  fillOpacity={0.05}
-                />
-
-                <ReferenceLine y={70} stroke="#3f3f46" strokeDasharray="4 4" />
-                <ReferenceLine x={splitX} stroke="#3f3f46" strokeDasharray="4 4" />
-
-                <XAxis
-                  type="number"
-                  dataKey="closed30d"
-                  name="Atención (cierres 30d)"
-                  domain={[0, xDomainMax]}
-                  tick={{ fill: '#a1a1aa', fontSize: 11 }}
-                  axisLine={{ stroke: '#27272a' }}
-                  tickLine={false}
-                  tickFormatter={(v: number) => formatCompactNumber(v)}
-                />
-                <YAxis
-                  type="number"
-                  dataKey="score"
-                  name="Salud"
-                  domain={[0, 100]}
-                  tick={{ fill: '#a1a1aa', fontSize: 11 }}
-                  axisLine={{ stroke: '#27272a' }}
-                  tickLine={false}
-                />
-                <ZAxis
-                  type="number"
-                  dataKey="openTotal"
-                  range={[110, 420]}
-                  name="Cola abierta"
-                />
-                <RechartsTooltip
-                  content={<QuadrantTooltip />}
-                  cursor={{ strokeDasharray: '3 3', stroke: '#52525b' }}
-                />
-                <Scatter
-                  data={summary.entries}
-                  className="cursor-pointer"
-                  onClick={(node) => {
-                    const entry = node as unknown as RepoAttentionEntry;
-                    if (entry?.fullName) onSelectRepo(entry.fullName);
-                  }}
-                >
-                  {summary.entries.map((entry) => (
-                    <Cell
-                      key={entry.fullName}
-                      fill={QUADRANT_META[entry.quadrant].color}
-                      fillOpacity={0.85}
-                      stroke="#09090b"
-                      strokeWidth={2}
-                    />
-                  ))}
-                </Scatter>
-              </ScatterChart>
-            </ResponsiveContainer>
-          </div>
-
-          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-zinc-500">
-            <span>
-              Eje X: <strong className="text-zinc-300">Cierres en 30 días</strong> (corte en{' '}
-              <span className="font-mono text-zinc-300">{formatCompactNumber(splitX)}</span>) ·
-              Eje Y: <strong className="text-zinc-300">Salud (0–100)</strong> (corte en{' '}
-              <span className="font-mono text-zinc-300">70</span>) · Tamaño: cola abierta
-            </span>
-          </div>
-
-          {/* 4-Quadrant Legend */}
-          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
-            {(['foco_sano', 'foco_saturado', 'piloto_automatico', 'abandonado'] as const).map(
-              (q) => {
-                const count = summary.entries.filter((e) => e.quadrant === q).length;
-                return (
-                  <div
-                    key={q}
-                    className="rounded-xl border border-zinc-800/80 bg-zinc-950/60 p-2.5"
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span
-                        className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${QUADRANT_META[q].pill}`}
-                      >
-                        {q === 'foco_sano'
-                          ? 'Foco sano'
-                          : q === 'foco_saturado'
-                            ? 'Foco saturado'
-                            : q === 'piloto_automatico'
-                              ? 'Piloto automático'
-                              : 'Desatendido'}
-                      </span>
-                      <span className="font-mono text-xs font-bold text-zinc-200">
-                        {count}
-                      </span>
-                    </div>
-                    <p className="mt-1 text-[10px] text-zinc-500">{QUADRANT_META[q].desc}</p>
-                  </div>
-                );
-              }
-            )}
-          </div>
-        </div>
+        <AttentionMotionMatrix
+          entries={summary.entries}
+          hasToken={hasToken}
+          isDemo={isDemo}
+          onSelectRepo={onSelectRepo}
+          onOpenTokenModal={onOpenTokenModal}
+          hoveredRepoName={hoveredRepoFullName}
+          onHoverRepo={setHoveredRepoFullName}
+        />
       )}
 
       {/* TAB 2: 6-Week Attention Migration Stream */}
@@ -655,14 +523,99 @@ export function DeveloperAttentionPanel({
             <div className="space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-zinc-500">
                 <span>
-                  Evolución semanal de hacia qué repos se fueron los cierres (top {timeline.repos.length} apps seleccionadas)
+                  Evolución semanal de hacia qué repos se fueron los cierres (top {timeline.repos.length} apps · pasa el ratón por un repo para aislar su banda)
                 </span>
-                {!timeline.isDemo && (
-                  <span className="inline-flex items-center gap-1 font-mono text-emerald-400">
-                    <Zap className="h-3 w-3" />
-                    GraphQL · coste {timeline.graphqlCost} pts
-                  </span>
-                )}
+                <div className="flex flex-wrap items-center gap-2">
+                  {hoveredFlowRepo && hoveredFlowTrend && (
+                    <span
+                      className="inline-flex items-center gap-1.5 rounded-full border bg-zinc-900/95 px-2.5 py-0.5 font-mono text-[11px] text-zinc-100 shadow-sm"
+                      style={{
+                        borderColor: colorMap.get(hoveredFlowRepo) ?? '#818cf8',
+                      }}
+                    >
+                      <span
+                        className="h-2 w-2 rounded-full"
+                        style={{ backgroundColor: colorMap.get(hoveredFlowRepo) ?? '#818cf8' }}
+                      />
+                      <span className="font-semibold">{hoveredFlowRepo}</span>
+                      <span className="text-zinc-400">
+                        {flowScale === 'percent'
+                          ? `${hoveredFlowTrend.startVal.toFixed(0)}% → ${hoveredFlowTrend.endVal.toFixed(0)}%`
+                          : `${formatCompactNumber(Math.round(hoveredFlowTrend.startVal))} → ${formatCompactNumber(Math.round(hoveredFlowTrend.endVal))}`}
+                      </span>
+                      <span
+                        className={
+                          hoveredFlowTrend.delta > 1
+                            ? 'text-emerald-400'
+                            : hoveredFlowTrend.delta < -1
+                              ? 'text-rose-400'
+                              : 'text-zinc-400'
+                        }
+                      >
+                        {flowScale === 'percent'
+                          ? `${hoveredFlowTrend.delta >= 0 ? '+' : ''}${hoveredFlowTrend.delta.toFixed(0)}pp`
+                          : `${hoveredFlowTrend.delta >= 0 ? '+' : ''}${formatCompactNumber(Math.round(hoveredFlowTrend.delta))}`}
+                      </span>
+                    </span>
+                  )}
+                  {hoveredEntry && !hoveredFlowRepo && (
+                    <span className="rounded-full border border-zinc-800 bg-zinc-950 px-2.5 py-0.5 text-[10px] text-zinc-400">
+                      {hoveredEntry.shortName} no está en el top {timeline.repos.length} del flujo
+                    </span>
+                  )}
+                  {!timeline.isDemo && (
+                    <span className="inline-flex items-center gap-1 font-mono text-emerald-400">
+                      <Zap className="h-3 w-3" />
+                      GraphQL · coste {timeline.graphqlCost} pts
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              {/* Interactive Flow Series Legend (synced with top repo pills) */}
+              <div className="flex flex-wrap items-center gap-1.5">
+                {timeline.repos.map((repoName) => {
+                  const col = colorMap.get(repoName) ?? '#818cf8';
+                  const fullName = shortToFullName.get(repoName) ?? repoName;
+                  const lastPt = timeline.points[timeline.points.length - 1];
+                  const latestVal =
+                    flowScale === 'percent'
+                      ? lastPt?.shares[repoName] ?? 0
+                      : lastPt?.counts[repoName] ?? 0;
+                  const isHighlighted = hoveredFlowRepo === repoName;
+                  const isDimmed = hoveredFlowRepo !== null && !isHighlighted;
+                  return (
+                    <button
+                      key={`flow-legend-${repoName}`}
+                      type="button"
+                      onClick={() => onSelectRepo(fullName)}
+                      onMouseEnter={() => setHoveredRepoFullName(fullName)}
+                      onMouseLeave={() => setHoveredRepoFullName(null)}
+                      style={{
+                        borderColor: isHighlighted ? col : undefined,
+                        boxShadow: isHighlighted ? `0 0 12px ${col}40` : undefined,
+                      }}
+                      className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] transition-all duration-150 ${
+                        isHighlighted
+                          ? 'scale-[1.03] bg-zinc-900 font-semibold text-white'
+                          : isDimmed
+                            ? 'border-zinc-800/70 bg-zinc-950/40 text-zinc-500 opacity-45'
+                            : 'border-zinc-800 bg-zinc-950/70 text-zinc-300 hover:border-zinc-700 hover:text-zinc-100'
+                      }`}
+                    >
+                      <span
+                        className="h-2 w-2 rounded-full"
+                        style={{ backgroundColor: col }}
+                      />
+                      <span className="font-mono">{repoName}</span>
+                      <span className="font-mono text-[10px] text-zinc-400">
+                        {flowScale === 'percent'
+                          ? `${latestVal.toFixed(0)}%`
+                          : formatCompactNumber(latestVal)}
+                      </span>
+                    </button>
+                  );
+                })}
               </div>
 
               <div className="h-72 w-full">
@@ -693,11 +646,17 @@ export function DeveloperAttentionPanel({
                     />
                     <RechartsTooltip
                       content={
-                        <FlowTimelineTooltip scale={flowScale} colorMap={colorMap} />
+                        <FlowTimelineTooltip
+                          scale={flowScale}
+                          colorMap={colorMap}
+                          highlightedRepo={hoveredFlowRepo}
+                        />
                       }
                     />
                     {timeline.repos.map((repoName) => {
                       const col = colorMap.get(repoName) ?? '#818cf8';
+                      const isHighlighted = hoveredFlowRepo === repoName;
+                      const isDimmed = hoveredFlowRepo !== null && !isHighlighted;
                       return (
                         <Area
                           key={repoName}
@@ -705,9 +664,20 @@ export function DeveloperAttentionPanel({
                           dataKey={repoName}
                           stackId="attention"
                           stroke={col}
+                          strokeOpacity={isDimmed ? 0.2 : 1}
                           fill={col}
-                          fillOpacity={0.55}
-                          strokeWidth={1.8}
+                          fillOpacity={isHighlighted ? 0.9 : isDimmed ? 0.12 : 0.55}
+                          strokeWidth={isHighlighted ? 3.2 : isDimmed ? 1 : 1.8}
+                          dot={
+                            isHighlighted
+                              ? { r: 4, fill: col, stroke: '#ffffff', strokeWidth: 1.75 }
+                              : false
+                          }
+                          activeDot={
+                            isHighlighted
+                              ? { r: 5.5, fill: col, stroke: '#ffffff', strokeWidth: 2 }
+                              : { r: 3.5 }
+                          }
                           isAnimationActive={false}
                         />
                       );
@@ -763,23 +733,39 @@ export function DeveloperAttentionPanel({
                   </div>
 
                   <div className="mt-2.5 flex flex-wrap gap-1.5">
-                    {dev.repos.map((r) => (
-                      <button
-                        key={r.fullName}
-                        type="button"
-                        onClick={() => onSelectRepo(r.fullName)}
-                        className="inline-flex items-center gap-1.5 rounded-md border border-zinc-800 bg-zinc-900/80 px-2 py-0.5 text-[11px] transition-colors hover:border-zinc-700"
-                      >
-                        <span
-                          className="h-2 w-2 rounded-full"
-                          style={{ backgroundColor: r.color }}
-                        />
-                        <span className="font-mono text-zinc-200">{r.shortName}</span>
-                        <span className="font-mono text-[10px] text-zinc-400">
-                          {r.percentage.toFixed(0)}%
-                        </span>
-                      </button>
-                    ))}
+                    {dev.repos.map((r) => {
+                      const isHovered = hoveredKey === r.fullName.toLowerCase();
+                      const isDimmed = hoveredKey !== null && !isHovered;
+                      return (
+                        <button
+                          key={r.fullName}
+                          type="button"
+                          onClick={() => onSelectRepo(r.fullName)}
+                          onMouseEnter={() => setHoveredRepoFullName(r.fullName)}
+                          onMouseLeave={() => setHoveredRepoFullName(null)}
+                          style={{
+                            borderColor: isHovered ? r.color : undefined,
+                            boxShadow: isHovered ? `0 0 10px ${r.color}40` : undefined,
+                          }}
+                          className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 text-[11px] transition-all duration-150 ${
+                            isHovered
+                              ? 'scale-[1.03] bg-zinc-800 text-white'
+                              : isDimmed
+                                ? 'border-zinc-800/70 bg-zinc-900/40 opacity-45'
+                                : 'border-zinc-800 bg-zinc-900/80 hover:border-zinc-700'
+                          }`}
+                        >
+                          <span
+                            className="h-2 w-2 rounded-full"
+                            style={{ backgroundColor: r.color }}
+                          />
+                          <span className="font-mono text-zinc-200">{r.shortName}</span>
+                          <span className="font-mono text-[10px] text-zinc-400">
+                            {r.percentage.toFixed(0)}%
+                          </span>
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
               ))}

@@ -5,7 +5,10 @@ import type {
   BusFactorMetrics,
   ContributorShare,
   GitHubProfile,
+  MotionFramePoint,
+  MotionRangeKey,
   PortfolioAttentionTimeline,
+  PortfolioMotionBundle,
   ProfileRepoItem,
   RateLimitState,
   RepoActivityMetrics,
@@ -13,18 +16,22 @@ import type {
   RepoHistoryBundle,
   RepoIssueEvent,
   RepoMetadata,
+  RepoMotionTrajectory,
   RepoRelease,
   TimeRangeKey,
 } from '../types/github';
 import { getISODateDaysAgo } from '../utils/format';
 import { calculateHealthScore } from '../utils/healthScore';
+import { buildTimelineFromAggregatedBuckets } from '../utils/historyBuilder';
 import {
   getCachedAggregatedHistory,
   getCachedHistory,
+  getCachedMotionBundle,
   getCachedRepo,
   getStoredToken,
   setCachedAggregatedHistory,
   setCachedHistory,
+  setCachedMotionBundle,
   setCachedRepo,
 } from './storage';
 
@@ -1713,4 +1720,255 @@ export async function fetchPortfolioAttentionTimelineGraphQL(
     graphqlCost: first.cost + second.cost,
     isDemo: false,
   };
+}
+
+/**
+ * Fetches 6-frame 2D motion trajectories `(X = closedInBucket, Y = healthScore)` across
+ * up to 10 selected repositories via compact batched GitHub GraphQL queries (~1 pt per chunk
+ * of 24 aliases, 0 REST Search calls, cached 15 min in localStorage).
+ */
+export async function fetchPortfolioMotionGraphQL(
+  entries: Array<{ analysis: RepoAnalysis; color: string }>,
+  range: MotionRangeKey,
+  options: { signal?: AbortSignal } = {}
+): Promise<PortfolioMotionBundle> {
+  const token = getStoredToken();
+  if (!token) {
+    throw new GitHubApiError('La animación histórica multi-repo requiere un GitHub Token.', 401, 'unknown');
+  }
+
+  const valid = entries
+    .filter((e) => e.analysis.metadata && e.analysis.metrics && e.analysis.health)
+    .slice(0, 10);
+
+  if (valid.length === 0) {
+    return {
+      range,
+      fetchedAt: Date.now(),
+      frameLabels: [],
+      frameFullDates: [],
+      trajectories: [],
+      graphqlCost: 0,
+      isDemo: false,
+    };
+  }
+
+  const signature = valid
+    .map((e) => e.analysis.fullName.toLowerCase())
+    .sort()
+    .join('|');
+
+  const cached = getCachedMotionBundle(signature, range);
+  if (cached) {
+    // Re-apply current color mapping so colors always match the parent panel
+    const colorByFull = new Map(
+      valid.map((e) => [e.analysis.fullName.toLowerCase(), e.color])
+    );
+    return {
+      ...cached,
+      trajectories: cached.trajectories.map((t) => ({
+        ...t,
+        color: colorByFull.get(t.fullName.toLowerCase()) ?? t.color,
+      })),
+    };
+  }
+
+  const now = Date.now();
+  const DAY_MS = 24 * 60 * 60 * 1000;
+  const FRAME_COUNT = 6;
+
+  // Earliest start across the selected repos for 'all'
+  const earliestRepoCreatedMs = valid.reduce((min, e) => {
+    const ms = new Date(e.analysis.metadata!.createdAt).getTime();
+    return Number.isFinite(ms) ? Math.min(min, ms) : min;
+  }, now - 30 * DAY_MS);
+
+  let startMs: number;
+  switch (range) {
+    case '7d':
+      startMs = Math.max(earliestRepoCreatedMs, now - 7 * DAY_MS);
+      break;
+    case '30d':
+      startMs = Math.max(earliestRepoCreatedMs, now - 30 * DAY_MS);
+      break;
+    case '90d':
+      startMs = Math.max(earliestRepoCreatedMs, now - 90 * DAY_MS);
+      break;
+    case 'all':
+      startMs = Math.min(earliestRepoCreatedMs, now - 7 * DAY_MS);
+      break;
+  }
+
+  const spanMs = Math.max(DAY_MS, now - startMs);
+  const windows: Array<{ startMs: number; endMs: number }> = [];
+  for (let i = 0; i < FRAME_COUNT; i += 1) {
+    const rawStart = Math.round(startMs + (spanMs * i) / FRAME_COUNT);
+    const end =
+      i === FRAME_COUNT - 1 ? now : Math.round(startMs + (spanMs * (i + 1)) / FRAME_COUNT);
+    windows.push({
+      startMs: i === 0 ? rawStart : Math.min(end, rawStart + 1000),
+      endMs: end,
+    });
+  }
+
+  // Build flat list of (repoIdx, frameIdx) tasks and send in chunks of 6 tasks (24 aliases each)
+  interface QueryTask {
+    repoIdx: number;
+    frameIdx: number;
+    fullName: string;
+    span: string;
+  }
+  const tasks: QueryTask[] = [];
+  valid.forEach((entry, repoIdx) => {
+    const safeFull = entry.analysis.fullName.replace(/"/g, '');
+    windows.forEach((w, frameIdx) => {
+      tasks.push({
+        repoIdx,
+        frameIdx,
+        fullName: safeFull,
+        span: toGitHubISORange(w.startMs, w.endMs),
+      });
+    });
+  });
+
+  const TASKS_PER_CALL = 6; // 6 * 4 = 24 aliases per GraphQL request
+  const chunks: QueryTask[][] = [];
+  for (let i = 0; i < tasks.length; i += TASKS_PER_CALL) {
+    chunks.push(tasks.slice(i, i + TASKS_PER_CALL));
+  }
+
+  const bucketMatrix: AggregatedHistoryBucket[][] = valid.map(() =>
+    windows.map((w) => ({
+      startMs: w.startMs,
+      endMs: w.endMs,
+      created: 0,
+      closed: 0,
+      prsCreated: 0,
+      prsClosed: 0,
+    }))
+  );
+
+  let totalCost = 0;
+
+  // Execute up to 3 chunks concurrently to stay fast and avoid secondary rate limits
+  const CONCURRENCY = 3;
+  for (let c = 0; c < chunks.length; c += CONCURRENCY) {
+    const batchChunks = chunks.slice(c, c + CONCURRENCY);
+    await Promise.all(
+      batchChunks.map(async (chunk) => {
+        const aliases = chunk.map((t, idx) =>
+          [
+            `t${idx}_c: search(query: "repo:${t.fullName} created:${t.span}", type: ISSUE, first: 1) { issueCount }`,
+            `t${idx}_x: search(query: "repo:${t.fullName} is:closed closed:${t.span}", type: ISSUE, first: 1) { issueCount }`,
+            `t${idx}_pc: search(query: "repo:${t.fullName} is:pr created:${t.span}", type: ISSUE, first: 1) { issueCount }`,
+            `t${idx}_px: search(query: "repo:${t.fullName} is:pr is:closed closed:${t.span}", type: ISSUE, first: 1) { issueCount }`,
+          ].join('\n')
+        );
+
+        const query = `query {\n  rateLimit { cost }\n  ${aliases.join('\n  ')}\n}`;
+        const response = await fetch(`${API_BASE}/graphql`, {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${token}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({ query }),
+          signal: options.signal,
+        });
+
+        if (!response.ok) {
+          throw new GitHubApiError(
+            `Error en GitHub GraphQL (HTTP ${response.status}).`,
+            response.status,
+            response.status === 403 || response.status === 429 ? 'rate_limit' : 'unknown'
+          );
+        }
+
+        const payload = (await response.json()) as {
+          data?: Record<string, { issueCount?: number; cost?: number }>;
+          errors?: Array<{ message?: string }>;
+        };
+        if (!payload.data && payload.errors?.length) {
+          throw new GitHubApiError(
+            payload.errors[0]?.message ?? 'Error al cargar trayectorias GraphQL.',
+            422,
+            'unknown'
+          );
+        }
+
+        const data = payload.data ?? {};
+        totalCost += Number(data.rateLimit?.cost ?? 1);
+
+        chunk.forEach((t, idx) => {
+          const created = Number(data[`t${idx}_c`]?.issueCount ?? 0);
+          const closed = Number(data[`t${idx}_x`]?.issueCount ?? 0);
+          const prsCreated = Math.min(created, Number(data[`t${idx}_pc`]?.issueCount ?? 0));
+          const prsClosed = Math.min(closed, Number(data[`t${idx}_px`]?.issueCount ?? 0));
+          bucketMatrix[t.repoIdx][t.frameIdx] = {
+            startMs: windows[t.frameIdx].startMs,
+            endMs: windows[t.frameIdx].endMs,
+            created,
+            closed,
+            prsCreated,
+            prsClosed,
+          };
+        });
+      })
+    );
+  }
+
+  const mappedRange: TimeRangeKey =
+    range === '7d' ? '7d' : range === '30d' ? '30d' : 'all';
+
+  const trajectories: RepoMotionTrajectory[] = valid.map((entry, idx) => {
+    const meta = entry.analysis.metadata!;
+    const met = entry.analysis.metrics!;
+    const timelinePoints = buildTimelineFromAggregatedBuckets({
+      metadata: meta,
+      metrics: met,
+      bundle: {
+        fullName: meta.fullName,
+        range: mappedRange,
+        fetchedAt: now,
+        buckets: bucketMatrix[idx],
+        graphqlCost: 0,
+      },
+      now,
+    });
+
+    const frames: MotionFramePoint[] = timelinePoints.map((pt) => ({
+      timestamp: pt.timestamp,
+      label: pt.label,
+      fullDateLabel: pt.fullDateLabel,
+      closedInBucket: pt.closedInBucket,
+      createdInBucket: pt.createdInBucket,
+      score: pt.globalScore,
+      openTotal: pt.openPrs + pt.openIssues,
+    }));
+
+    const scoreDelta =
+      frames.length >= 2 ? frames[frames.length - 1].score - frames[0].score : 0;
+
+    return {
+      fullName: meta.fullName,
+      shortName: meta.name,
+      color: entry.color,
+      frames,
+      scoreDelta,
+    };
+  });
+
+  const firstFrames = trajectories[0]?.frames ?? [];
+  const bundle: PortfolioMotionBundle = {
+    range,
+    fetchedAt: now,
+    frameLabels: firstFrames.map((f) => f.label),
+    frameFullDates: firstFrames.map((f) => f.fullDateLabel),
+    trajectories,
+    graphqlCost: totalCost,
+    isDemo: false,
+  };
+
+  setCachedMotionBundle(signature, bundle);
+  return bundle;
 }

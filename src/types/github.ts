@@ -163,6 +163,39 @@ export interface PortfolioAttentionTimeline {
   isDemo: boolean;
 }
 
+export type MotionRangeKey = '7d' | '30d' | '90d' | 'all';
+
+export interface MotionFramePoint {
+  timestamp: number;
+  label: string;
+  fullDateLabel: string;
+  /** X coordinate: closures in this frame/bucket (developer attention) */
+  closedInBucket: number;
+  createdInBucket: number;
+  /** Y coordinate: Health score (0-100) at this timestamp */
+  score: number;
+  /** Bubble size driver: open PRs + open Issues at this timestamp */
+  openTotal: number;
+}
+
+export interface RepoMotionTrajectory {
+  fullName: string;
+  shortName: string;
+  color: string;
+  frames: MotionFramePoint[];
+  scoreDelta: number;
+}
+
+export interface PortfolioMotionBundle {
+  range: MotionRangeKey;
+  fetchedAt: number;
+  frameLabels: string[];
+  frameFullDates: string[];
+  trajectories: RepoMotionTrajectory[];
+  graphqlCost: number;
+  isDemo: boolean;
+}
+
 export type ComparisonMetricKey =
   | 'globalScore'
   | 'openPrs'

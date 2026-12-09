@@ -1,5 +1,7 @@
 import type {
   AggregatedHistoryBundle,
+  MotionRangeKey,
+  PortfolioMotionBundle,
   RepoActivityMetrics,
   RepoHistoryBundle,
   RepoMetadata,
@@ -11,6 +13,7 @@ const TOKEN_KEY = 'repopulse_github_token';
 const CACHE_PREFIX = 'repopulse_repo_cache_v1:';
 const HISTORY_CACHE_PREFIX = 'repopulse_history_cache_v2:';
 const GQL_HISTORY_CACHE_PREFIX = 'repopulse_gql_history_v1:';
+const MOTION_CACHE_PREFIX = 'repopulse_motion_v1:';
 const WATCHLISTS_KEY = 'repopulse_watchlists_v1';
 const RECENT_REPOS_KEY = 'repopulse_recent_repos_v1';
 
@@ -255,6 +258,47 @@ export function setCachedAggregatedHistory(bundle: AggregatedHistoryBundle): voi
       localStorage.setItem(key, JSON.stringify(bundle));
     } catch {
       // Ignore if quota full
+    }
+  }
+}
+
+export function getCachedMotionBundle(
+  signature: string,
+  range: MotionRangeKey
+): PortfolioMotionBundle | null {
+  try {
+    const key = `${MOTION_CACHE_PREFIX}${range}:${signature}`;
+    const raw = localStorage.getItem(key);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as PortfolioMotionBundle;
+    if (!parsed || typeof parsed.fetchedAt !== 'number' || !Array.isArray(parsed.trajectories)) {
+      localStorage.removeItem(key);
+      return null;
+    }
+    if (Date.now() - parsed.fetchedAt > CACHE_TTL_MS) {
+      localStorage.removeItem(key);
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+export function setCachedMotionBundle(
+  signature: string,
+  bundle: PortfolioMotionBundle
+): void {
+  try {
+    const key = `${MOTION_CACHE_PREFIX}${bundle.range}:${signature}`;
+    localStorage.setItem(key, JSON.stringify(bundle));
+  } catch {
+    pruneExpiredCache();
+    try {
+      const key = `${MOTION_CACHE_PREFIX}${bundle.range}:${signature}`;
+      localStorage.setItem(key, JSON.stringify(bundle));
+    } catch {
+      // Ignore
     }
   }
 }
