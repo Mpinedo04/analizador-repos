@@ -1,15 +1,17 @@
 import {
   AlertTriangle,
+  ArrowUpRight,
   Compass,
   GitBranch,
   KeyRound,
   Layers,
   Loader2,
+  RotateCcw,
   TrendingUp,
   Users,
   Zap,
 } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Area,
   AreaChart,
@@ -114,30 +116,97 @@ export function DeveloperAttentionPanel({
   const [flowScale, setFlowScale] = useState<FlowScale>('percent');
   const [hoveredRepoFullName, setHoveredRepoFullName] = useState<string | null>(null);
   const [timeline, setTimeline] = useState<PortfolioAttentionTimeline | null>(null);
+  const [timelineSubsetOnly, setTimelineSubsetOnly] = useState(false);
   const [loadingTimeline, setLoadingTimeline] = useState(false);
   const [timelineError, setTimelineError] = useState<string | null>(null);
 
-  const summary = useMemo(() => computePortfolioAttention(analyses), [analyses]);
+  const fullSummary = useMemo(() => computePortfolioAttention(analyses), [analyses]);
   const isDemo = analyses.length > 0 && analyses.every((a) => a.isDemo);
 
   const repoSignature = useMemo(
-    () => summary.entries.map((e) => e.fullName).join('|'),
-    [summary.entries]
+    () => fullSummary.entries.map((e) => e.fullName).join('|'),
+    [fullSummary.entries]
   );
 
-  // Reset timeline & hover state when the analyzed repo set changes
+  // Unified repo visibility across the entire Radar (top 100% ribbon, Matrix, Flow & Shared Devs)
+  const [visibleRepos, setVisibleRepos] = useState<Set<string>>(
+    () => new Set(fullSummary.entries.map((e) => e.fullName.toLowerCase()))
+  );
+
+  // Reset timeline, visibility & hover state when the analyzed repo set changes
   useEffect(() => {
     setTimeline(null);
+    setTimelineSubsetOnly(false);
     setTimelineError(null);
     setHoveredRepoFullName(null);
+    setVisibleRepos(new Set(fullSummary.entries.map((e) => e.fullName.toLowerCase())));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [repoSignature]);
+
+  const toggleRepoVisibility = useCallback((fullName: string) => {
+    const key = fullName.toLowerCase();
+    setVisibleRepos((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) {
+        if (next.size > 1) next.delete(key);
+      } else {
+        next.add(key);
+      }
+      return next;
+    });
+  }, []);
+
+  const soloRepo = useCallback((fullName: string) => {
+    setVisibleRepos(new Set([fullName.toLowerCase()]));
+  }, []);
+
+  const showAllRepos = useCallback(() => {
+    setVisibleRepos(new Set(fullSummary.entries.map((e) => e.fullName.toLowerCase())));
+  }, [fullSummary.entries]);
+
+  // Recalculate attention shares, totals & verdict strictly over visible repos while preserving stable repo colors
+  const stableColorByFullName = useMemo(
+    () => new Map(fullSummary.entries.map((e) => [e.fullName.toLowerCase(), e.color])),
+    [fullSummary.entries]
+  );
+
+  const visibleAnalyses = useMemo(
+    () =>
+      analyses.filter(
+        (a) => a.metadata && visibleRepos.has(a.metadata.fullName.toLowerCase())
+      ),
+    [analyses, visibleRepos]
+  );
+
+  const activeSummary = useMemo(() => {
+    const base = computePortfolioAttention(visibleAnalyses);
+    return {
+      ...base,
+      entries: base.entries.map((e) => ({
+        ...e,
+        color: stableColorByFullName.get(e.fullName.toLowerCase()) ?? e.color,
+      })),
+      sharedDevelopers: base.sharedDevelopers.map((dev) => ({
+        ...dev,
+        repos: dev.repos.map((r) => ({
+          ...r,
+          color: stableColorByFullName.get(r.fullName.toLowerCase()) ?? r.color,
+        })),
+      })),
+    };
+  }, [visibleAnalyses, stableColorByFullName]);
 
   // Auto-load 6-week migration stream when user opens the Flow tab (instant in demo, 1–2 pts in GraphQL)
   useEffect(() => {
-    if (activeTab !== 'flow' || timeline || summary.entries.length < 2) return;
+    if (activeTab !== 'flow' || timeline || fullSummary.entries.length < 2) return;
+
+    const targetEntries =
+      timelineSubsetOnly && activeSummary.entries.length > 0
+        ? activeSummary.entries
+        : fullSummary.entries;
 
     if (isDemo) {
-      setTimeline(buildDemoAttentionTimeline(summary.entries));
+      setTimeline(buildDemoAttentionTimeline(targetEntries));
       return;
     }
 
@@ -148,7 +217,7 @@ export function DeveloperAttentionPanel({
     setTimelineError(null);
 
     fetchPortfolioAttentionTimelineGraphQL(
-      summary.entries.slice(0, 6).map((e) => ({
+      targetEntries.slice(0, 6).map((e) => ({
         fullName: e.fullName,
         shortName: e.shortName,
       })),
@@ -176,56 +245,89 @@ export function DeveloperAttentionPanel({
     return () => {
       controller.abort();
     };
-  }, [activeTab, timeline, summary.entries, isDemo, hasToken]);
+  }, [
+    activeTab,
+    timeline,
+    timelineSubsetOnly,
+    fullSummary.entries,
+    activeSummary.entries,
+    isDemo,
+    hasToken,
+  ]);
+
+  const reloadTimelineForVisible = useCallback(() => {
+    setTimelineSubsetOnly(true);
+    setTimeline(null);
+    setTimelineError(null);
+  }, []);
+
+  const shortToFullName = useMemo(
+    () => new Map<string, string>(fullSummary.entries.map((e) => [e.shortName, e.fullName])),
+    [fullSummary.entries]
+  );
+
+  // Filter timeline series to visible repos and re-normalize percentages cleanly to 100%
+  const visibleFlowRepos = useMemo(() => {
+    if (!timeline) return [];
+    return timeline.repos.filter((repoName) => {
+      const fullName = shortToFullName.get(repoName);
+      return fullName ? visibleRepos.has(fullName.toLowerCase()) : true;
+    });
+  }, [timeline, visibleRepos, shortToFullName]);
 
   // Flatten timeline points for Recharts Stacked AreaChart (kept above early return for Rules of Hooks)
   const stackedData = useMemo(() => {
-    if (!timeline) return [];
+    if (!timeline || visibleFlowRepos.length === 0) return [];
     return timeline.points.map((pt) => {
+      const visibleTotal = visibleFlowRepos.reduce(
+        (sum, repoName) => sum + (pt.counts[repoName] ?? 0),
+        0
+      );
       const row: Record<string, string | number> = {
         label: pt.label,
         fullRange: pt.fullRange,
-        totalClosed: pt.totalClosed,
+        totalClosed: visibleTotal,
       };
-      for (const repoName of timeline.repos) {
+      for (const repoName of visibleFlowRepos) {
+        const count = pt.counts[repoName] ?? 0;
         row[repoName] =
-          flowScale === 'percent' ? pt.shares[repoName] ?? 0 : pt.counts[repoName] ?? 0;
+          flowScale === 'percent'
+            ? visibleTotal > 0
+              ? Math.round((count / visibleTotal) * 1000) / 10
+              : 0
+            : count;
       }
       return row;
     });
-  }, [timeline, flowScale]);
+  }, [timeline, visibleFlowRepos, flowScale]);
 
-  if (summary.entries.length < 2) return null;
+  if (fullSummary.entries.length < 2) return null;
 
   const colorMap = new Map<string, string>(
-    summary.entries.map((e) => [e.shortName, e.color])
+    fullSummary.entries.map((e) => [e.shortName, e.color])
   );
-  const shortToFullName = new Map<string, string>(
-    summary.entries.map((e) => [e.shortName, e.fullName])
+  const activeEntryMap = new Map(
+    activeSummary.entries.map((e) => [e.fullName.toLowerCase(), e])
   );
+  const hiddenCount = fullSummary.entries.length - activeSummary.entries.length;
 
   const hoveredKey = hoveredRepoFullName ? hoveredRepoFullName.toLowerCase() : null;
   const hoveredEntry = hoveredKey
-    ? summary.entries.find((e) => e.fullName.toLowerCase() === hoveredKey) ?? null
+    ? fullSummary.entries.find((e) => e.fullName.toLowerCase() === hoveredKey) ?? null
     : null;
+  const isHoveredVisible = hoveredKey ? visibleRepos.has(hoveredKey) : false;
   const hoveredFlowRepo =
-    hoveredEntry && timeline?.repos.includes(hoveredEntry.shortName)
+    hoveredEntry && isHoveredVisible && visibleFlowRepos.includes(hoveredEntry.shortName)
       ? hoveredEntry.shortName
       : null;
 
   const hoveredFlowTrend =
-    hoveredFlowRepo && timeline && timeline.points.length >= 2
+    hoveredFlowRepo && stackedData.length >= 2
       ? (() => {
-          const firstPt = timeline.points[0];
-          const lastPt = timeline.points[timeline.points.length - 1];
-          const startVal =
-            flowScale === 'percent'
-              ? firstPt.shares[hoveredFlowRepo] ?? 0
-              : firstPt.counts[hoveredFlowRepo] ?? 0;
-          const endVal =
-            flowScale === 'percent'
-              ? lastPt.shares[hoveredFlowRepo] ?? 0
-              : lastPt.counts[hoveredFlowRepo] ?? 0;
+          const firstRow = stackedData[0];
+          const lastRow = stackedData[stackedData.length - 1];
+          const startVal = Number(firstRow[hoveredFlowRepo] ?? 0);
+          const endVal = Number(lastRow[hoveredFlowRepo] ?? 0);
           return {
             startVal,
             endVal,
@@ -234,12 +336,22 @@ export function DeveloperAttentionPanel({
         })()
       : null;
 
+  const isSoloView = activeSummary.entries.length === 1;
+  const soloEntry = isSoloView ? activeSummary.entries[0] : null;
+  const verdictTitle = soloEntry
+    ? `Vista aislada: ${soloEntry.shortName} (Salud ${soloEntry.score}/100)`
+    : activeSummary.verdictTitle;
+  const verdictDescription = soloEntry
+    ? `Mostrando solo ${soloEntry.shortName} (${formatCompactNumber(soloEntry.closed30d)} cierres y ${formatCompactNumber(soloEntry.created30d)} entradas en 30d). Pulsa "Restaurar todos" o haz clic en otros nombres para compararlos.`
+    : activeSummary.verdictDescription;
+  const verdictTone = soloEntry ? 'indigo' : activeSummary.verdictTone;
+
   const verdictStyle =
-    summary.verdictTone === 'emerald'
+    verdictTone === 'emerald'
       ? 'border-emerald-500/25 bg-emerald-500/[0.06] text-emerald-200'
-      : summary.verdictTone === 'amber'
+      : verdictTone === 'amber'
         ? 'border-amber-500/25 bg-amber-500/[0.06] text-amber-200'
-        : summary.verdictTone === 'rose'
+        : verdictTone === 'rose'
           ? 'border-rose-500/25 bg-rose-500/[0.06] text-rose-200'
           : 'border-indigo-500/25 bg-indigo-500/[0.06] text-indigo-200';
 
@@ -292,46 +404,63 @@ export function DeveloperAttentionPanel({
 
       {/* Automatic Portfolio Focus Diagnosis */}
       <div className={`mt-4 rounded-xl border px-4 py-3 ${verdictStyle}`}>
-        <div className="text-xs font-semibold">{summary.verdictTitle}</div>
-        <p className="mt-0.5 text-xs opacity-85">{summary.verdictDescription}</p>
+        <div className="text-xs font-semibold">{verdictTitle}</div>
+        <p className="mt-0.5 text-xs opacity-85">{verdictDescription}</p>
       </div>
 
       {/* 100% Stacked Attention Share Ribbon */}
       <div className="mt-4 space-y-2.5">
-        <div className="flex items-center justify-between text-[11px] text-zinc-400">
-          <span>
-            {shareMetric === 'attention'
-              ? `Reparto de cierres del último mes (${formatCompactNumber(summary.totalClosed30d)} totales)`
-              : `Reparto de entradas del último mes (${formatCompactNumber(summary.totalCreated30d)} totales)`}
-          </span>
+        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-zinc-400">
+          <div className="flex flex-wrap items-center gap-2">
+            <span>
+              {shareMetric === 'attention'
+                ? hiddenCount > 0
+                  ? `Reparto de cierres del último mes (${formatCompactNumber(activeSummary.totalClosed30d)} de ${formatCompactNumber(fullSummary.totalClosed30d)} · ${hiddenCount} ${hiddenCount === 1 ? 'oculto' : 'ocultos'})`
+                  : `Reparto de cierres del último mes (${formatCompactNumber(activeSummary.totalClosed30d)} totales)`
+                : hiddenCount > 0
+                  ? `Reparto de entradas del último mes (${formatCompactNumber(activeSummary.totalCreated30d)} de ${formatCompactNumber(fullSummary.totalCreated30d)} · ${hiddenCount} ${hiddenCount === 1 ? 'oculto' : 'ocultos'})`
+                  : `Reparto de entradas del último mes (${formatCompactNumber(activeSummary.totalCreated30d)} totales)`}
+            </span>
+            {hiddenCount > 0 && (
+              <button
+                type="button"
+                onClick={showAllRepos}
+                className="inline-flex items-center gap-1 rounded-md border border-indigo-500/40 bg-indigo-500/15 px-2 py-0.5 text-[10px] font-medium text-indigo-200 transition-colors hover:bg-indigo-500/25"
+              >
+                <RotateCcw className="h-2.5 w-2.5" />
+                Restaurar todos ({fullSummary.entries.length})
+              </button>
+            )}
+          </div>
           <span className="text-zinc-500">
-            Pasa el ratón sobre un repo para resaltarlo · Clic para abrir su radiografía
+            Clic en el nombre: quitar/mostrar del radar · Doble clic: aislar · ↗ radiografía
           </span>
         </div>
 
         <div className="flex h-4 w-full overflow-hidden rounded-full bg-zinc-900 ring-1 ring-inset ring-zinc-800">
-          {summary.entries.map((entry) => {
+          {activeSummary.entries.map((entry) => {
             const pct =
               shareMetric === 'attention'
                 ? entry.attentionSharePct
                 : entry.demandSharePct;
             if (pct <= 0) return null;
             const isHovered = hoveredKey === entry.fullName.toLowerCase();
-            const isDimmed = hoveredKey !== null && !isHovered;
+            const isDimmed = hoveredKey !== null && isHoveredVisible && !isHovered;
             return (
               <button
                 key={entry.fullName}
                 type="button"
-                onClick={() => onSelectRepo(entry.fullName)}
+                onClick={() => toggleRepoVisibility(entry.fullName)}
+                onDoubleClick={() => soloRepo(entry.fullName)}
                 onMouseEnter={() => setHoveredRepoFullName(entry.fullName)}
                 onMouseLeave={() => setHoveredRepoFullName(null)}
                 title={`${entry.shortName}: ${pct.toFixed(1)}% (${
                   shareMetric === 'attention'
                     ? `${entry.closed30d} cierres`
                     : `${entry.created30d} entradas`
-                }) · Salud ${entry.score}/100`}
+                }) · Salud ${entry.score}/100 · Clic para ocultar del radar`}
                 style={{ width: `${Math.max(pct, 1.5)}%`, backgroundColor: entry.color }}
-                className={`h-full border-r border-[#09090b]/80 transition-all duration-150 last:border-r-0 ${
+                className={`h-full border-r border-[#09090b]/80 transition-opacity duration-150 last:border-r-0 ${
                   isHovered
                     ? 'opacity-100 brightness-125 ring-1 ring-inset ring-white/75'
                     : isDimmed
@@ -343,64 +472,102 @@ export function DeveloperAttentionPanel({
           })}
         </div>
 
-        {/* Share Breakdown Pills with Demand-vs-Attention Gap */}
+        {/* Share Breakdown Pills with Unified Radar Toggle + Direct Radiography Link */}
         <div className="flex flex-wrap gap-2">
-          {summary.entries.map((entry) => {
-            const pct =
-              shareMetric === 'attention'
-                ? entry.attentionSharePct
-                : entry.demandSharePct;
-            const showUnderserved = entry.attentionGapPct <= -8;
-            const isHovered = hoveredKey === entry.fullName.toLowerCase();
+          {fullSummary.entries.map((entry) => {
+            const key = entry.fullName.toLowerCase();
+            const isVisible = visibleRepos.has(key);
+            const activeEntry = activeEntryMap.get(key);
+            const pct = activeEntry
+              ? shareMetric === 'attention'
+                ? activeEntry.attentionSharePct
+                : activeEntry.demandSharePct
+              : 0;
+            const showUnderserved = isVisible && (activeEntry?.attentionGapPct ?? 0) <= -8;
+            const isHovered = hoveredKey === key;
             const isDimmed = hoveredKey !== null && !isHovered;
             return (
-              <button
+              <div
                 key={entry.fullName}
-                type="button"
-                onClick={() => onSelectRepo(entry.fullName)}
                 onMouseEnter={() => setHoveredRepoFullName(entry.fullName)}
                 onMouseLeave={() => setHoveredRepoFullName(null)}
                 style={{
                   borderColor: isHovered ? entry.color : undefined,
-                  boxShadow: isHovered ? `0 0 14px ${entry.color}3d` : undefined,
+                  boxShadow: isHovered ? `0 0 12px ${entry.color}3b` : undefined,
                 }}
-                className={`inline-flex items-center gap-2 rounded-lg border px-2.5 py-1.5 text-[11px] transition-all duration-150 ${
-                  isHovered
-                    ? 'scale-[1.02] bg-zinc-900 text-white'
-                    : isDimmed
-                      ? 'border-zinc-800/70 bg-zinc-950/45 opacity-55'
-                      : 'border-zinc-800/80 bg-zinc-950/60 hover:border-zinc-700'
+                className={`inline-flex items-center rounded-lg border text-[11px] transition-colors duration-150 ${
+                  !isVisible
+                    ? isHovered
+                      ? 'bg-zinc-900/90 text-zinc-300 opacity-85'
+                      : 'border-zinc-800/70 bg-zinc-950/40 text-zinc-500 opacity-50 hover:opacity-80'
+                    : isHovered
+                      ? 'bg-zinc-900 text-white'
+                      : isDimmed
+                        ? 'border-zinc-800/70 bg-zinc-950/45 opacity-55'
+                        : 'border-zinc-800/80 bg-zinc-950/60 hover:border-zinc-700'
                 }`}
               >
-                <span
-                  className="h-2.5 w-2.5 shrink-0 rounded-full transition-transform duration-150"
-                  style={{
-                    backgroundColor: entry.color,
-                    transform: isHovered ? 'scale(1.25)' : undefined,
-                  }}
-                />
-                <span
-                  className={`font-mono font-medium ${
-                    isHovered ? 'text-white' : 'text-zinc-200'
-                  }`}
+                <button
+                  type="button"
+                  onClick={() => toggleRepoVisibility(entry.fullName)}
+                  onDoubleClick={() => soloRepo(entry.fullName)}
+                  aria-pressed={isVisible}
+                  title={
+                    isVisible
+                      ? `Clic para quitar ${entry.shortName} de la barra y gráficas · Doble clic para aislar`
+                      : `Clic para volver a mostrar ${entry.shortName} en el radar`
+                  }
+                  className="inline-flex items-center gap-2 px-2.5 py-1.5 font-medium"
                 >
-                  {entry.shortName}
-                </span>
-                <span className="font-mono font-semibold tabular-nums text-zinc-100">
-                  {pct.toFixed(0)}%
-                </span>
-                <span className="font-mono text-[10px] text-zinc-500">
-                  ({formatCompactNumber(shareMetric === 'attention' ? entry.closed30d : entry.created30d)})
-                </span>
-                {showUnderserved && (
                   <span
-                    title={`Recibe ${entry.demandSharePct.toFixed(0)}% de demanda pero solo ${entry.attentionSharePct.toFixed(0)}% de cierres`}
-                    className="rounded bg-rose-500/15 px-1.5 py-0.5 text-[9px] font-medium text-rose-300"
+                    className="h-2.5 w-2.5 shrink-0 rounded-full"
+                    style={{
+                      backgroundColor: entry.color,
+                      opacity: isVisible ? 1 : 0.35,
+                    }}
+                  />
+                  <span
+                    className={`font-mono ${
+                      !isVisible
+                        ? 'line-through text-zinc-500'
+                        : isHovered
+                          ? 'text-white'
+                          : 'text-zinc-200'
+                    }`}
                   >
-                    desatendido
+                    {entry.shortName}
                   </span>
-                )}
-              </button>
+                  {isVisible ? (
+                    <>
+                      <span className="font-mono font-semibold tabular-nums text-zinc-100">
+                        {pct.toFixed(0)}%
+                      </span>
+                      <span className="font-mono text-[10px] text-zinc-500">
+                        ({formatCompactNumber(shareMetric === 'attention' ? entry.closed30d : entry.created30d)})
+                      </span>
+                      {showUnderserved && (
+                        <span
+                          title={`Recibe ${activeEntry?.demandSharePct.toFixed(0)}% de demanda pero solo ${activeEntry?.attentionSharePct.toFixed(0)}% de cierres`}
+                          className="rounded bg-rose-500/15 px-1.5 py-0.5 text-[9px] font-medium text-rose-300"
+                        >
+                          desatendido
+                        </span>
+                      )}
+                    </>
+                  ) : (
+                    <span className="font-mono text-[10px] text-zinc-500">oculto</span>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onSelectRepo(entry.fullName)}
+                  title={`Abrir radiografía completa de ${entry.shortName}`}
+                  aria-label={`Abrir radiografía de ${entry.shortName}`}
+                  className="flex items-center self-stretch border-l border-zinc-800/80 px-1.5 text-zinc-500 transition-colors hover:text-indigo-300"
+                >
+                  <ArrowUpRight className="h-3 w-3" />
+                </button>
+              </div>
             );
           })}
         </div>
@@ -478,13 +645,17 @@ export function DeveloperAttentionPanel({
       {/* TAB 1: Animated 2D Motion Matrix (Play + Trails + Individual Repo Toggles) */}
       {activeTab === 'matrix' && (
         <AttentionMotionMatrix
-          entries={summary.entries}
+          entries={fullSummary.entries}
           hasToken={hasToken}
           isDemo={isDemo}
           onSelectRepo={onSelectRepo}
           onOpenTokenModal={onOpenTokenModal}
           hoveredRepoName={hoveredRepoFullName}
           onHoverRepo={setHoveredRepoFullName}
+          visibleRepos={visibleRepos}
+          onToggleRepo={toggleRepoVisibility}
+          onSoloRepo={soloRepo}
+          onShowAllRepos={showAllRepos}
         />
       )}
 
@@ -520,171 +691,217 @@ export function DeveloperAttentionPanel({
               <span>{timelineError}</span>
             </div>
           ) : timeline ? (
-            <div className="space-y-3">
+            <div className="space-y-2.5">
+              {/* Row 1: Static Header (never shifts height on hover) */}
               <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-zinc-500">
                 <span>
-                  Evolución semanal de hacia qué repos se fueron los cierres (top {timeline.repos.length} apps · pasa el ratón por un repo para aislar su banda)
+                  Evolución semanal de hacia qué repos se fueron los cierres ({visibleFlowRepos.length} de {timeline.repos.length} visibles)
                 </span>
-                <div className="flex flex-wrap items-center gap-2">
-                  {hoveredFlowRepo && hoveredFlowTrend && (
-                    <span
-                      className="inline-flex items-center gap-1.5 rounded-full border bg-zinc-900/95 px-2.5 py-0.5 font-mono text-[11px] text-zinc-100 shadow-sm"
-                      style={{
-                        borderColor: colorMap.get(hoveredFlowRepo) ?? '#818cf8',
-                      }}
-                    >
-                      <span
-                        className="h-2 w-2 rounded-full"
-                        style={{ backgroundColor: colorMap.get(hoveredFlowRepo) ?? '#818cf8' }}
-                      />
-                      <span className="font-semibold">{hoveredFlowRepo}</span>
-                      <span className="text-zinc-400">
-                        {flowScale === 'percent'
-                          ? `${hoveredFlowTrend.startVal.toFixed(0)}% → ${hoveredFlowTrend.endVal.toFixed(0)}%`
-                          : `${formatCompactNumber(Math.round(hoveredFlowTrend.startVal))} → ${formatCompactNumber(Math.round(hoveredFlowTrend.endVal))}`}
-                      </span>
-                      <span
-                        className={
-                          hoveredFlowTrend.delta > 1
-                            ? 'text-emerald-400'
-                            : hoveredFlowTrend.delta < -1
-                              ? 'text-rose-400'
-                              : 'text-zinc-400'
-                        }
-                      >
-                        {flowScale === 'percent'
-                          ? `${hoveredFlowTrend.delta >= 0 ? '+' : ''}${hoveredFlowTrend.delta.toFixed(0)}pp`
-                          : `${hoveredFlowTrend.delta >= 0 ? '+' : ''}${formatCompactNumber(Math.round(hoveredFlowTrend.delta))}`}
-                      </span>
-                    </span>
-                  )}
-                  {hoveredEntry && !hoveredFlowRepo && (
-                    <span className="rounded-full border border-zinc-800 bg-zinc-950 px-2.5 py-0.5 text-[10px] text-zinc-400">
-                      {hoveredEntry.shortName} no está en el top {timeline.repos.length} del flujo
-                    </span>
-                  )}
-                  {!timeline.isDemo && (
-                    <span className="inline-flex items-center gap-1 font-mono text-emerald-400">
-                      <Zap className="h-3 w-3" />
-                      GraphQL · coste {timeline.graphqlCost} pts
-                    </span>
-                  )}
-                </div>
+                {!timeline.isDemo && (
+                  <span className="inline-flex items-center gap-1 font-mono text-emerald-400">
+                    <Zap className="h-3 w-3" />
+                    GraphQL · coste {timeline.graphqlCost} pts
+                  </span>
+                )}
               </div>
 
-              {/* Interactive Flow Series Legend (synced with top repo pills) */}
+              {/* Row 2: Interactive Flow Series Legend (constant weight/size -> zero jitter on hover, synced with Radar visibility) */}
               <div className="flex flex-wrap items-center gap-1.5">
                 {timeline.repos.map((repoName) => {
                   const col = colorMap.get(repoName) ?? '#818cf8';
                   const fullName = shortToFullName.get(repoName) ?? repoName;
-                  const lastPt = timeline.points[timeline.points.length - 1];
-                  const latestVal =
-                    flowScale === 'percent'
-                      ? lastPt?.shares[repoName] ?? 0
-                      : lastPt?.counts[repoName] ?? 0;
-                  const isHighlighted = hoveredFlowRepo === repoName;
-                  const isDimmed = hoveredFlowRepo !== null && !isHighlighted;
+                  const isVisible = visibleRepos.has(fullName.toLowerCase());
+                  const lastRow = stackedData[stackedData.length - 1];
+                  const latestVal = isVisible ? Number(lastRow?.[repoName] ?? 0) : 0;
+                  const isHighlighted = hoveredKey === fullName.toLowerCase();
+                  const isDimmed = hoveredFlowRepo !== null && hoveredFlowRepo !== repoName;
                   return (
                     <button
                       key={`flow-legend-${repoName}`}
                       type="button"
-                      onClick={() => onSelectRepo(fullName)}
+                      onClick={() => toggleRepoVisibility(fullName)}
+                      onDoubleClick={() => soloRepo(fullName)}
                       onMouseEnter={() => setHoveredRepoFullName(fullName)}
                       onMouseLeave={() => setHoveredRepoFullName(null)}
+                      aria-pressed={isVisible}
+                      title={
+                        isVisible
+                          ? `Pasa el ratón para aislar la banda · Clic para quitar ${repoName} del radar`
+                          : `Clic para volver a mostrar ${repoName} en el radar`
+                      }
                       style={{
                         borderColor: isHighlighted ? col : undefined,
                         boxShadow: isHighlighted ? `0 0 12px ${col}40` : undefined,
                       }}
-                      className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] transition-all duration-150 ${
-                        isHighlighted
-                          ? 'scale-[1.03] bg-zinc-900 font-semibold text-white'
-                          : isDimmed
-                            ? 'border-zinc-800/70 bg-zinc-950/40 text-zinc-500 opacity-45'
-                            : 'border-zinc-800 bg-zinc-950/70 text-zinc-300 hover:border-zinc-700 hover:text-zinc-100'
+                      className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium transition-colors duration-150 ${
+                        !isVisible
+                          ? isHighlighted
+                            ? 'bg-zinc-900/90 text-zinc-300 line-through opacity-85'
+                            : 'border-zinc-800/70 bg-zinc-950/40 text-zinc-500 line-through opacity-45 hover:opacity-80'
+                          : isHighlighted
+                            ? 'bg-zinc-900 text-white'
+                            : isDimmed
+                              ? 'border-zinc-800/70 bg-zinc-950/40 text-zinc-500 opacity-45'
+                              : 'border-zinc-800 bg-zinc-950/70 text-zinc-300 hover:border-zinc-700 hover:text-zinc-100'
                       }`}
                     >
                       <span
                         className="h-2 w-2 rounded-full"
-                        style={{ backgroundColor: col }}
+                        style={{
+                          backgroundColor: col,
+                          opacity: isVisible ? 1 : 0.35,
+                        }}
                       />
                       <span className="font-mono">{repoName}</span>
-                      <span className="font-mono text-[10px] text-zinc-400">
-                        {flowScale === 'percent'
-                          ? `${latestVal.toFixed(0)}%`
-                          : formatCompactNumber(latestVal)}
+                      <span className="font-mono text-[10px] tabular-nums text-zinc-400">
+                        {isVisible
+                          ? flowScale === 'percent'
+                            ? `${latestVal.toFixed(0)}%`
+                            : formatCompactNumber(latestVal)
+                          : 'oculto'}
                       </span>
                     </button>
                   );
                 })}
               </div>
 
-              <div className="h-72 w-full">
-                <ResponsiveContainer width="100%" height="100%">
-                  <AreaChart
-                    data={stackedData}
-                    margin={{ top: 10, right: 12, left: -14, bottom: 4 }}
+              {/* Row 3: Fixed-Height Spotlight Bar BELOW Legend Pills (0px layout shift on hover) */}
+              <div className="flex h-7 items-center overflow-hidden text-[11px]">
+                {hoveredFlowRepo && hoveredFlowTrend ? (
+                  <span
+                    className="inline-flex items-center gap-2 whitespace-nowrap rounded-full border bg-zinc-900/95 px-2.5 py-0.5 font-mono text-[11px] text-zinc-100"
+                    style={{
+                      borderColor: colorMap.get(hoveredFlowRepo) ?? '#818cf8',
+                    }}
                   >
-                    <CartesianGrid strokeDasharray="3 3" stroke="#27272a" vertical={false} />
-                    <XAxis
-                      dataKey="label"
-                      tick={{ fill: '#a1a1aa', fontSize: 11 }}
-                      axisLine={{ stroke: '#27272a' }}
-                      tickLine={false}
+                    <span
+                      className="h-2 w-2 rounded-full"
+                      style={{ backgroundColor: colorMap.get(hoveredFlowRepo) ?? '#818cf8' }}
                     />
-                    <YAxis
-                      domain={flowScale === 'percent' ? [0, 100] : [0, 'auto']}
-                      ticks={flowScale === 'percent' ? [0, 25, 50, 75, 100] : undefined}
-                      allowDataOverflow={flowScale === 'percent'}
-                      tick={{ fill: '#71717a', fontSize: 11 }}
-                      axisLine={false}
-                      tickLine={false}
-                      tickFormatter={(v: number) =>
-                        flowScale === 'percent'
-                          ? `${Math.round(v)}%`
-                          : formatCompactNumber(v)
+                    <span className="font-semibold">{hoveredFlowRepo}</span>
+                    <span className="text-zinc-400">
+                      {flowScale === 'percent'
+                        ? `${hoveredFlowTrend.startVal.toFixed(0)}% → ${hoveredFlowTrend.endVal.toFixed(0)}%`
+                        : `${formatCompactNumber(Math.round(hoveredFlowTrend.startVal))} → ${formatCompactNumber(Math.round(hoveredFlowTrend.endVal))} cierres`}
+                    </span>
+                    <span
+                      className={
+                        hoveredFlowTrend.delta > 1
+                          ? 'text-emerald-400'
+                          : hoveredFlowTrend.delta < -1
+                            ? 'text-rose-400'
+                            : 'text-zinc-400'
                       }
-                    />
-                    <RechartsTooltip
-                      content={
-                        <FlowTimelineTooltip
-                          scale={flowScale}
-                          colorMap={colorMap}
-                          highlightedRepo={hoveredFlowRepo}
-                        />
-                      }
-                    />
-                    {timeline.repos.map((repoName) => {
-                      const col = colorMap.get(repoName) ?? '#818cf8';
-                      const isHighlighted = hoveredFlowRepo === repoName;
-                      const isDimmed = hoveredFlowRepo !== null && !isHighlighted;
-                      return (
-                        <Area
-                          key={repoName}
-                          type="monotone"
-                          dataKey={repoName}
-                          stackId="attention"
-                          stroke={col}
-                          strokeOpacity={isDimmed ? 0.2 : 1}
-                          fill={col}
-                          fillOpacity={isHighlighted ? 0.9 : isDimmed ? 0.12 : 0.55}
-                          strokeWidth={isHighlighted ? 3.2 : isDimmed ? 1 : 1.8}
-                          dot={
-                            isHighlighted
-                              ? { r: 4, fill: col, stroke: '#ffffff', strokeWidth: 1.75 }
-                              : false
-                          }
-                          activeDot={
-                            isHighlighted
-                              ? { r: 5.5, fill: col, stroke: '#ffffff', strokeWidth: 2 }
-                              : { r: 3.5 }
-                          }
-                          isAnimationActive={false}
-                        />
-                      );
-                    })}
-                  </AreaChart>
-                </ResponsiveContainer>
+                    >
+                      {flowScale === 'percent'
+                        ? `${hoveredFlowTrend.delta >= 0 ? '+' : ''}${hoveredFlowTrend.delta.toFixed(0)}pp en 6 sem.`
+                        : `${hoveredFlowTrend.delta >= 0 ? '+' : ''}${formatCompactNumber(Math.round(hoveredFlowTrend.delta))}`}
+                    </span>
+                  </span>
+                ) : hoveredEntry && !isHoveredVisible ? (
+                  <span className="truncate text-zinc-500">
+                    <span className="font-mono text-zinc-300">{hoveredEntry.shortName}</span> está oculto — haz clic en su nombre para volver a incluirlo
+                  </span>
+                ) : hoveredEntry && !hoveredFlowRepo ? (
+                  <span className="truncate text-zinc-500">
+                    <span className="font-mono text-zinc-300">{hoveredEntry.shortName}</span> no está en las {timeline.repos.length} series cargadas del flujo
+                  </span>
+                ) : (
+                  <span className="truncate text-zinc-500">
+                    Pasa el ratón por un nombre para aislar su banda · Clic para quitar/mostrar y recalcular al 100%
+                  </span>
+                )}
               </div>
+
+              {visibleFlowRepos.length === 0 ? (
+                <div className="flex h-64 flex-col items-center justify-center gap-3 rounded-xl border border-dashed border-zinc-800 bg-zinc-950/60 px-4 text-center text-xs text-zinc-400">
+                  <span>Todos los repositorios cargados en este flujo están ocultos.</span>
+                  <div className="flex flex-wrap items-center justify-center gap-2">
+                    <button
+                      type="button"
+                      onClick={reloadTimelineForVisible}
+                      className="rounded-lg bg-indigo-500 px-3 py-1.5 text-xs font-medium text-white hover:bg-indigo-400"
+                    >
+                      Cargar flujo para los repos visibles
+                    </button>
+                    <button
+                      type="button"
+                      onClick={showAllRepos}
+                      className="rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-xs font-medium text-zinc-200 hover:border-zinc-600"
+                    >
+                      Restaurar todos
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div className="h-72 w-full">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <AreaChart
+                      data={stackedData}
+                      margin={{ top: 10, right: 12, left: -14, bottom: 4 }}
+                    >
+                      <CartesianGrid strokeDasharray="3 3" stroke="#27272a" vertical={false} />
+                      <XAxis
+                        dataKey="label"
+                        tick={{ fill: '#a1a1aa', fontSize: 11 }}
+                        axisLine={{ stroke: '#27272a' }}
+                        tickLine={false}
+                      />
+                      <YAxis
+                        domain={flowScale === 'percent' ? [0, 100] : [0, 'auto']}
+                        ticks={flowScale === 'percent' ? [0, 25, 50, 75, 100] : undefined}
+                        allowDataOverflow={flowScale === 'percent'}
+                        tick={{ fill: '#71717a', fontSize: 11 }}
+                        axisLine={false}
+                        tickLine={false}
+                        tickFormatter={(v: number) =>
+                          flowScale === 'percent'
+                            ? `${Math.round(v)}%`
+                            : formatCompactNumber(v)
+                        }
+                      />
+                      <RechartsTooltip
+                        content={
+                          <FlowTimelineTooltip
+                            scale={flowScale}
+                            colorMap={colorMap}
+                            highlightedRepo={hoveredFlowRepo}
+                          />
+                        }
+                      />
+                      {visibleFlowRepos.map((repoName) => {
+                        const col = colorMap.get(repoName) ?? '#818cf8';
+                        const isHighlighted = hoveredFlowRepo === repoName;
+                        const isDimmed = hoveredFlowRepo !== null && !isHighlighted;
+                        return (
+                          <Area
+                            key={repoName}
+                            type="monotone"
+                            dataKey={repoName}
+                            stackId="attention"
+                            stroke={col}
+                            strokeOpacity={isDimmed ? 0.2 : 1}
+                            fill={col}
+                            fillOpacity={isHighlighted ? 0.9 : isDimmed ? 0.12 : 0.55}
+                            strokeWidth={isHighlighted ? 3.2 : isDimmed ? 1 : 1.8}
+                            dot={
+                              isHighlighted
+                                ? { r: 4, fill: col, stroke: '#ffffff', strokeWidth: 1.75 }
+                                : false
+                            }
+                            activeDot={
+                              isHighlighted
+                                ? { r: 5.5, fill: col, stroke: '#ffffff', strokeWidth: 2 }
+                                : { r: 3.5 }
+                            }
+                            isAnimationActive={false}
+                          />
+                        );
+                      })}
+                    </AreaChart>
+                  </ResponsiveContainer>
+                </div>
+              )}
             </div>
           ) : null}
         </div>
@@ -697,13 +914,13 @@ export function DeveloperAttentionPanel({
             Cruce automático de los últimos 50 commits de cada repositorio (sin peticiones extra): muestra qué desarrolladores se reparten entre varias apps y dónde concentran su código reciente.
           </p>
 
-          {summary.sharedDevelopers.length === 0 ? (
+          {activeSummary.sharedDevelopers.length === 0 ? (
             <div className="rounded-xl border border-zinc-800/80 bg-zinc-950/60 p-6 text-center text-xs text-zinc-500">
               No hay suficientes commits recientes para cruzar contribuidores.
             </div>
           ) : (
             <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-              {summary.sharedDevelopers.map((dev) => (
+              {activeSummary.sharedDevelopers.map((dev) => (
                 <div
                   key={dev.login}
                   className="rounded-xl border border-zinc-800/80 bg-zinc-950/60 p-3.5"
@@ -747,9 +964,9 @@ export function DeveloperAttentionPanel({
                             borderColor: isHovered ? r.color : undefined,
                             boxShadow: isHovered ? `0 0 10px ${r.color}40` : undefined,
                           }}
-                          className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 text-[11px] transition-all duration-150 ${
+                          className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 text-[11px] font-medium transition-colors duration-150 ${
                             isHovered
-                              ? 'scale-[1.03] bg-zinc-800 text-white'
+                              ? 'bg-zinc-800 text-white'
                               : isDimmed
                                 ? 'border-zinc-800/70 bg-zinc-900/40 opacity-45'
                                 : 'border-zinc-800 bg-zinc-900/80 hover:border-zinc-700'

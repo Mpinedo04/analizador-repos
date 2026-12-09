@@ -35,6 +35,10 @@ interface AttentionMotionMatrixProps {
   onOpenTokenModal: () => void;
   hoveredRepoName?: string | null;
   onHoverRepo?: (fullName: string | null) => void;
+  visibleRepos?: Set<string>;
+  onToggleRepo?: (fullName: string) => void;
+  onSoloRepo?: (fullName: string) => void;
+  onShowAllRepos?: () => void;
 }
 
 type SmartFilterMode = 'all' | 'improving' | 'declining' | 'crossed';
@@ -90,11 +94,16 @@ export function AttentionMotionMatrix({
   onOpenTokenModal,
   hoveredRepoName,
   onHoverRepo,
+  visibleRepos: visibleReposProp,
+  onToggleRepo,
+  onSoloRepo,
+  onShowAllRepos,
 }: AttentionMotionMatrixProps) {
   const [range, setRange] = useState<MotionRangeKey>('30d');
-  const [visibleRepos, setVisibleRepos] = useState<Set<string>>(
+  const [localVisibleRepos, setLocalVisibleRepos] = useState<Set<string>>(
     () => new Set(entries.map((e) => e.fullName.toLowerCase()))
   );
+  const visibleRepos = visibleReposProp ?? localVisibleRepos;
   const [smartFilter, setSmartFilter] = useState<SmartFilterMode>('all');
   const [showTrails, setShowTrails] = useState(true);
   const [showLabels, setShowLabels] = useState(true);
@@ -132,7 +141,7 @@ export function AttentionMotionMatrix({
 
   // Sync visible repos when analyzed repo set changes
   useEffect(() => {
-    setVisibleRepos(new Set(entries.map((e) => e.fullName.toLowerCase())));
+    setLocalVisibleRepos(new Set(entries.map((e) => e.fullName.toLowerCase())));
     setSmartFilter('all');
     setIsPlaying(false);
     setMotionError(null);
@@ -426,8 +435,12 @@ export function AttentionMotionMatrix({
   }, [bubbles, activeHoveredKey]);
 
   const toggleRepoVisibility = (fullName: string) => {
+    if (onToggleRepo) {
+      onToggleRepo(fullName);
+      return;
+    }
     const key = fullName.toLowerCase();
-    setVisibleRepos((prev) => {
+    setLocalVisibleRepos((prev) => {
       const next = new Set(prev);
       if (next.has(key)) {
         if (next.size > 1) next.delete(key);
@@ -439,13 +452,21 @@ export function AttentionMotionMatrix({
   };
 
   const soloRepo = (fullName: string) => {
-    setVisibleRepos(new Set([fullName.toLowerCase()]));
     setSmartFilter('all');
+    if (onSoloRepo) {
+      onSoloRepo(fullName);
+      return;
+    }
+    setLocalVisibleRepos(new Set([fullName.toLowerCase()]));
   };
 
   const showAllRepos = () => {
-    setVisibleRepos(new Set(entries.map((e) => e.fullName.toLowerCase())));
     setSmartFilter('all');
+    if (onShowAllRepos) {
+      onShowAllRepos();
+      return;
+    }
+    setLocalVisibleRepos(new Set(entries.map((e) => e.fullName.toLowerCase())));
   };
 
   const hasLoadedMotion = Boolean(motionBundle && motionBundle.trajectories.length > 0);
@@ -737,9 +758,11 @@ export function AttentionMotionMatrix({
                   borderColor: isHoveredChip ? entry.color : undefined,
                   boxShadow: isHoveredChip ? `0 0 12px ${entry.color}40` : undefined,
                 }}
-                className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium transition-all ${
+                className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium transition-colors duration-150 ${
                   isHoveredChip
-                    ? 'scale-[1.03] bg-zinc-800/95 text-white'
+                    ? isVisible
+                      ? 'bg-zinc-800/95 text-white'
+                      : 'bg-zinc-900/80 text-zinc-400 line-through opacity-85'
                     : isVisible
                       ? 'border-zinc-700 bg-zinc-900 text-zinc-100 hover:border-zinc-600'
                       : 'border-zinc-800/70 bg-zinc-950/40 text-zinc-500 line-through opacity-55 hover:opacity-85'
