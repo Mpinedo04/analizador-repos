@@ -1,0 +1,90 @@
+# AGENTS.md — RepoPulse Codebase Guide
+
+> **Purpose:** Fast, zero-guesswork architecture map for AI coding agents. Read this before searching the workspace so you can jump directly to the exact file.
+
+## 1. Overview & Commands
+
+- **Project:** **RepoPulse v2.0** — 100% client-side GitHub repository & org/family health analyzer (separates stars/hype from open PRs, open issues, 30-day absorption, stale +60d queue, Bus Factor, and cross-repo developer attention).
+- **Stack:** React 18 · TypeScript 5 · Vite 6 · Tailwind CSS 3 · Recharts 2 · Lucide React · Vitest 2.
+- **UI Language & Theme:** All user-facing copy, tooltips, and labels are in **Spanish**. Dark theme (`#09090b` page, `#111114` cards, `#27272a` borders, `JetBrains Mono` for metrics).
+- **Commands:**
+  - `npm run dev` — Vite dev server (default `http://localhost:5173`)
+  - `npm test` — Vitest unit test suite (`vitest run`, 4 files / 21 tests)
+  - `npm run build` — TypeScript check + production bundle (`tsc -b && vite build`)
+
+---
+
+## 2. File Map (Where Everything Lives)
+
+### Entry & Core Shell
+| File | Responsibility |
+| :--- | :--- |
+| `src/App.tsx` | Root state & 3-mode switcher (`radiography` \| `profile` \| `comparator`), repo loading, demo loaders, Token modal & Guide sidebar state. |
+| `src/index.css` | Tailwind layers + custom range slider styles (`.rp-slider`). |
+| `src/types/github.ts` | All domain types (`RepoAnalysis`, `HealthScoreBreakdown`, `PortfolioAttentionTimeline`, `PortfolioMotionBundle`, `PortfolioDevelopersBundle`, `TimeRangeKey`, `MotionRangeKey`, `DeveloperRangeKey`). |
+| `src/data/demoData.ts` | Built-in offline demo repos & `storytold` Craft family (`getAllDemoAnalyses`, `getDemoRepoAnalysis`, `getDemoProfileBundle`). |
+
+### API & Persistence (`src/services/`)
+| File | Responsibility & Key Exports |
+| :--- | :--- |
+| `src/services/githubApi.ts` | All GitHub REST + GraphQL calls, Search API throttle queue, rate-limit pub/sub (`subscribeRateLimit`, `getRateLimitState`, `syncRateLimit`), 422 fallback. Key fetchers: `analyzeRepository`, `analyzeRepositoriesBatchGraphQL` (3 repos/call), `fetchGitHubProfileAndRepos`, `fetchOrgTopRepos`, `fetchRepoHistoryEvents` (dual-stream REST), `fetchAggregatedHistoryGraphQL`, `fetchPortfolioAttentionTimelineGraphQL` (6-week flow), `fetchPortfolioMotionGraphQL` (6-frame 2D trajectories), `fetchPortfolioDevelopersByRange` (`24h/7d/30d/90d` via GraphQL + REST fallback; `all` via REST `/contributors`). |
+| `src/services/githubApi.test.ts` | API utility & error-handling tests. |
+| `src/services/storage.ts` | `localStorage` persistence with 15-min TTL (`CACHE_TTL_MS`): PAT token, cached repos, REST/GraphQL histories, 2D motion bundles, time-ranged developer bundles, watchlists, recent repos. |
+
+### Pure Domain Logic & Tests (`src/utils/`)
+| File | Responsibility & Key Exports |
+| :--- | :--- |
+| `src/utils/healthScore.ts` | 4-pillar 0–100 Health Score (`calculateHealthScore`: Absorción 35%, Salud Cola 30%, Equilibrio PR/Issue 15%, Frescura 20%). **Do not alter weights/formulas unless explicitly asked.** |
+| `src/utils/healthScore.test.ts` | 8 unit tests locking the Health Score formula. |
+| `src/utils/historyBuilder.ts` | Reconstructs historical health timelines from dual-stream REST (`buildHealthTimeline`) or exact GraphQL buckets (`buildTimelineFromAggregatedBuckets`). |
+| `src/utils/historyBuilder.test.ts` | 6 unit tests covering timeline reconstruction & conservation buckets. |
+| `src/utils/portfolioAttention.ts` | Portfolio attention & Radar math: `computePortfolioAttention`, `classifyAttentionQuadrant`, `computeDynamicMotionThreshold`, `interpolateMotionFrame`, `buildDemoAttentionTimeline`, `buildDemoMotionBundle`, `buildDemoDevelopersBundle`, `aggregateAndSortDevelopers`. |
+| `src/utils/portfolioAttention.test.ts` | 5 unit tests covering quadrants, 6-week flow, 2D motion interpolation, and developer range/sorting. |
+| `src/utils/format.ts` | `formatCompactNumber`, `getISODateDaysAgo`, `parseRepoInput`, relative date helpers. |
+
+### UI Components (`src/components/`)
+- **Shared Chrome:**
+  - `Header.tsx` — Top navigation (`Radiografía` \| `Usuario / Org` \| `Comparador`), rate-limit badge, GitHub Token button, Guide toggle.
+  - `GuideSidebar.tsx` — Collapsible 3-tab right drawer (`Usar`, `Métricas`, `Gráfica y API`).
+  - `TokenModal.tsx` — PAT input/clear modal (saved only in browser `localStorage`).
+  - `RateLimitBanner.tsx` — Friendly rate-limit/auth error banner.
+  - `Tooltip.tsx` — `InfoTooltip` hover popover.
+- **Mode 1 — Radiografía (`src/components/radiography/`):**
+  - `RadiographyView.tsx` — Orchestrates single-repo view.
+  - `VerdictHeader.tsx`, `ActionableInsights.tsx`, `KpiGrid.tsx`, `PillarsBreakdown.tsx` (with 40/70 dividers), `FlowAndRiskPanel.tsx`, `HealthHistoryChart.tsx` (`24h/3d/7d/30d/all` GraphQL/REST chart), `WhatIfSimulator.tsx` (interactive score simulator).
+- **Mode 2 — Usuario / Org & Radar de Atención del Equipo (`src/components/profile/`):**
+  - `ProfileExplorerView.tsx` — Search any GitHub user/org, select repos, batch analyze, inspect summary cards & expandable radiography below.
+  - `DeveloperAttentionPanel.tsx` — **Radar de Atención del Equipo**: owns unified `visibleRepos` (hiding/showing a repo recalculates the top 100% stacked ribbon, verdict banner, Matrix, Flow & Shared Devs simultaneously) and `hoveredRepoFullName` (cross-hover spotlight across all tabs); directly renders the 100% ribbon, share pills (click to toggle, double-click to solo, `↗` to open radiography), and Tab 2 (`Flujo en el tiempo` 6-week Recharts stacked `AreaChart`).
+  - `AttentionMotionMatrix.tsx` — Tab 1 (`Matriz Atención vs. Salud`): 60fps `requestAnimationFrame` SVG 2D motion chart (`viewBox 920x380`), Play/Pause/Reset, `0.5x/1x/2x`, timeframes (`7d/30d/90d/all`), scrubber, trails, smart filters (`Todos/Mejorando/Empeorando/Cambiaron de zona`), repo toggle chips, dynamic X-axis rescale, and bubble hover glow (`#rpBubbleGlow`). Bubble radius encodes `openTotal` (`openPrs + openIssues`) via sqrt scale (`7px..17px`, `+3.5px` on hover).
+  - `SharedDevelopersPanel.tsx` — Tab 3 (`Desarrolladores compartidos`): 5 time ranges (`24h/7d/30d/90d/all`), sort by `repos` \| `commits` \| `repoPct` (any repo max % or specific visible project dropdown) + asc/desc toggle, `Solo compartidos (≥2 repos)` filter, per-developer proportional bar, and Radar visibility/hover sync.
+- **Mode 3 — Comparador (`src/components/comparator/`):**
+  - `ComparatorView.tsx`, `WatchlistBar.tsx`, `ComparisonChart.tsx`, `ComparisonTable.tsx`.
+
+---
+
+## 3. Critical Invariants & Known Pitfalls
+
+1. **Geometric Quadrant Invariant (`AttentionMotionMatrix.tsx` & `portfolioAttention.ts`):**
+   Every bubble's quadrant color **must** strictly match `(x >= splitX, y >= 70)` using the exact same `splitX` as the 4 SVG background `<rect>` quadrants. Never classify bubbles with one threshold and draw dividers with another.
+2. **Zero-Flicker Hover Rule (`DeveloperAttentionPanel.tsx`, `AttentionMotionMatrix.tsx`, `SharedDevelopersPanel.tsx`):**
+   - Never mount/unmount variable-height elements *above* hoverable pill rows (causes vertical layout shift under the pointer → infinite `mouseenter`/`mouseleave` flicker). Place dynamic hover readouts in a fixed-height container (`h-7`) *below* the pills.
+   - Never change `scale`, `padding`, or `font-weight` on hover inside `flex-wrap` pill containers; highlight using `borderColor`, `boxShadow`, `backgroundColor`, and `color` only.
+3. **Unified Radar Visibility & React Hook Rules (`DeveloperAttentionPanel.tsx`):**
+   - Keep all `useMemo`/`useEffect`/`useCallback` calls strictly **above** `if (fullSummary.entries.length < 2) return null;`.
+   - Always check the early-return guard against `fullSummary.entries.length` (never `activeSummary.entries.length`), so soloing 1 repo doesn't unmount the Radar.
+   - Preserve each repo's color from `fullSummary.entries` when hiding repos so remaining colors never reshuffle.
+4. **Recharts Dark Theme Gotchas:**
+   - Always pass custom dark tooltips or explicit light `itemStyle`/`labelStyle` so tooltip text is never dark-on-dark.
+   - On 100% stacked `AreaChart`, set `domain={[0, 100]}`, `ticks={[0, 25, 50, 75, 100]}`, and `allowDataOverflow` to prevent floating-point `100.10000000000001%` ticks.
+5. **GitHub API & Quota Discipline:**
+   - Avoid REST `/search/issues` (only 10 req/min unauthenticated) whenever GraphQL (5,000 pts/h with PAT) or Core REST works.
+   - Cache any new multi-repo endpoint for 15 minutes in `src/services/storage.ts`.
+   - Keep **Demo mode** (`storytold` profile + demo repos) fully working with zero network calls for fast local/browser testing.
+
+---
+
+## 4. Verification Before Finishing
+
+1. Run `npm test && npm run build` — all Vitest tests and `tsc -b && vite build` must pass with 0 errors.
+2. For UI changes, visually inspect on `http://localhost:5173` using the built-in **Demo (`storytold`)** portfolio and confirm 0 console errors.
+3. Update this `AGENTS.md` whenever you add/rename files, routes, or core invariants.
