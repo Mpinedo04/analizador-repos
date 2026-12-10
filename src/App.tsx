@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { GuideSidebar } from './components/GuideSidebar';
 import { Header } from './components/Header';
 import { TokenModal } from './components/TokenModal';
+import { BotMonitorView } from './components/bot/BotMonitorView';
 import { ComparatorView } from './components/comparator/ComparatorView';
 import { ProfileExplorerView } from './components/profile/ProfileExplorerView';
 import { RadiographyView } from './components/radiography/RadiographyView';
@@ -109,6 +110,10 @@ export default function App() {
     resetAt?: number | null;
   } | null>(null);
   const profileAbortRef = useRef<AbortController | null>(null);
+
+  // Mode 4: Bot Monitor shortcut context
+  const [botMonitorScope, setBotMonitorScope] = useState<string>('storytold');
+  const [botMonitorHandle, setBotMonitorHandle] = useState<string>('autocraft-bot[bot]');
 
   const handleSaveToken = useCallback((token: string) => {
     setStoredToken(token);
@@ -781,6 +786,27 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }, []);
 
+  const handleOpenBotMonitorForOrg = useCallback((orgLogin: string) => {
+    setBotMonitorScope(orgLogin);
+    setBotMonitorHandle(
+      orgLogin.toLowerCase() === 'storytold' ? 'autocraft-bot[bot]' : 'dependabot[bot]'
+    );
+    setMode('bot');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }, []);
+
+  const handleOpenRepoFromBotMonitor = useCallback(
+    (fullName: string) => {
+      const parsed = parseRepoInput(fullName);
+      setMode('radiography');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      if (parsed) {
+        void handleAnalyzeSingle(parsed.owner, parsed.repo);
+      }
+    },
+    [handleAnalyzeSingle]
+  );
+
   return (
     <div className="flex min-h-screen flex-col">
       <Header
@@ -829,6 +855,15 @@ export default function App() {
                 onRefreshSingleRepo={handleRefreshProfileSingleRepo}
                 onSendAllToComparator={handleSendProfileToComparator}
                 onAddSingleToComparator={handleAddCurrentToComparator}
+                onOpenBotMonitor={handleOpenBotMonitorForOrg}
+                onOpenTokenModal={() => setTokenModalOpen(true)}
+              />
+            ) : mode === 'bot' ? (
+              <BotMonitorView
+                hasToken={Boolean(storedToken)}
+                initialScope={botMonitorScope}
+                initialBotHandle={botMonitorHandle}
+                onOpenRepoRadiography={handleOpenRepoFromBotMonitor}
                 onOpenTokenModal={() => setTokenModalOpen(true)}
               />
             ) : (

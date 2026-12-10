@@ -1,5 +1,6 @@
 import type {
   AggregatedHistoryBundle,
+  BotMonitorReport,
   DeveloperRangeKey,
   MotionRangeKey,
   PortfolioDevelopersBundle,
@@ -17,6 +18,7 @@ const HISTORY_CACHE_PREFIX = 'repopulse_history_cache_v2:';
 const GQL_HISTORY_CACHE_PREFIX = 'repopulse_gql_history_v1:';
 const MOTION_CACHE_PREFIX = 'repopulse_motion_v1:';
 const DEV_RANGE_CACHE_PREFIX = 'repopulse_devs_v1:';
+const BOT_MONITOR_CACHE_PREFIX = 'repopulse_bot_v1:';
 const WATCHLISTS_KEY = 'repopulse_watchlists_v1';
 const RECENT_REPOS_KEY = 'repopulse_recent_repos_v1';
 
@@ -344,6 +346,56 @@ export function setCachedDevelopersBundle(
     } catch {
       // Ignore
     }
+  }
+}
+
+export function getCachedBotReport(cacheKey: string): BotMonitorReport | null {
+  try {
+    const key = `${BOT_MONITOR_CACHE_PREFIX}${cacheKey}`;
+    const raw = localStorage.getItem(key);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as BotMonitorReport;
+    if (!parsed || typeof parsed.fetchedAt !== 'number' || !Array.isArray(parsed.events)) {
+      localStorage.removeItem(key);
+      return null;
+    }
+    if (Date.now() - parsed.fetchedAt > CACHE_TTL_MS) {
+      localStorage.removeItem(key);
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+export function setCachedBotReport(cacheKey: string, report: BotMonitorReport): void {
+  try {
+    const key = `${BOT_MONITOR_CACHE_PREFIX}${cacheKey}`;
+    localStorage.setItem(key, JSON.stringify(report));
+  } catch {
+    pruneExpiredCache();
+    try {
+      const key = `${BOT_MONITOR_CACHE_PREFIX}${cacheKey}`;
+      localStorage.setItem(key, JSON.stringify(report));
+    } catch {
+      // Ignore
+    }
+  }
+}
+
+export function clearBotReportCache(): void {
+  try {
+    const keysToRemove: string[] = [];
+    for (let i = 0; i < localStorage.length; i += 1) {
+      const k = localStorage.key(i);
+      if (k && k.startsWith(BOT_MONITOR_CACHE_PREFIX)) {
+        keysToRemove.push(k);
+      }
+    }
+    keysToRemove.forEach((k) => localStorage.removeItem(k));
+  } catch {
+    // Ignore
   }
 }
 

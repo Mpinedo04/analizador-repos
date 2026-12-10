@@ -2,6 +2,7 @@ import {
   Activity,
   BarChart3,
   BookOpen,
+  Bot,
   Gauge,
   KeyRound,
   Radar,
@@ -43,9 +44,9 @@ export function Header({
 
   return (
     <header className="sticky top-0 z-40 border-b border-zinc-800/80 bg-[#09090b]/85 backdrop-blur-md">
-      <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
+      <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-2.5 px-4 py-3 sm:px-6 lg:flex-nowrap">
         {/* Brand */}
-        <div className="flex items-center gap-2.5">
+        <div className="flex shrink-0 items-center gap-2.5">
           <div className="flex h-8 w-8 items-center justify-center rounded-lg border border-indigo-500/30 bg-indigo-500/15 text-indigo-400 shadow-inner">
             <Activity className="h-4 w-4" />
           </div>
@@ -58,7 +59,7 @@ export function Header({
                 v2.0
               </span>
             </div>
-            <p className="hidden text-[11px] text-zinc-500 md:block">
+            <p className="hidden text-[11px] text-zinc-500 xl:block">
               Salud real de repositorios GitHub
             </p>
           </div>
@@ -67,12 +68,12 @@ export function Header({
         {/* Mode Switcher */}
         <nav
           aria-label="Modos de análisis"
-          className="order-3 flex w-full items-center rounded-lg border border-zinc-800/90 bg-zinc-900/70 p-1 sm:order-2 sm:w-auto"
+          className="order-3 flex w-full shrink-0 items-center rounded-lg border border-zinc-800/90 bg-zinc-900/70 p-1 lg:order-2 lg:w-auto"
         >
           <button
             type="button"
             onClick={() => onModeChange('radiography')}
-            className={`flex flex-1 items-center justify-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-all sm:flex-initial ${
+            className={`flex flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-md px-2.5 py-1.5 text-xs font-medium transition-all lg:flex-initial ${
               mode === 'radiography'
                 ? 'bg-zinc-800 text-zinc-100 shadow-sm'
                 : 'text-zinc-400 hover:text-zinc-200'
@@ -84,7 +85,7 @@ export function Header({
           <button
             type="button"
             onClick={() => onModeChange('profile')}
-            className={`flex flex-1 items-center justify-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-all sm:flex-initial ${
+            className={`flex flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-md px-2.5 py-1.5 text-xs font-medium transition-all lg:flex-initial ${
               mode === 'profile'
                 ? 'bg-zinc-800 text-zinc-100 shadow-sm'
                 : 'text-zinc-400 hover:text-zinc-200'
@@ -96,7 +97,7 @@ export function Header({
           <button
             type="button"
             onClick={() => onModeChange('comparator')}
-            className={`flex flex-1 items-center justify-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-all sm:flex-initial ${
+            className={`flex flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-md px-2.5 py-1.5 text-xs font-medium transition-all lg:flex-initial ${
               mode === 'comparator'
                 ? 'bg-zinc-800 text-zinc-100 shadow-sm'
                 : 'text-zinc-400 hover:text-zinc-200'
@@ -105,19 +106,31 @@ export function Header({
             <BarChart3 className="h-3.5 w-3.5" />
             Comparador
           </button>
+          <button
+            type="button"
+            onClick={() => onModeChange('bot')}
+            className={`flex flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-md px-2.5 py-1.5 text-xs font-medium transition-all lg:flex-initial ${
+              mode === 'bot'
+                ? 'bg-zinc-800 text-zinc-100 shadow-sm'
+                : 'text-zinc-400 hover:text-zinc-200'
+            }`}
+          >
+            <Bot className="h-3.5 w-3.5" />
+            Monitor Bot
+          </button>
         </nav>
 
         {/* Rate limit + Token */}
-        <div className="order-2 flex items-center gap-2 sm:order-3">
+        <div className="order-2 flex shrink-0 items-center gap-2 lg:order-3">
           <div
             title={`API Core: ${rateLimit.core.remaining}/${rateLimit.core.limit} req/h | API Search: ${rateLimit.search.remaining}/${rateLimit.search.limit} req/min${searchReset ? ` (reset en ${searchReset})` : ''}`}
-            className={`flex items-center gap-2 rounded-lg border px-2.5 py-1.5 font-mono text-[11px] tabular-nums transition-colors ${coreColor}`}
+            className={`flex items-center gap-1.5 whitespace-nowrap rounded-lg border px-2.5 py-1.5 font-mono text-[11px] tabular-nums transition-colors ${coreColor}`}
           >
             <Gauge className="h-3.5 w-3.5 shrink-0 opacity-80" />
             <span>
               {rateLimit.core.remaining}/{rateLimit.core.limit}
             </span>
-            <span className="hidden text-zinc-500 lg:inline">
+            <span className="hidden text-zinc-500 2xl:inline">
               · search {rateLimit.search.remaining}/{rateLimit.search.limit}
             </span>
           </div>

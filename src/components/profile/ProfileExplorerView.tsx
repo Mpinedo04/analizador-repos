@@ -2,6 +2,7 @@ import {
   Activity,
   AlertTriangle,
   BarChart3,
+  Bot,
   Check,
   CheckSquare,
   ChevronDown,
@@ -63,6 +64,7 @@ interface ProfileExplorerViewProps {
   onRefreshSingleRepo: (owner: string, repo: string) => void;
   onSendAllToComparator: (analysesList: RepoAnalysis[]) => void;
   onAddSingleToComparator: (analysis: RepoAnalysis) => void;
+  onOpenBotMonitor?: (orgLogin: string) => void;
   onOpenTokenModal: () => void;
 }
 
@@ -92,6 +94,7 @@ export function ProfileExplorerView({
   onRefreshSingleRepo,
   onSendAllToComparator,
   onAddSingleToComparator,
+  onOpenBotMonitor,
   onOpenTokenModal,
 }: ProfileExplorerViewProps) {
   const [query, setQuery] = useState(profile?.login ?? '');
@@ -358,18 +361,34 @@ export function ProfileExplorerView({
               </div>
             </div>
 
-            <button
-              type="button"
-              onClick={() => setPickerExpanded((prev) => !prev)}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-800 bg-zinc-900/70 px-3 py-1.5 text-xs font-medium text-zinc-300 transition-colors hover:border-zinc-700 hover:text-zinc-100"
-            >
-              <span>{pickerExpanded ? 'Ocultar selector' : 'Mostrar selector de repos'}</span>
-              {pickerExpanded ? (
-                <ChevronUp className="h-3.5 w-3.5" />
-              ) : (
-                <ChevronDown className="h-3.5 w-3.5" />
+            <div className="flex flex-wrap items-center gap-2">
+              {onOpenBotMonitor && (
+                <button
+                  type="button"
+                  onClick={() => onOpenBotMonitor(profile.login)}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-500/35 bg-indigo-500/10 px-3 py-1.5 text-xs font-medium text-indigo-200 transition-colors hover:bg-indigo-500/20"
+                >
+                  <Bot className="h-3.5 w-3.5" />
+                  <span>
+                    {profile.login.toLowerCase() === 'storytold'
+                      ? 'Monitorizar AutoCraft Bot'
+                      : 'Monitorizar bots'}
+                  </span>
+                </button>
               )}
-            </button>
+              <button
+                type="button"
+                onClick={() => setPickerExpanded((prev) => !prev)}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-800 bg-zinc-900/70 px-3 py-1.5 text-xs font-medium text-zinc-300 transition-colors hover:border-zinc-700 hover:text-zinc-100"
+              >
+                <span>{pickerExpanded ? 'Ocultar selector' : 'Mostrar selector de repos'}</span>
+                {pickerExpanded ? (
+                  <ChevronUp className="h-3.5 w-3.5" />
+                ) : (
+                  <ChevronDown className="h-3.5 w-3.5" />
+                )}
+              </button>
+            </div>
           </div>
 
           {pickerExpanded && (

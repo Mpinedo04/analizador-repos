@@ -2,6 +2,11 @@ import type {
   AggregatedHistoryBucket,
   AggregatedHistoryBundle,
   AttentionTimelinePoint,
+  BotActiveWorkItem,
+  BotActivityEvent,
+  BotActivityLabel,
+  BotLinkedIssue,
+  BotMonitorReport,
   BusFactorMetrics,
   ContributorShare,
   DeveloperRangeKey,
@@ -23,17 +28,25 @@ import type {
   RepoRelease,
   TimeRangeKey,
 } from '../types/github';
+import {
+  computeBotTransitions,
+  extractLinkedIssueNumbersFromBody,
+  parseBotHandle,
+  parseScopeInput,
+} from '../utils/botMonitor';
 import { getISODateDaysAgo } from '../utils/format';
 import { calculateHealthScore } from '../utils/healthScore';
 import { buildTimelineFromAggregatedBuckets } from '../utils/historyBuilder';
 import {
   getCachedAggregatedHistory,
+  getCachedBotReport,
   getCachedDevelopersBundle,
   getCachedHistory,
   getCachedMotionBundle,
   getCachedRepo,
   getStoredToken,
   setCachedAggregatedHistory,
+  setCachedBotReport,
   setCachedDevelopersBundle,
   setCachedHistory,
   setCachedMotionBundle,
@@ -2497,4 +2510,1205 @@ export async function fetchPortfolioDevelopersByRange(
   };
   setCachedDevelopersBundle(signature, bundle);
   return bundle;
+}
+
+function toGitHubSearchISO(ms: number): string {
+  return new Date(ms).toISOString().replace(/\.\d{3}Z$/, 'Z');
+}
+
+function repoShortFromFullName(fullName: string): string {
+  const parts = fullName.split('/');
+  return parts[1] ?? fullName;
+}
+
+function buildSearchString(parts: Array<string | null | undefined>): string {
+  return parts
+    .map((p) => (p ?? '').trim())
+    .filter(Boolean)
+    .join(' ');
+}
+
+interface GraphQLBotPrNode {
+  __typename?: string;
+  number?: number;
+  title?: string;
+  url?: string;
+  state?: 'OPEN' | 'CLOSED' | 'MERGED';
+  isDraft?: boolean;
+  createdAt?: string;
+  updatedAt?: string;
+  mergedAt?: string | null;
+  closedAt?: string | null;
+  additions?: number;
+  deletions?: number;
+  changedFiles?: number;
+  repository?: {
+    nameWithOwner?: string;
+    name?: string;
+    url?: string;
+  } | null;
+  labels?: {
+    nodes?: Array<{ name?: string; color?: string } | null>;
+  } | null;
+  closingIssuesReferences?: {
+    nodes?: Array<{
+      number?: number;
+      title?: string;
+      url?: string;
+      state?: 'OPEN' | 'CLOSED';
+      closedAt?: string | null;
+      repository?: { nameWithOwner?: string } | null;
+    } | null>;
+  } | null;
+}
+
+interface GraphQLBotIssueNode {
+  __typename?: string;
+  number?: number;
+  title?: string;
+  url?: string;
+  state?: 'OPEN' | 'CLOSED';
+  stateReason?: string | null;
+  createdAt?: string;
+  updatedAt?: string;
+  closedAt?: string | null;
+  repository?: {
+    nameWithOwner?: string;
+    name?: string;
+    url?: string;
+  } | null;
+  labels?: {
+    nodes?: Array<{ name?: string; color?: string } | null>;
+  } | null;
+  timelineItems?: {
+    nodes?: Array<{
+      createdAt?: string;
+      actor?: { login?: string | null } | null;
+    } | null>;
+  } | null;
+}
+
+interface GraphQLBotTriageNode {
+  __typename?: 'Issue' | 'PullRequest';
+  number?: number;
+  title?: string;
+  url?: string;
+  state?: 'OPEN' | 'CLOSED' | 'MERGED';
+  createdAt?: string;
+  updatedAt?: string;
+  author?: { login?: string | null } | null;
+  repository?: {
+    nameWithOwner?: string;
+    name?: string;
+    url?: string;
+  } | null;
+  labels?: {
+    nodes?: Array<{ name?: string; color?: string } | null>;
+  } | null;
+  comments?: {
+    nodes?: Array<{
+      createdAt?: string;
+      author?: { login?: string | null } | null;
+    } | null>;
+  } | null;
+}
+
+interface GraphQLSearchConnection<T> {
+  issueCount?: number;
+  pageInfo?: { hasNextPage?: boolean; endCursor?: string | null };
+  nodes?: Array<T | null>;
+}
+
+const BOT_PR_FIELDS_FRAGMENT = `
+  ... on PullRequest {
+    __typename
+    number
+    title
+    url
+    state
+    isDraft
+    createdAt
+    updatedAt
+    mergedAt
+    closedAt
+    additions
+    deletions
+    changedFiles
+    repository { nameWithOwner name url }
+    labels(first: 6) { nodes { name color } }
+    closingIssuesReferences(first: 8) {
+      nodes {
+        number
+        title
+        url
+        state
+        closedAt
+        repository { nameWithOwner }
+      }
+    }
+  }
+`;
+
+const BOT_ISSUE_FIELDS_FRAGMENT = `
+  ... on Issue {
+    __typename
+    number
+    title
+    url
+    state
+    stateReason
+    createdAt
+    updatedAt
+    closedAt
+    repository { nameWithOwner name url }
+    labels(first: 6) { nodes { name color } }
+  }
+`;
+
+const BOT_CLOSED_ISSUE_FIELDS_FRAGMENT = `
+  ... on Issue {
+    __typename
+    number
+    title
+    url
+    state
+    stateReason
+    createdAt
+    updatedAt
+    closedAt
+    repository { nameWithOwner name url }
+    labels(first: 6) { nodes { name color } }
+    timelineItems(last: 2, itemTypes: [CLOSED_EVENT]) {
+      nodes {
+        ... on ClosedEvent {
+          createdAt
+          actor { login }
+        }
+      }
+    }
+  }
+`;
+
+const BOT_TRIAGE_FIELDS_FRAGMENT = `
+  ... on Issue {
+    __typename
+    number
+    title
+    url
+    state
+    createdAt
+    updatedAt
+    author { login }
+    repository { nameWithOwner name url }
+    labels(first: 5) { nodes { name color } }
+    comments(last: 6) {
+      nodes {
+        createdAt
+        author { login }
+      }
+    }
+  }
+  ... on PullRequest {
+    __typename
+    number
+    title
+    url
+    state
+    createdAt
+    updatedAt
+    author { login }
+    repository { nameWithOwner name url }
+    labels(first: 5) { nodes { name color } }
+    comments(last: 6) {
+      nodes {
+        createdAt
+        author { login }
+      }
+    }
+  }
+`;
+
+function normalizeGqlLabels(
+  nodes?: Array<{ name?: string; color?: string } | null> | null
+): BotActivityLabel[] {
+  if (!Array.isArray(nodes)) return [];
+  return nodes
+    .filter((n): n is { name: string; color?: string } => Boolean(n && n.name))
+    .map((n) => ({ name: n.name, color: n.color }));
+}
+
+function normalizeGqlLinkedIssues(
+  pr: GraphQLBotPrNode
+): BotLinkedIssue[] {
+  const defaultRepo = pr.repository?.nameWithOwner ?? '';
+  const nodes = pr.closingIssuesReferences?.nodes;
+  if (!Array.isArray(nodes)) return [];
+  const seen = new Set<string>();
+  const out: BotLinkedIssue[] = [];
+  for (const node of nodes) {
+    if (!node || typeof node.number !== 'number') continue;
+    const repoFullName = node.repository?.nameWithOwner || defaultRepo;
+    const key = `${repoFullName.toLowerCase()}#${node.number}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({
+      number: node.number,
+      title: node.title || `Issue #${node.number}`,
+      url: node.url || `https://github.com/${repoFullName}/issues/${node.number}`,
+      repoFullName,
+      state: node.state === 'CLOSED' ? 'CLOSED' : 'OPEN',
+      closedAt: node.closedAt ?? null,
+    });
+  }
+  return out;
+}
+
+/**
+ * Monitors a GitHub Bot / App / User (e.g. `autocraft-bot[bot]` in `storytold`) across ANY
+ * custom `[fromMs, toMs]` date/time window.
+ *
+ * - With PAT: executes a single batched GraphQL query (1-2 pts, optional page 2) capturing PRs created,
+ *   PRs merged, active open PRs, issues created, issues solved (via PR `closingIssuesReferences` + direct
+ *   bot closures), and triage comments with exact timestamps.
+ * - Without PAT: falls back cleanly to throttled REST `/search/issues` + PR body closing-keyword parsing.
+ * - Automatically retries once with alternate `app/<slug>` <-> `<slug>` identity if primary returns 0 items.
+ */
+export async function fetchBotActivityReport(options: {
+  botHandle: string;
+  scope?: string;
+  fromMs: number;
+  toMs: number;
+  forceRefresh?: boolean;
+  signal?: AbortSignal;
+}): Promise<BotMonitorReport> {
+  const parsedBot = parseBotHandle(options.botHandle);
+  if (!parsedBot) {
+    throw new GitHubApiError(
+      'Introduce un bot o usuario de GitHub válido (ej. autocraft-bot[bot]).',
+      400,
+      'unknown'
+    );
+  }
+
+  const parsedScope = parseScopeInput(options.scope ?? '');
+  const safeFrom = Math.min(options.fromMs, options.toMs - 60_000);
+  const safeTo = Math.max(options.toMs, safeFrom + 60_000);
+  const fromISO = toGitHubSearchISO(safeFrom);
+  const toISO = toGitHubSearchISO(safeTo);
+
+  const token = getStoredToken();
+  const fromMin = Math.floor(safeFrom / 60_000);
+  const toMin = Math.floor(safeTo / 60_000);
+  const cacheKey = `${parsedBot.slug.toLowerCase()}|${parsedScope.displayScope.toLowerCase()}|${token ? 'gql' : 'rest'}|${fromMin}|${toMin}`;
+
+  if (!options.forceRefresh) {
+    const cached = getCachedBotReport(cacheKey);
+    if (cached) return cached;
+  }
+
+  // ==================== FAST PATH: GITHUB GRAPHQL ====================
+  if (token) {
+    const runGraphQLAttempt = async (
+      authorQualifier: string
+    ): Promise<{
+      report: BotMonitorReport;
+      rawMatchCount: number;
+    }> => {
+      const scopeQ = parsedScope.qualifier;
+      const qPrsCreated = buildSearchString([
+        scopeQ,
+        'is:pr',
+        `author:${authorQualifier}`,
+        `created:${fromISO}..${toISO}`,
+        'sort:created-desc',
+      ]);
+      const qPrsMerged = buildSearchString([
+        scopeQ,
+        'is:pr',
+        `author:${authorQualifier}`,
+        'is:merged',
+        `merged:${fromISO}..${toISO}`,
+        'sort:updated-desc',
+      ]);
+      const qPrsOpen = buildSearchString([
+        scopeQ,
+        'is:pr',
+        'is:open',
+        `author:${authorQualifier}`,
+        'sort:updated-desc',
+      ]);
+      const qIssuesCreated = buildSearchString([
+        scopeQ,
+        'is:issue',
+        `author:${authorQualifier}`,
+        `created:${fromISO}..${toISO}`,
+        'sort:created-desc',
+      ]);
+      const qIssuesClosed = buildSearchString([
+        scopeQ,
+        'is:issue',
+        'is:closed',
+        `commenter:${authorQualifier}`,
+        `closed:${fromISO}..${toISO}`,
+        'sort:updated-desc',
+      ]);
+      const qTriage = buildSearchString([
+        scopeQ,
+        `commenter:${authorQualifier}`,
+        `updated:${fromISO}..${toISO}`,
+        'sort:updated-desc',
+      ]);
+
+      const query = `
+        query(
+          $qPrsCreated: String!,
+          $qPrsMerged: String!,
+          $qPrsOpen: String!,
+          $qIssuesCreated: String!,
+          $qIssuesClosed: String!,
+          $qTriage: String!
+        ) {
+          rateLimit { cost remaining limit resetAt }
+          prsCreated: search(query: $qPrsCreated, type: ISSUE, first: 50) {
+            issueCount
+            pageInfo { hasNextPage endCursor }
+            nodes { ${BOT_PR_FIELDS_FRAGMENT} }
+          }
+          prsMerged: search(query: $qPrsMerged, type: ISSUE, first: 50) {
+            issueCount
+            pageInfo { hasNextPage endCursor }
+            nodes { ${BOT_PR_FIELDS_FRAGMENT} }
+          }
+          prsOpen: search(query: $qPrsOpen, type: ISSUE, first: 25) {
+            issueCount
+            nodes { ${BOT_PR_FIELDS_FRAGMENT} }
+          }
+          issuesCreated: search(query: $qIssuesCreated, type: ISSUE, first: 50) {
+            issueCount
+            pageInfo { hasNextPage endCursor }
+            nodes { ${BOT_ISSUE_FIELDS_FRAGMENT} }
+          }
+          issuesClosed: search(query: $qIssuesClosed, type: ISSUE, first: 50) {
+            issueCount
+            pageInfo { hasNextPage endCursor }
+            nodes { ${BOT_CLOSED_ISSUE_FIELDS_FRAGMENT} }
+          }
+          triageActivity: search(query: $qTriage, type: ISSUE, first: 40) {
+            issueCount
+            pageInfo { hasNextPage endCursor }
+            nodes { ${BOT_TRIAGE_FIELDS_FRAGMENT} }
+          }
+        }
+      `;
+
+      const response = await fetch(`${API_BASE}/graphql`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          query,
+          variables: {
+            qPrsCreated,
+            qPrsMerged,
+            qPrsOpen,
+            qIssuesCreated,
+            qIssuesClosed,
+            qTriage,
+          },
+        }),
+        signal: options.signal,
+      });
+
+      if (response.status === 401) {
+        throw new GitHubApiError(
+          'Tu GitHub Token no es válido o ha caducado (HTTP 401).',
+          401,
+          'unknown'
+        );
+      }
+      if (response.status === 403 || response.status === 429) {
+        const resetRaw = response.headers.get('x-ratelimit-reset');
+        throw new GitHubApiError(
+          'Se alcanzó el límite de peticiones de GitHub GraphQL.',
+          response.status,
+          'rate_limit',
+          resetRaw ? Number(resetRaw) * 1000 : null,
+          'core'
+        );
+      }
+      if (!response.ok) {
+        throw new GitHubApiError(
+          `Error consultando el monitor de bot en GitHub GraphQL (HTTP ${response.status}).`,
+          response.status,
+          'unknown'
+        );
+      }
+
+      const payload = (await response.json()) as {
+        data?: {
+          rateLimit?: { cost?: number; remaining?: number; limit?: number; resetAt?: string };
+          prsCreated?: GraphQLSearchConnection<GraphQLBotPrNode>;
+          prsMerged?: GraphQLSearchConnection<GraphQLBotPrNode>;
+          prsOpen?: GraphQLSearchConnection<GraphQLBotPrNode>;
+          issuesCreated?: GraphQLSearchConnection<GraphQLBotIssueNode>;
+          issuesClosed?: GraphQLSearchConnection<GraphQLBotIssueNode>;
+          triageActivity?: GraphQLSearchConnection<GraphQLBotTriageNode>;
+        };
+        errors?: Array<{ message?: string }>;
+      };
+
+      if (!payload.data && payload.errors?.length) {
+        throw new GitHubApiError(
+          payload.errors[0]?.message ?? 'Error al consultar el bot en GitHub GraphQL.',
+          422,
+          'unknown'
+        );
+      }
+
+      const data = payload.data ?? {};
+      let totalCost = Number(data.rateLimit?.cost ?? 1);
+
+      const prsCreatedNodes: GraphQLBotPrNode[] = (data.prsCreated?.nodes ?? []).filter(
+        (n): n is GraphQLBotPrNode => Boolean(n && typeof n.number === 'number')
+      );
+      const prsMergedNodes: GraphQLBotPrNode[] = (data.prsMerged?.nodes ?? []).filter(
+        (n): n is GraphQLBotPrNode => Boolean(n && typeof n.number === 'number')
+      );
+      const prsOpenNodes: GraphQLBotPrNode[] = (data.prsOpen?.nodes ?? []).filter(
+        (n): n is GraphQLBotPrNode => Boolean(n && typeof n.number === 'number')
+      );
+      const issuesCreatedNodes: GraphQLBotIssueNode[] = (data.issuesCreated?.nodes ?? []).filter(
+        (n): n is GraphQLBotIssueNode => Boolean(n && typeof n.number === 'number')
+      );
+      const issuesClosedNodes: GraphQLBotIssueNode[] = (data.issuesClosed?.nodes ?? []).filter(
+        (n): n is GraphQLBotIssueNode => Boolean(n && typeof n.number === 'number')
+      );
+      const triageNodes: GraphQLBotTriageNode[] = (data.triageActivity?.nodes ?? []).filter(
+        (n): n is GraphQLBotTriageNode => Boolean(n && typeof n.number === 'number')
+      );
+
+      // Optional single extra page (+50 items per busy stream) to cover active multi-week windows cleanly
+      const needPage2PrsCreated = Boolean(
+        data.prsCreated?.pageInfo?.hasNextPage && data.prsCreated?.pageInfo?.endCursor
+      );
+      const needPage2PrsMerged = Boolean(
+        data.prsMerged?.pageInfo?.hasNextPage && data.prsMerged?.pageInfo?.endCursor
+      );
+      const needPage2IssuesClosed = Boolean(
+        data.issuesClosed?.pageInfo?.hasNextPage && data.issuesClosed?.pageInfo?.endCursor
+      );
+
+      let stillTruncated = Boolean(
+        data.issuesCreated?.pageInfo?.hasNextPage || data.triageActivity?.pageInfo?.hasNextPage
+      );
+
+      if (needPage2PrsCreated || needPage2PrsMerged || needPage2IssuesClosed) {
+        const extraAliases: string[] = [];
+        const extraVars: Record<string, string> = {};
+        const varDecls: string[] = [];
+
+        if (needPage2PrsCreated && data.prsCreated?.pageInfo?.endCursor) {
+          varDecls.push('$q1: String!', '$c1: String!');
+          extraVars.q1 = qPrsCreated;
+          extraVars.c1 = data.prsCreated.pageInfo.endCursor;
+          extraAliases.push(`p1: search(query: $q1, type: ISSUE, first: 50, after: $c1) {
+            pageInfo { hasNextPage }
+            nodes { ${BOT_PR_FIELDS_FRAGMENT} }
+          }`);
+        }
+        if (needPage2PrsMerged && data.prsMerged?.pageInfo?.endCursor) {
+          varDecls.push('$q2: String!', '$c2: String!');
+          extraVars.q2 = qPrsMerged;
+          extraVars.c2 = data.prsMerged.pageInfo.endCursor;
+          extraAliases.push(`p2: search(query: $q2, type: ISSUE, first: 50, after: $c2) {
+            pageInfo { hasNextPage }
+            nodes { ${BOT_PR_FIELDS_FRAGMENT} }
+          }`);
+        }
+        if (needPage2IssuesClosed && data.issuesClosed?.pageInfo?.endCursor) {
+          varDecls.push('$q3: String!', '$c3: String!');
+          extraVars.q3 = qIssuesClosed;
+          extraVars.c3 = data.issuesClosed.pageInfo.endCursor;
+          extraAliases.push(`p3: search(query: $q3, type: ISSUE, first: 50, after: $c3) {
+            pageInfo { hasNextPage }
+            nodes { ${BOT_CLOSED_ISSUE_FIELDS_FRAGMENT} }
+          }`);
+        }
+
+        if (extraAliases.length > 0) {
+          const page2Query = `query(${varDecls.join(', ')}) { rateLimit { cost } ${extraAliases.join('\n')} }`;
+          try {
+            const p2Resp = await fetch(`${API_BASE}/graphql`, {
+              method: 'POST',
+              headers: {
+                Authorization: `Bearer ${token}`,
+                'Content-Type': 'application/json',
+              },
+              body: JSON.stringify({ query: page2Query, variables: extraVars }),
+              signal: options.signal,
+            });
+            if (p2Resp.ok) {
+              const p2Json = (await p2Resp.json()) as {
+                data?: {
+                  rateLimit?: { cost?: number };
+                  p1?: GraphQLSearchConnection<GraphQLBotPrNode>;
+                  p2?: GraphQLSearchConnection<GraphQLBotPrNode>;
+                  p3?: GraphQLSearchConnection<GraphQLBotIssueNode>;
+                };
+              };
+              totalCost += Number(p2Json.data?.rateLimit?.cost ?? 1);
+              if (p2Json.data?.p1) {
+                prsCreatedNodes.push(
+                  ...(p2Json.data.p1.nodes ?? []).filter(
+                    (n): n is GraphQLBotPrNode => Boolean(n && typeof n.number === 'number')
+                  )
+                );
+                if (p2Json.data.p1.pageInfo?.hasNextPage) stillTruncated = true;
+              }
+              if (p2Json.data?.p2) {
+                prsMergedNodes.push(
+                  ...(p2Json.data.p2.nodes ?? []).filter(
+                    (n): n is GraphQLBotPrNode => Boolean(n && typeof n.number === 'number')
+                  )
+                );
+                if (p2Json.data.p2.pageInfo?.hasNextPage) stillTruncated = true;
+              }
+              if (p2Json.data?.p3) {
+                issuesClosedNodes.push(
+                  ...(p2Json.data.p3.nodes ?? []).filter(
+                    (n): n is GraphQLBotIssueNode => Boolean(n && typeof n.number === 'number')
+                  )
+                );
+                if (p2Json.data.p3.pageInfo?.hasNextPage) stillTruncated = true;
+              }
+            }
+          } catch (err) {
+            if ((err as Error)?.name === 'AbortError') throw err;
+            // Ignore secondary page errors gracefully
+          }
+        }
+      }
+
+      const rawMatchCount =
+        (data.prsCreated?.issueCount ?? 0) +
+        (data.prsMerged?.issueCount ?? 0) +
+        (data.prsOpen?.issueCount ?? 0) +
+        (data.issuesCreated?.issueCount ?? 0) +
+        (data.issuesClosed?.issueCount ?? 0) +
+        (data.triageActivity?.issueCount ?? 0);
+
+      const events: BotActivityEvent[] = [];
+      const seenEventIds = new Set<string>();
+      const solvedIssueKeys = new Set<string>();
+      const prCodeDiffSeen = new Set<string>();
+      let totalAdditions = 0;
+      let totalDeletions = 0;
+
+      const pushUniqueEvent = (ev: BotActivityEvent) => {
+        if (ev.timestamp < safeFrom || ev.timestamp > safeTo) return;
+        if (seenEventIds.has(ev.id)) return;
+        seenEventIds.add(ev.id);
+        events.push(ev);
+      };
+
+      // 1) PRs Created in window
+      for (const pr of prsCreatedNodes) {
+        const repoFullName = pr.repository?.nameWithOwner;
+        if (!repoFullName || typeof pr.number !== 'number' || !pr.createdAt) continue;
+        const ts = Date.parse(pr.createdAt);
+        if (!Number.isFinite(ts)) continue;
+
+        const linkedIssues = normalizeGqlLinkedIssues(pr);
+        const repoKey = `${repoFullName.toLowerCase()}#${pr.number}`;
+        if (!prCodeDiffSeen.has(repoKey)) {
+          prCodeDiffSeen.add(repoKey);
+          totalAdditions += pr.additions ?? 0;
+          totalDeletions += pr.deletions ?? 0;
+        }
+
+        pushUniqueEvent({
+          id: `pr_created:${repoFullName.toLowerCase()}#${pr.number}`,
+          kind: 'pr_created',
+          timestamp: ts,
+          repoFullName,
+          repoShortName: pr.repository?.name || repoShortFromFullName(repoFullName),
+          repoUrl: pr.repository?.url || `https://github.com/${repoFullName}`,
+          number: pr.number,
+          title: pr.title || `PR #${pr.number}`,
+          url: pr.url || `https://github.com/${repoFullName}/pull/${pr.number}`,
+          state: pr.state === 'MERGED' ? 'MERGED' : pr.state === 'CLOSED' ? 'CLOSED' : 'OPEN',
+          isDraft: Boolean(pr.isDraft),
+          additions: pr.additions,
+          deletions: pr.deletions,
+          changedFiles: pr.changedFiles,
+          labels: normalizeGqlLabels(pr.labels?.nodes),
+          linkedIssues: linkedIssues.length > 0 ? linkedIssues : undefined,
+        });
+      }
+
+      // 2) PRs Merged in window + Issues solved via merged PRs
+      for (const pr of prsMergedNodes) {
+        const repoFullName = pr.repository?.nameWithOwner;
+        if (!repoFullName || typeof pr.number !== 'number' || !pr.mergedAt) continue;
+        const mergedTs = Date.parse(pr.mergedAt);
+        if (!Number.isFinite(mergedTs)) continue;
+
+        const linkedIssues = normalizeGqlLinkedIssues(pr);
+        const repoKey = `${repoFullName.toLowerCase()}#${pr.number}`;
+        if (!prCodeDiffSeen.has(repoKey)) {
+          prCodeDiffSeen.add(repoKey);
+          totalAdditions += pr.additions ?? 0;
+          totalDeletions += pr.deletions ?? 0;
+        }
+
+        pushUniqueEvent({
+          id: `pr_merged:${repoFullName.toLowerCase()}#${pr.number}`,
+          kind: 'pr_merged',
+          timestamp: mergedTs,
+          repoFullName,
+          repoShortName: pr.repository?.name || repoShortFromFullName(repoFullName),
+          repoUrl: pr.repository?.url || `https://github.com/${repoFullName}`,
+          number: pr.number,
+          title: pr.title || `PR #${pr.number}`,
+          url: pr.url || `https://github.com/${repoFullName}/pull/${pr.number}`,
+          state: 'MERGED',
+          additions: pr.additions,
+          deletions: pr.deletions,
+          changedFiles: pr.changedFiles,
+          labels: normalizeGqlLabels(pr.labels?.nodes),
+          linkedIssues: linkedIssues.length > 0 ? linkedIssues : undefined,
+          detail:
+            linkedIssues.length > 0
+              ? `Solucionó ${linkedIssues.map((i) => `#${i.number}`).join(', ')}`
+              : undefined,
+        });
+
+        // Register every linked issue closed by this merged PR as definitively solved by the bot
+        for (const issue of linkedIssues) {
+          const issueKey = `${issue.repoFullName.toLowerCase()}#${issue.number}`;
+          if (solvedIssueKeys.has(issueKey)) continue;
+          solvedIssueKeys.add(issueKey);
+
+          const closedTsRaw = issue.closedAt ? Date.parse(issue.closedAt) : mergedTs;
+          const solvedTs =
+            Number.isFinite(closedTsRaw) && closedTsRaw >= safeFrom && closedTsRaw <= safeTo
+              ? closedTsRaw
+              : mergedTs;
+
+          pushUniqueEvent({
+            id: `issue_solved:${issueKey}`,
+            kind: 'issue_solved',
+            timestamp: solvedTs,
+            repoFullName: issue.repoFullName,
+            repoShortName: repoShortFromFullName(issue.repoFullName),
+            repoUrl: `https://github.com/${issue.repoFullName}`,
+            number: issue.number,
+            title: issue.title,
+            url: issue.url,
+            state: 'CLOSED',
+            labels: [],
+            detail: `Solucionado al mergear PR #${pr.number}`,
+          });
+        }
+      }
+
+      // 3) Issues created directly by the bot (e.g. tracking / batch issues)
+      for (const issue of issuesCreatedNodes) {
+        const repoFullName = issue.repository?.nameWithOwner;
+        if (!repoFullName || typeof issue.number !== 'number' || !issue.createdAt) continue;
+        const ts = Date.parse(issue.createdAt);
+        if (!Number.isFinite(ts)) continue;
+
+        pushUniqueEvent({
+          id: `issue_created:${repoFullName.toLowerCase()}#${issue.number}`,
+          kind: 'issue_created',
+          timestamp: ts,
+          repoFullName,
+          repoShortName: issue.repository?.name || repoShortFromFullName(repoFullName),
+          repoUrl: issue.repository?.url || `https://github.com/${repoFullName}`,
+          number: issue.number,
+          title: issue.title || `Issue #${issue.number}`,
+          url: issue.url || `https://github.com/${repoFullName}/issues/${issue.number}`,
+          state: issue.state === 'CLOSED' ? 'CLOSED' : 'OPEN',
+          stateReason: issue.stateReason ?? null,
+          labels: normalizeGqlLabels(issue.labels?.nodes),
+        });
+      }
+
+      // 4) Issues directly closed by the bot (verified via ClosedEvent.actor)
+      for (const issue of issuesClosedNodes) {
+        const repoFullName = issue.repository?.nameWithOwner;
+        if (!repoFullName || typeof issue.number !== 'number') continue;
+        const issueKey = `${repoFullName.toLowerCase()}#${issue.number}`;
+        if (solvedIssueKeys.has(issueKey)) continue;
+
+        const closedEvents = (issue.timelineItems?.nodes ?? []).filter(
+          (n): n is { createdAt?: string; actor?: { login?: string | null } | null } => Boolean(n)
+        );
+        const closedByBot = closedEvents.find((ce) => {
+          const login = ce.actor?.login?.toLowerCase();
+          return Boolean(login && parsedBot.normalizedLogins.has(login));
+        });
+
+        if (!closedByBot) continue;
+
+        const closedTs = Date.parse(closedByBot.createdAt || issue.closedAt || '');
+        if (!Number.isFinite(closedTs) || closedTs < safeFrom || closedTs > safeTo) continue;
+
+        solvedIssueKeys.add(issueKey);
+        const reasonDetail =
+          issue.stateReason === 'NOT_PLANNED'
+            ? 'Cerrado directamente por el bot (duplicado / descartado)'
+            : 'Cerrado directamente por el bot como completado';
+
+        pushUniqueEvent({
+          id: `issue_solved:${issueKey}`,
+          kind: 'issue_solved',
+          timestamp: closedTs,
+          repoFullName,
+          repoShortName: issue.repository?.name || repoShortFromFullName(repoFullName),
+          repoUrl: issue.repository?.url || `https://github.com/${repoFullName}`,
+          number: issue.number,
+          title: issue.title || `Issue #${issue.number}`,
+          url: issue.url || `https://github.com/${repoFullName}/issues/${issue.number}`,
+          state: 'CLOSED',
+          stateReason: issue.stateReason ?? null,
+          labels: normalizeGqlLabels(issue.labels?.nodes),
+          detail: reasonDetail,
+        });
+      }
+
+      // 5) Triage / comments left by the bot strictly inside [safeFrom, safeTo]
+      for (const item of triageNodes) {
+        const repoFullName = item.repository?.nameWithOwner;
+        if (!repoFullName || typeof item.number !== 'number') continue;
+
+        const matchingComments = (item.comments?.nodes ?? []).filter((c) => {
+          if (!c || !c.createdAt) return false;
+          const login = c.author?.login?.toLowerCase();
+          if (!login || !parsedBot.normalizedLogins.has(login)) return false;
+          const ts = Date.parse(c.createdAt);
+          return Number.isFinite(ts) && ts >= safeFrom && ts <= safeTo;
+        });
+
+        if (matchingComments.length === 0) continue;
+
+        // Use latest comment timestamp inside window per item so one chatty thread doesn't spam 6 identical points
+        const latestComment = matchingComments[matchingComments.length - 1];
+        const ts = Date.parse(latestComment?.createdAt ?? '');
+        if (!Number.isFinite(ts)) continue;
+
+        pushUniqueEvent({
+          id: `triage:${repoFullName.toLowerCase()}#${item.number}`,
+          kind: 'triage_comment',
+          timestamp: ts,
+          repoFullName,
+          repoShortName: item.repository?.name || repoShortFromFullName(repoFullName),
+          repoUrl: item.repository?.url || `https://github.com/${repoFullName}`,
+          number: item.number,
+          title: item.title || `#${item.number}`,
+          url:
+            item.url ||
+            `https://github.com/${repoFullName}/${item.__typename === 'PullRequest' ? 'pull' : 'issues'}/${item.number}`,
+          state:
+            item.state === 'MERGED' ? 'MERGED' : item.state === 'CLOSED' ? 'CLOSED' : 'OPEN',
+          labels: normalizeGqlLabels(item.labels?.nodes),
+          detail:
+            matchingComments.length > 1
+              ? `${matchingComments.length} comentarios / acciones de triage en el rango`
+              : item.__typename === 'PullRequest'
+                ? 'Comentario / revisión automática en PR'
+                : 'Triage / comentario automático en issue',
+        });
+      }
+
+      events.sort((a, b) => a.timestamp - b.timestamp);
+
+      // Build currently active OPEN PRs list ("Trabajando ahora mismo")
+      const activeOpenPrs: BotActiveWorkItem[] = prsOpenNodes
+        .filter((pr) => Boolean(pr.repository?.nameWithOwner && typeof pr.number === 'number'))
+        .map((pr) => {
+          const repoFullName = pr.repository?.nameWithOwner ?? '';
+          return {
+            repoFullName,
+            repoShortName: pr.repository?.name || repoShortFromFullName(repoFullName),
+            number: pr.number ?? 0,
+            title: pr.title || `PR #${pr.number}`,
+            url: pr.url || `https://github.com/${repoFullName}/pull/${pr.number}`,
+            isDraft: Boolean(pr.isDraft),
+            createdAt: pr.createdAt ?? new Date().toISOString(),
+            updatedAt: pr.updatedAt ?? pr.createdAt ?? new Date().toISOString(),
+            additions: pr.additions,
+            deletions: pr.deletions,
+            changedFiles: pr.changedFiles,
+            labels: normalizeGqlLabels(pr.labels?.nodes),
+            linkedIssues: normalizeGqlLinkedIssues(pr),
+          };
+        });
+
+      const { hops } = computeBotTransitions(events);
+      const reposVisited = new Set(events.map((e) => e.repoFullName.toLowerCase())).size;
+      const prsCreatedInEvs = events.filter((e) => e.kind === 'pr_created');
+
+      const report: BotMonitorReport = {
+        botHandle: parsedBot.displayHandle,
+        resolvedQueryAuthor: authorQualifier,
+        scope: parsedScope.displayScope,
+        fromMs: safeFrom,
+        toMs: safeTo,
+        fetchedAt: Date.now(),
+        source: 'graphql',
+        graphqlCost: totalCost,
+        isDemo: false,
+        truncated: stillTruncated,
+        totals: {
+          prsCreated: Math.max(data.prsCreated?.issueCount ?? 0, prsCreatedInEvs.length),
+          prsMerged: Math.max(
+            data.prsMerged?.issueCount ?? 0,
+            events.filter((e) => e.kind === 'pr_merged').length
+          ),
+          prsOpenInRange: prsCreatedInEvs.filter((e) => e.state === 'OPEN').length,
+          issuesSolved: events.filter((e) => e.kind === 'issue_solved').length,
+          issuesCreated: Math.max(
+            data.issuesCreated?.issueCount ?? 0,
+            events.filter((e) => e.kind === 'issue_created').length
+          ),
+          triageActions: events.filter((e) => e.kind === 'triage_comment').length,
+          reposVisited,
+          repoSwitches: hops.length,
+          additions: totalAdditions,
+          deletions: totalDeletions,
+        },
+        events,
+        activeOpenPrs,
+      };
+
+      return { report, rawMatchCount };
+    };
+
+    const primaryAttempt = await runGraphQLAttempt(parsedBot.primarySearchAuthor);
+    if (
+      primaryAttempt.rawMatchCount === 0 &&
+      parsedBot.fallbackSearchAuthor !== parsedBot.primarySearchAuthor
+    ) {
+      const fallbackAttempt = await runGraphQLAttempt(parsedBot.fallbackSearchAuthor);
+      if (fallbackAttempt.rawMatchCount > 0) {
+        setCachedBotReport(cacheKey, fallbackAttempt.report);
+        return fallbackAttempt.report;
+      }
+    }
+
+    setCachedBotReport(cacheKey, primaryAttempt.report);
+    return primaryAttempt.report;
+  }
+
+  // ==================== FALLBACK WITHOUT TOKEN: REST SEARCH ====================
+  interface RestSearchItem {
+    number: number;
+    title: string;
+    html_url: string;
+    repository_url: string;
+    state: 'open' | 'closed';
+    draft?: boolean;
+    body?: string | null;
+    created_at: string;
+    updated_at: string;
+    closed_at: string | null;
+    state_reason?: string | null;
+    pull_request?: { merged_at?: string | null; html_url?: string };
+    labels?: Array<{ name?: string; color?: string }>;
+  }
+
+  interface RestSearchResp {
+    total_count: number;
+    incomplete_results: boolean;
+    items: RestSearchItem[];
+  }
+
+  const runRestSearch = (q: string, perPage = 100): Promise<RestSearchResp> =>
+    searchQueue.enqueue(
+      () =>
+        githubFetch<RestSearchResp>(
+          `/search/issues?q=${encodeURIComponent(q)}&per_page=${perPage}`,
+          'search',
+          options.signal
+        ),
+      options.signal
+    );
+
+  const repoFullFromApiUrl = (repositoryUrl: string): string => {
+    const marker = '/repos/';
+    const idx = repositoryUrl.indexOf(marker);
+    return idx >= 0 ? repositoryUrl.slice(idx + marker.length) : repositoryUrl;
+  };
+
+  const runRestAttempt = async (
+    authorQualifier: string
+  ): Promise<{ report: BotMonitorReport; rawMatchCount: number }> => {
+    const scopeQ = parsedScope.qualifier;
+    const prsCreatedResp = await runRestSearch(
+      buildSearchString([
+        scopeQ,
+        'is:pr',
+        `author:${authorQualifier}`,
+        `created:${fromISO}..${toISO}`,
+        'sort:created-desc',
+      ])
+    );
+    const prsMergedResp = await runRestSearch(
+      buildSearchString([
+        scopeQ,
+        'is:pr',
+        `author:${authorQualifier}`,
+        'is:merged',
+        `merged:${fromISO}..${toISO}`,
+        'sort:updated-desc',
+      ])
+    );
+    const issuesCreatedResp = await runRestSearch(
+      buildSearchString([
+        scopeQ,
+        'is:issue',
+        `author:${authorQualifier}`,
+        `created:${fromISO}..${toISO}`,
+        'sort:created-desc',
+      ])
+    );
+    const issuesClosedResp = await runRestSearch(
+      buildSearchString([
+        scopeQ,
+        'is:issue',
+        'is:closed',
+        `commenter:${authorQualifier}`,
+        `closed:${fromISO}..${toISO}`,
+        'sort:updated-desc',
+      ])
+    );
+
+    const rawMatchCount =
+      prsCreatedResp.total_count +
+      prsMergedResp.total_count +
+      issuesCreatedResp.total_count +
+      issuesClosedResp.total_count;
+
+    const events: BotActivityEvent[] = [];
+    const seenEventIds = new Set<string>();
+    const solvedIssueKeys = new Set<string>();
+
+    const pushUnique = (ev: BotActivityEvent) => {
+      if (ev.timestamp < safeFrom || ev.timestamp > safeTo) return;
+      if (seenEventIds.has(ev.id)) return;
+      seenEventIds.add(ev.id);
+      events.push(ev);
+    };
+
+    const parseLabels = (raw?: Array<{ name?: string; color?: string }>): BotActivityLabel[] =>
+      (raw ?? [])
+        .filter((l): l is { name: string; color?: string } => Boolean(l?.name))
+        .slice(0, 6)
+        .map((l) => ({ name: l.name, color: l.color }));
+
+    for (const item of prsCreatedResp.items) {
+      const repoFullName = repoFullFromApiUrl(item.repository_url);
+      const ts = Date.parse(item.created_at);
+      if (!Number.isFinite(ts)) continue;
+      const isMerged = Boolean(item.pull_request?.merged_at);
+      const bodyRefs = extractLinkedIssueNumbersFromBody(item.body, repoFullName).map((r) => ({
+        number: r.number,
+        title: `Issue #${r.number}`,
+        url: `https://github.com/${r.repoFullName}/issues/${r.number}`,
+        repoFullName: r.repoFullName,
+        state: (isMerged ? 'CLOSED' : 'OPEN') as 'OPEN' | 'CLOSED',
+      }));
+
+      pushUnique({
+        id: `pr_created:${repoFullName.toLowerCase()}#${item.number}`,
+        kind: 'pr_created',
+        timestamp: ts,
+        repoFullName,
+        repoShortName: repoShortFromFullName(repoFullName),
+        repoUrl: `https://github.com/${repoFullName}`,
+        number: item.number,
+        title: item.title,
+        url: item.html_url,
+        state: isMerged ? 'MERGED' : item.state === 'closed' ? 'CLOSED' : 'OPEN',
+        isDraft: Boolean(item.draft),
+        labels: parseLabels(item.labels),
+        linkedIssues: bodyRefs.length > 0 ? bodyRefs : undefined,
+      });
+    }
+
+    for (const item of prsMergedResp.items) {
+      const repoFullName = repoFullFromApiUrl(item.repository_url);
+      const mergedAtRaw = item.pull_request?.merged_at || item.closed_at || item.updated_at;
+      const ts = Date.parse(mergedAtRaw);
+      if (!Number.isFinite(ts)) continue;
+      const bodyRefs = extractLinkedIssueNumbersFromBody(item.body, repoFullName).map((r) => ({
+        number: r.number,
+        title: `Issue #${r.number}`,
+        url: `https://github.com/${r.repoFullName}/issues/${r.number}`,
+        repoFullName: r.repoFullName,
+        state: 'CLOSED' as const,
+      }));
+
+      pushUnique({
+        id: `pr_merged:${repoFullName.toLowerCase()}#${item.number}`,
+        kind: 'pr_merged',
+        timestamp: ts,
+        repoFullName,
+        repoShortName: repoShortFromFullName(repoFullName),
+        repoUrl: `https://github.com/${repoFullName}`,
+        number: item.number,
+        title: item.title,
+        url: item.html_url,
+        state: 'MERGED',
+        labels: parseLabels(item.labels),
+        linkedIssues: bodyRefs.length > 0 ? bodyRefs : undefined,
+      });
+
+      for (const issueRef of bodyRefs) {
+        const key = `${issueRef.repoFullName.toLowerCase()}#${issueRef.number}`;
+        if (solvedIssueKeys.has(key)) continue;
+        solvedIssueKeys.add(key);
+        pushUnique({
+          id: `issue_solved:${key}`,
+          kind: 'issue_solved',
+          timestamp: ts,
+          repoFullName: issueRef.repoFullName,
+          repoShortName: repoShortFromFullName(issueRef.repoFullName),
+          repoUrl: `https://github.com/${issueRef.repoFullName}`,
+          number: issueRef.number,
+          title: `Issue #${issueRef.number} (enlazado en PR #${item.number})`,
+          url: issueRef.url,
+          state: 'CLOSED',
+          labels: [],
+          detail: `Referenciado con Fixes/Closes en PR #${item.number}`,
+        });
+      }
+    }
+
+    for (const item of issuesCreatedResp.items) {
+      const repoFullName = repoFullFromApiUrl(item.repository_url);
+      const ts = Date.parse(item.created_at);
+      if (!Number.isFinite(ts)) continue;
+      pushUnique({
+        id: `issue_created:${repoFullName.toLowerCase()}#${item.number}`,
+        kind: 'issue_created',
+        timestamp: ts,
+        repoFullName,
+        repoShortName: repoShortFromFullName(repoFullName),
+        repoUrl: `https://github.com/${repoFullName}`,
+        number: item.number,
+        title: item.title,
+        url: item.html_url,
+        state: item.state === 'closed' ? 'CLOSED' : 'OPEN',
+        stateReason: item.state_reason ?? null,
+        labels: parseLabels(item.labels),
+      });
+    }
+
+    for (const item of issuesClosedResp.items) {
+      const repoFullName = repoFullFromApiUrl(item.repository_url);
+      const ts = Date.parse(item.closed_at || item.updated_at);
+      if (!Number.isFinite(ts)) continue;
+      const key = `${repoFullName.toLowerCase()}#${item.number}`;
+      if (solvedIssueKeys.has(key)) continue;
+      solvedIssueKeys.add(key);
+
+      pushUnique({
+        id: `issue_solved:${key}`,
+        kind: 'issue_solved',
+        timestamp: ts,
+        repoFullName,
+        repoShortName: repoShortFromFullName(repoFullName),
+        repoUrl: `https://github.com/${repoFullName}`,
+        number: item.number,
+        title: item.title,
+        url: item.html_url,
+        state: 'CLOSED',
+        stateReason: item.state_reason ?? null,
+        labels: parseLabels(item.labels),
+        detail: 'Issue cerrado con participación directa del bot',
+      });
+    }
+
+    events.sort((a, b) => a.timestamp - b.timestamp);
+
+    const activeOpenPrs: BotActiveWorkItem[] = prsCreatedResp.items
+      .filter((item) => item.state === 'open')
+      .map((item) => {
+        const repoFullName = repoFullFromApiUrl(item.repository_url);
+        return {
+          repoFullName,
+          repoShortName: repoShortFromFullName(repoFullName),
+          number: item.number,
+          title: item.title,
+          url: item.html_url,
+          isDraft: Boolean(item.draft),
+          createdAt: item.created_at,
+          updatedAt: item.updated_at,
+          labels: parseLabels(item.labels),
+          linkedIssues: extractLinkedIssueNumbersFromBody(item.body, repoFullName).map((r) => ({
+            number: r.number,
+            title: `Issue #${r.number}`,
+            url: `https://github.com/${r.repoFullName}/issues/${r.number}`,
+            repoFullName: r.repoFullName,
+            state: 'OPEN' as const,
+          })),
+        };
+      });
+
+    const { hops } = computeBotTransitions(events);
+    const reposVisited = new Set(events.map((e) => e.repoFullName.toLowerCase())).size;
+    const prsCreatedInEvs = events.filter((e) => e.kind === 'pr_created');
+
+    const report: BotMonitorReport = {
+      botHandle: parsedBot.displayHandle,
+      resolvedQueryAuthor: authorQualifier,
+      scope: parsedScope.displayScope,
+      fromMs: safeFrom,
+      toMs: safeTo,
+      fetchedAt: Date.now(),
+      source: 'rest',
+      graphqlCost: 0,
+      isDemo: false,
+      truncated:
+        prsCreatedResp.total_count > prsCreatedResp.items.length ||
+        prsMergedResp.total_count > prsMergedResp.items.length ||
+        issuesClosedResp.total_count > issuesClosedResp.items.length,
+      totals: {
+        prsCreated: prsCreatedResp.total_count,
+        prsMerged: prsMergedResp.total_count,
+        prsOpenInRange: prsCreatedInEvs.filter((e) => e.state === 'OPEN').length,
+        issuesSolved: events.filter((e) => e.kind === 'issue_solved').length,
+        issuesCreated: issuesCreatedResp.total_count,
+        triageActions: 0,
+        reposVisited,
+        repoSwitches: hops.length,
+        additions: 0,
+        deletions: 0,
+      },
+      events,
+      activeOpenPrs,
+    };
+
+    return { report, rawMatchCount };
+  };
+
+  const primaryRest = await runRestAttempt(parsedBot.primarySearchAuthor);
+  if (
+    primaryRest.rawMatchCount === 0 &&
+    parsedBot.fallbackSearchAuthor !== parsedBot.primarySearchAuthor
+  ) {
+    const fallbackRest = await runRestAttempt(parsedBot.fallbackSearchAuthor);
+    if (fallbackRest.rawMatchCount > 0) {
+      setCachedBotReport(cacheKey, fallbackRest.report);
+      return fallbackRest.report;
+    }
+  }
+
+  setCachedBotReport(cacheKey, primaryRest.report);
+  return primaryRest.report;
 }

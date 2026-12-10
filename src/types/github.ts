@@ -119,7 +119,7 @@ export interface Watchlist {
   createdAt: number;
 }
 
-export type AppMode = 'radiography' | 'profile' | 'comparator';
+export type AppMode = 'radiography' | 'profile' | 'comparator' | 'bot';
 
 export interface GitHubProfile {
   login: string;
@@ -300,4 +300,101 @@ export interface WhatIfPresetRequest {
   absorptionRate30d: number;
   stalePercentage: number;
   reason: string;
+}
+
+export type BotActionKind =
+  | 'pr_created'
+  | 'pr_merged'
+  | 'issue_solved'
+  | 'issue_created'
+  | 'triage_comment';
+
+export type BotRangePreset =
+  | '6h'
+  | '24h'
+  | '3d'
+  | '7d'
+  | '14d'
+  | '30d'
+  | '90d'
+  | 'custom';
+
+export interface BotLinkedIssue {
+  number: number;
+  title: string;
+  url: string;
+  repoFullName: string;
+  state: 'OPEN' | 'CLOSED';
+  closedAt?: string | null;
+}
+
+export interface BotActivityLabel {
+  name: string;
+  color?: string;
+}
+
+export interface BotActivityEvent {
+  id: string;
+  kind: BotActionKind;
+  timestamp: number; // epoch ms
+  repoFullName: string;
+  repoShortName: string;
+  repoUrl: string;
+  number: number;
+  title: string;
+  url: string;
+  state: 'OPEN' | 'CLOSED' | 'MERGED';
+  isDraft?: boolean;
+  additions?: number;
+  deletions?: number;
+  changedFiles?: number;
+  labels: BotActivityLabel[];
+  linkedIssues?: BotLinkedIssue[];
+  stateReason?: string | null;
+  detail?: string;
+}
+
+export interface BotActiveWorkItem {
+  repoFullName: string;
+  repoShortName: string;
+  number: number;
+  title: string;
+  url: string;
+  isDraft: boolean;
+  createdAt: string;
+  updatedAt: string;
+  additions?: number;
+  deletions?: number;
+  changedFiles?: number;
+  labels: BotActivityLabel[];
+  linkedIssues: BotLinkedIssue[];
+}
+
+export interface BotMonitorTotals {
+  prsCreated: number;
+  prsMerged: number;
+  prsOpenInRange: number;
+  issuesSolved: number;
+  issuesCreated: number;
+  triageActions: number;
+  reposVisited: number;
+  repoSwitches: number;
+  additions: number;
+  deletions: number;
+}
+
+export interface BotMonitorReport {
+  botHandle: string;
+  resolvedQueryAuthor: string;
+  scope: string;
+  fromMs: number;
+  toMs: number;
+  fetchedAt: number;
+  source: 'graphql' | 'rest' | 'demo';
+  graphqlCost: number;
+  isDemo: boolean;
+  truncated: boolean;
+  totals: BotMonitorTotals;
+  events: BotActivityEvent[];
+  activeOpenPrs: BotActiveWorkItem[];
 }

@@ -9,7 +9,7 @@
 - **UI Language & Theme:** All user-facing copy, tooltips, and labels are in **Spanish**. Dark theme (`#09090b` page, `#111114` cards, `#27272a` borders, `JetBrains Mono` for metrics).
 - **Commands:**
   - `npm run dev` — Vite dev server (default `http://localhost:5173`)
-  - `npm test` — Vitest unit test suite (`vitest run`, 4 files / 21 tests)
+  - `npm test` — Vitest unit test suite (`vitest run`, 5 files / 26 tests)
   - `npm run build` — TypeScript check + production bundle (`tsc -b && vite build`)
 
 ---
@@ -19,17 +19,17 @@
 ### Entry & Core Shell
 | File | Responsibility |
 | :--- | :--- |
-| `src/App.tsx` | Root state & 3-mode switcher (`radiography` \| `profile` \| `comparator`), repo loading, demo loaders, Token modal & Guide sidebar state. |
+| `src/App.tsx` | Root state & 4-mode switcher (`radiography` \| `profile` \| `comparator` \| `bot`), repo loading, demo loaders, Token modal & Guide sidebar state. |
 | `src/index.css` | Tailwind layers + custom range slider styles (`.rp-slider`). |
-| `src/types/github.ts` | All domain types (`RepoAnalysis`, `HealthScoreBreakdown`, `PortfolioAttentionTimeline`, `PortfolioMotionBundle`, `PortfolioDevelopersBundle`, `TimeRangeKey`, `MotionRangeKey`, `DeveloperRangeKey`). |
+| `src/types/github.ts` | All domain types (`RepoAnalysis`, `HealthScoreBreakdown`, `PortfolioAttentionTimeline`, `PortfolioMotionBundle`, `PortfolioDevelopersBundle`, `BotMonitorReport`, `BotActivityEvent`, `TimeRangeKey`, `MotionRangeKey`, `DeveloperRangeKey`, `BotRangePreset`). |
 | `src/data/demoData.ts` | Built-in offline demo repos & `storytold` Craft family (`getAllDemoAnalyses`, `getDemoRepoAnalysis`, `getDemoProfileBundle`). |
 
 ### API & Persistence (`src/services/`)
 | File | Responsibility & Key Exports |
 | :--- | :--- |
-| `src/services/githubApi.ts` | All GitHub REST + GraphQL calls, Search API throttle queue, rate-limit pub/sub (`subscribeRateLimit`, `getRateLimitState`, `syncRateLimit`), 422 fallback. Key fetchers: `analyzeRepository`, `analyzeRepositoriesBatchGraphQL` (3 repos/call), `fetchGitHubProfileAndRepos`, `fetchOrgTopRepos`, `fetchRepoHistoryEvents` (dual-stream REST), `fetchAggregatedHistoryGraphQL`, `fetchPortfolioAttentionTimelineGraphQL` (6-week flow), `fetchPortfolioMotionGraphQL` (6-frame 2D trajectories), `fetchPortfolioDevelopersByRange` (`24h/7d/30d/90d` via GraphQL + REST fallback; `all` via REST `/contributors`). |
+| `src/services/githubApi.ts` | All GitHub REST + GraphQL calls, Search API throttle queue, rate-limit pub/sub (`subscribeRateLimit`, `getRateLimitState`, `syncRateLimit`), 422 fallback. Key fetchers: `analyzeRepository`, `analyzeRepositoriesBatchGraphQL` (3 repos/call), `fetchGitHubProfileAndRepos`, `fetchOrgTopRepos`, `fetchRepoHistoryEvents` (dual-stream REST), `fetchAggregatedHistoryGraphQL`, `fetchPortfolioAttentionTimelineGraphQL` (6-week flow), `fetchPortfolioMotionGraphQL` (6-frame 2D trajectories), `fetchPortfolioDevelopersByRange` (`24h/7d/30d/90d` via GraphQL + REST fallback; `all` via REST `/contributors`), `fetchBotActivityReport` (custom `[fromMs, toMs]` bot/app monitor via batched GraphQL + REST fallback & automatic `app/<slug>` fallback). |
 | `src/services/githubApi.test.ts` | API utility & error-handling tests. |
-| `src/services/storage.ts` | `localStorage` persistence with 15-min TTL (`CACHE_TTL_MS`): PAT token, cached repos, REST/GraphQL histories, 2D motion bundles, time-ranged developer bundles, watchlists, recent repos. |
+| `src/services/storage.ts` | `localStorage` persistence with 15-min TTL (`CACHE_TTL_MS`): PAT token, cached repos, REST/GraphQL histories, 2D motion bundles, time-ranged developer bundles, bot monitor reports, watchlists, recent repos. |
 
 ### Pure Domain Logic & Tests (`src/utils/`)
 | File | Responsibility & Key Exports |
@@ -40,11 +40,13 @@
 | `src/utils/historyBuilder.test.ts` | 6 unit tests covering timeline reconstruction & conservation buckets. |
 | `src/utils/portfolioAttention.ts` | Portfolio attention & Radar math: `computePortfolioAttention`, `classifyAttentionQuadrant`, `computeDynamicMotionThreshold`, `interpolateMotionFrame`, `buildDemoAttentionTimeline`, `buildDemoMotionBundle`, `buildDemoDevelopersBundle`, `aggregateAndSortDevelopers`. |
 | `src/utils/portfolioAttention.test.ts` | 5 unit tests covering quadrants, 6-week flow, 2D motion interpolation, and developer range/sorting. |
+| `src/utils/botMonitor.ts` | Bot Monitor analytics & route animation math: `parseBotHandle` (`app/<slug>` + GraphQL/REST login normalization), `parseScopeInput`, `extractLinkedIssueNumbersFromBody`, `computeBotRepoSummaries`, `computeBotTransitions`, `buildBotTimeBuckets` (adaptive custom-range buckets), `layoutRepoStations`, `computeBotAnimationState`, `buildDemoBotMonitorReport`. |
+| `src/utils/botMonitor.test.ts` | 5 unit tests covering bot identity parsing, scope parsing, PR closing refs, custom-range demo & bucketing, and Bézier animation snapshots. |
 | `src/utils/format.ts` | `formatCompactNumber`, `getISODateDaysAgo`, `parseRepoInput`, relative date helpers. |
 
 ### UI Components (`src/components/`)
 - **Shared Chrome:**
-  - `Header.tsx` — Top navigation (`Radiografía` \| `Usuario / Org` \| `Comparador`), rate-limit badge, GitHub Token button, Guide toggle.
+  - `Header.tsx` — Top navigation (`Radiografía` \| `Usuario / Org` \| `Comparador` \| `Monitor Bot`), rate-limit badge, GitHub Token button, Guide toggle.
   - `GuideSidebar.tsx` — Collapsible 3-tab right drawer (`Usar`, `Métricas`, `Gráfica y API`).
   - `TokenModal.tsx` — PAT input/clear modal (saved only in browser `localStorage`).
   - `RateLimitBanner.tsx` — Friendly rate-limit/auth error banner.
@@ -53,12 +55,17 @@
   - `RadiographyView.tsx` — Orchestrates single-repo view.
   - `VerdictHeader.tsx`, `ActionableInsights.tsx`, `KpiGrid.tsx`, `PillarsBreakdown.tsx` (with 40/70 dividers), `FlowAndRiskPanel.tsx`, `HealthHistoryChart.tsx` (`24h/3d/7d/30d/all` GraphQL/REST chart), `WhatIfSimulator.tsx` (interactive score simulator).
 - **Mode 2 — Usuario / Org & Radar de Atención del Equipo (`src/components/profile/`):**
-  - `ProfileExplorerView.tsx` — Search any GitHub user/org, select repos, batch analyze, inspect summary cards & expandable radiography below.
+  - `ProfileExplorerView.tsx` — Search any GitHub user/org, select repos, batch analyze, inspect summary cards & expandable radiography below, plus shortcut to `Monitor Bot`.
   - `DeveloperAttentionPanel.tsx` — **Radar de Atención del Equipo**: owns unified `visibleRepos` (hiding/showing a repo recalculates the top 100% stacked ribbon, verdict banner, Matrix, Flow & Shared Devs simultaneously) and `hoveredRepoFullName` (cross-hover spotlight across all tabs); directly renders the 100% ribbon, share pills (click to toggle, double-click to solo, `↗` to open radiography), and Tab 2 (`Flujo en el tiempo` 6-week Recharts stacked `AreaChart`).
   - `AttentionMotionMatrix.tsx` — Tab 1 (`Matriz Atención vs. Salud`): 60fps `requestAnimationFrame` SVG 2D motion chart (`viewBox 920x380`), Play/Pause/Reset, `0.5x/1x/2x`, timeframes (`7d/30d/90d/all`), scrubber, trails, smart filters (`Todos/Mejorando/Empeorando/Cambiaron de zona`), repo toggle chips, dynamic X-axis rescale, and bubble hover glow (`#rpBubbleGlow`). Bubble radius encodes `openTotal` (`openPrs + openIssues`) via sqrt scale (`7px..17px`, `+3.5px` on hover).
   - `SharedDevelopersPanel.tsx` — Tab 3 (`Desarrolladores compartidos`): 5 time ranges (`24h/7d/30d/90d/all`), sort by `repos` \| `commits` \| `repoPct` (any repo max % or specific visible project dropdown) + asc/desc toggle, `Solo compartidos (≥2 repos)` filter, per-developer proportional bar, and Radar visibility/hover sync.
 - **Mode 3 — Comparador (`src/components/comparator/`):**
   - `ComparatorView.tsx`, `WatchlistBar.tsx`, `ComparisonChart.tsx`, `ComparisonTable.tsx`.
+- **Mode 4 — Monitor Bot (`src/components/bot/`):**
+  - `BotMonitorView.tsx` — Custom date/time range bot tracker (pre-configured for `autocraft-bot[bot]` in `storytold` + offline Demo), 6 KPIs, live "En qué está trabajando ahora mismo" open PRs panel, unified repo visibility ribbon/pills, and 3 tabs.
+  - `BotRouteMap.tsx` — 60fps `requestAnimationFrame` SVG constellation (`viewBox 920x420`) animating the bot flying along curved Bézier arcs between repo stations with action ripples, Play/Pause/Reset, `0.5x/1x/2x/4x`, `Solo saltos`, scrubber with repo-switch ticks, live telemetry HUD, and top transition corridors.
+  - `BotTimelineChart.tsx` — Adaptive-granularity stacked bar chart (by repo or by action kind) + per-repo breakdown table with direct `↗ Radiografía` links.
+  - `BotWorkLog.tsx` — Searchable & filterable reverse-chronological feed of PRs created/merged, issues solved, issues created, and triage comments with linked-issue badges.
 
 ---
 

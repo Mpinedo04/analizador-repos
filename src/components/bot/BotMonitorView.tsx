@@ -1,0 +1,1171 @@
+import {
+  Activity,
+  AlertTriangle,
+  ArrowUpRight,
+  BarChart3,
+  Bot,
+  Calendar,
+  CheckCircle2,
+  Clock,
+  Code2,
+  ExternalLink,
+  GitMerge,
+  GitPullRequest,
+  KeyRound,
+  ListChecks,
+  Loader2,
+  MessageSquare,
+  Radar,
+  RefreshCw,
+  RotateCcw,
+  Route,
+  Search,
+  Sparkles,
+  Zap,
+} from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { GitHubApiError, fetchBotActivityReport } from '../../services/githubApi';
+import type { BotMonitorReport, BotRangePreset } from '../../types/github';
+import {
+  buildDemoBotMonitorReport,
+  computeBotRepoSummaries,
+  computeBotTransitions,
+  formatDurationSpanish,
+  formatEventDateTime,
+  fromDateTimeLocalValue,
+  getPresetWindowMs,
+  toDateTimeLocalValue,
+} from '../../utils/botMonitor';
+import { formatCompactNumber, formatRelativeDate } from '../../utils/format';
+import { RateLimitBanner } from '../RateLimitBanner';
+import { InfoTooltip } from '../Tooltip';
+import { BotRouteMap } from './BotRouteMap';
+import { BotTimelineChart } from './BotTimelineChart';
+import { BotWorkLog } from './BotWorkLog';
+
+interface BotMonitorViewProps {
+  hasToken: boolean;
+  initialScope?: string;
+  initialBotHandle?: string;
+  onOpenRepoRadiography: (fullName: string) => void;
+  onOpenTokenModal: () => void;
+}
+
+type MonitorTab = 'route' | 'timeline' | 'worklog';
+
+const RANGE_PRESETS: Array<{ key: Exclude<BotRangePreset, 'custom'>; label: string }> = [
+  { key: '6h', label: '6 h' },
+  { key: '24h', label: '24 h' },
+  { key: '3d', label: '3 días' },
+  { key: '7d', label: '1 semana' },
+  { key: '14d', label: '2 semanas' },
+  { key: '30d', label: '1 mes' },
+  { key: '90d', label: '3 meses' },
+];
+
+export function BotMonitorView({
+  hasToken,
+  initialScope,
+  initialBotHandle,
+  onOpenRepoRadiography,
+  onOpenTokenModal,
+}: BotMonitorViewProps) {
+  const defaultWindow = useMemo(() => getPresetWindowMs('7d'), []);
+
+  const [botInput, setBotInput] = useState(initialBotHandle || 'autocraft-bot[bot]');
+  const [scopeInput, setScopeInput] = useState(initialScope ?? 'storytold');
+  const [rangePreset, setRangePreset] = useState<BotRangePreset>('7d');
+  const [fromValue, setFromValue] = useState(() => toDateTimeLocalValue(defaultWindow.fromMs));
+  const [toValue, setToValue] = useState(() => toDateTimeLocalValue(defaultWindow.toMs));
+  const [validationError, setValidationError] = useState<string | null>(null);
+
+  const [report, setReport] = useState<BotMonitorReport | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<{
+    message: string;
+    isRateLimit: boolean;
+    resetAt?: number | null;
+  } | null>(null);
+
+  const [activeTab, setActiveTab] = useState<MonitorTab>('route');
+  const [hoveredRepoFullName, setHoveredRepoFullName] = useState<string | null>(null);
+  const [visibleRepos, setVisibleRepos] = useState<Set<string>>(() => new Set());
+
+  const abortRef = useRef<AbortController | null>(null);
+
+  // Sync when navigated from Profile Explorer shortcut
+  useEffect(() => {
+    if (initialScope !== undefined) {
+      setScopeInput(initialScope);
+    }
+    if (initialBotHandle) {
+      setBotInput(initialBotHandle);
+    }
+  }, [initialScope, initialBotHandle]);
+
+  useEffect(() => {
+    return () => {
+      abortRef.current?.abort();
+    };
+  }, []);
+
+  const parsedRangeMs = useMemo(() => {
+    const f = fromDateTimeLocalValue(fromValue);
+    const t = fromDateTimeLocalValue(toValue);
+    if (f === null || t === null) return null;
+    return { fromMs: f, toMs: t };
+  }, [fromValue, toValue]);
+
+  const executeLiveMonitor = useCallback(
+    async (
+      targetBot: string,
+      targetScope: string,
+      fromMs: number,
+      toMs: number,
+      forceRefresh = false
+    ) => {
+      if (!targetBot.trim()) {
+        setValidationError('Introduce el nombre del bot o usuario (ej. autocraft-bot[bot]).');
+        return;
+      }
+      if (fromMs >= toMs) {
+        setValidationError('La fecha «Desde» debe ser anterior a la fecha «Hasta».');
+        return;
+      }
+
+      setValidationError(null);
+      setError(null);
+      abortRef.current?.abort();
+      const controller = new AbortController();
+      abortRef.current = controller;
+      setLoading(true);
+
+      try {
+        const res = await fetchBotActivityReport({
+          botHandle: targetBot,
+          scope: targetScope,
+          fromMs,
+          toMs,
+          forceRefresh,
+          signal: controller.signal,
+        });
+        if (!controller.signal.aborted) {
+          setReport(res);
+        }
+      } catch (err) {
+        if ((err as Error)?.name === 'AbortError') return;
+        setError({
+          message:
+            err instanceof GitHubApiError
+              ? err.message
+              : 'No se pudo consultar la actividad del bot en GitHub.',
+          isRateLimit: err instanceof GitHubApiError && err.type === 'rate_limit',
+          resetAt: err instanceof GitHubApiError ? err.resetAt : null,
+        });
+      } finally {
+        if (!controller.signal.aborted) {
+          setLoading(false);
+        }
+      }
+    },
+    []
+  );
+
+  const loadDemoForRange = useCallback(
+    (fromMs: number, toMs: number, scopeOverride?: string, botOverride?: string) => {
+      abortRef.current?.abort();
+      setLoading(false);
+      setError(null);
+      setValidationError(null);
+      const nextBot = botOverride ?? 'autocraft-bot[bot]';
+      const nextScope = scopeOverride ?? 'storytold';
+      setBotInput(nextBot);
+      setScopeInput(nextScope);
+      setReport(buildDemoBotMonitorReport(fromMs, toMs, nextScope, nextBot));
+    },
+    []
+  );
+
+  const handleSelectPreset = (preset: Exclude<BotRangePreset, 'custom'>) => {
+    const win = getPresetWindowMs(preset);
+    setRangePreset(preset);
+    setFromValue(toDateTimeLocalValue(win.fromMs));
+    setToValue(toDateTimeLocalValue(win.toMs));
+    setValidationError(null);
+
+    if (report?.isDemo) {
+      setReport(buildDemoBotMonitorReport(win.fromMs, win.toMs, report.scope, report.botHandle));
+    } else if (report) {
+      void executeLiveMonitor(botInput, scopeInput, win.fromMs, win.toMs);
+    }
+  };
+
+  const handleSetUntilNow = () => {
+    const now = Date.now();
+    setToValue(toDateTimeLocalValue(now));
+    setRangePreset('custom');
+  };
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!parsedRangeMs) {
+      setValidationError('Selecciona fechas y horas válidas para el rango.');
+      return;
+    }
+    if (parsedRangeMs.fromMs >= parsedRangeMs.toMs) {
+      setValidationError('La fecha «Desde» debe ser anterior a la fecha «Hasta».');
+      return;
+    }
+    void executeLiveMonitor(botInput, scopeInput, parsedRangeMs.fromMs, parsedRangeMs.toMs, false);
+  };
+
+  const handleQuickAutoCraftLive = () => {
+    const win = parsedRangeMs && parsedRangeMs.fromMs < parsedRangeMs.toMs
+      ? parsedRangeMs
+      : getPresetWindowMs('7d');
+    setBotInput('autocraft-bot[bot]');
+    setScopeInput('storytold');
+    void executeLiveMonitor('autocraft-bot[bot]', 'storytold', win.fromMs, win.toMs, false);
+  };
+
+  const handleQuickDemo = () => {
+    const win = parsedRangeMs && parsedRangeMs.fromMs < parsedRangeMs.toMs
+      ? parsedRangeMs
+      : getPresetWindowMs('7d');
+    loadDemoForRange(win.fromMs, win.toMs, 'storytold', 'autocraft-bot[bot]');
+  };
+
+  const handleRefreshLive = () => {
+    if (!report || report.isDemo) return;
+    const win = parsedRangeMs && parsedRangeMs.fromMs < parsedRangeMs.toMs
+      ? parsedRangeMs
+      : { fromMs: report.fromMs, toMs: report.toMs };
+    void executeLiveMonitor(botInput, scopeInput, win.fromMs, win.toMs, true);
+  };
+
+  // Full repo summaries (preserves stable repo colors when hiding/soloing repos)
+  const fullRepoSummaries = useMemo(
+    () => (report ? computeBotRepoSummaries(report.events) : []),
+    [report]
+  );
+
+  const stableColorMap = useMemo(
+    () => new Map(fullRepoSummaries.map((r) => [r.repoFullName.toLowerCase(), r.color])),
+    [fullRepoSummaries]
+  );
+
+  const reportSig = useMemo(
+    () =>
+      report
+        ? `${report.botHandle}|${report.scope}|${report.fromMs}|${report.toMs}|${report.fetchedAt}`
+        : '',
+    [report]
+  );
+
+  useEffect(() => {
+    setVisibleRepos(new Set(fullRepoSummaries.map((r) => r.repoFullName.toLowerCase())));
+    setHoveredRepoFullName(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [reportSig]);
+
+  const toggleRepoVisibility = useCallback((repoFullName: string) => {
+    const key = repoFullName.toLowerCase();
+    setVisibleRepos((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) {
+        if (next.size > 1) next.delete(key);
+      } else {
+        next.add(key);
+      }
+      return next;
+    });
+  }, []);
+
+  const soloRepo = useCallback((repoFullName: string) => {
+    setVisibleRepos(new Set([repoFullName.toLowerCase()]));
+  }, []);
+
+  const showAllRepos = useCallback(() => {
+    setVisibleRepos(new Set(fullRepoSummaries.map((r) => r.repoFullName.toLowerCase())));
+  }, [fullRepoSummaries]);
+
+  const visibleEvents = useMemo(() => {
+    if (!report) return [];
+    if (visibleRepos.size === 0) return report.events;
+    return report.events.filter((ev) => visibleRepos.has(ev.repoFullName.toLowerCase()));
+  }, [report, visibleRepos]);
+
+  const activeRepoSummaries = useMemo(
+    () => computeBotRepoSummaries(visibleEvents, stableColorMap),
+    [visibleEvents, stableColorMap]
+  );
+
+  const activeRepoSummaryMap = useMemo(
+    () => new Map(activeRepoSummaries.map((r) => [r.repoFullName.toLowerCase(), r])),
+    [activeRepoSummaries]
+  );
+
+  const visibleActiveOpenPrs = useMemo(() => {
+    if (!report) return [];
+    if (visibleRepos.size === 0 || fullRepoSummaries.length === 0) return report.activeOpenPrs;
+    // Keep active open PRs whose repo is visible (or not yet in historical events list)
+    const knownRepos = new Set(fullRepoSummaries.map((r) => r.repoFullName.toLowerCase()));
+    return report.activeOpenPrs.filter((pr) => {
+      const key = pr.repoFullName.toLowerCase();
+      return !knownRepos.has(key) || visibleRepos.has(key);
+    });
+  }, [report, visibleRepos, fullRepoSummaries]);
+
+  const hiddenRepoCount = Math.max(0, fullRepoSummaries.length - activeRepoSummaries.length);
+
+  // Recalculate KPI metrics over filtered repos when user hides repos, or use exact report totals when all visible
+  const displayTotals = useMemo(() => {
+    if (!report) return null;
+    if (hiddenRepoCount === 0) return report.totals;
+
+    const prsCreatedEvs = visibleEvents.filter((e) => e.kind === 'pr_created');
+    const { hops } = computeBotTransitions(visibleEvents);
+    return {
+      prsCreated: prsCreatedEvs.length,
+      prsMerged: visibleEvents.filter((e) => e.kind === 'pr_merged').length,
+      prsOpenInRange: prsCreatedEvs.filter((e) => e.state === 'OPEN').length,
+      issuesSolved: visibleEvents.filter((e) => e.kind === 'issue_solved').length,
+      issuesCreated: visibleEvents.filter((e) => e.kind === 'issue_created').length,
+      triageActions: visibleEvents.filter((e) => e.kind === 'triage_comment').length,
+      reposVisited: activeRepoSummaries.length,
+      repoSwitches: hops.length,
+      additions: activeRepoSummaries.reduce((acc, r) => acc + r.additions, 0),
+      deletions: activeRepoSummaries.reduce((acc, r) => acc + r.deletions, 0),
+    };
+  }, [report, hiddenRepoCount, visibleEvents, activeRepoSummaries]);
+
+  const latestEvent = visibleEvents.length > 0 ? visibleEvents[visibleEvents.length - 1] : null;
+  const hoveredKey = hoveredRepoFullName ? hoveredRepoFullName.toLowerCase() : null;
+  const isHoveredVisible = hoveredKey ? visibleRepos.has(hoveredKey) : false;
+
+  const currentRangeDuration =
+    parsedRangeMs && parsedRangeMs.toMs > parsedRangeMs.fromMs
+      ? formatDurationSpanish(parsedRangeMs.toMs - parsedRangeMs.fromMs)
+      : null;
+
+  return (
+    <div className="space-y-6">
+      {/* Hero Control Console */}
+      <section className="rounded-2xl border border-zinc-800/90 bg-[#111114] p-5 sm:p-6">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+          <div>
+            <div className="flex items-center gap-2">
+              <div className="flex h-7 w-7 items-center justify-center rounded-lg border border-indigo-500/35 bg-indigo-500/15 text-indigo-300">
+                <Bot className="h-4 w-4" />
+              </div>
+              <h1 className="text-lg font-semibold tracking-tight text-zinc-100 sm:text-xl">
+                Monitor de Bot &amp; Agente GitHub
+              </h1>
+              <InfoTooltip
+                text="Rastrea en tiempo real a qué repositorios salta un bot (como AutoCraft de storytold), qué Pull Requests abre/mergea, qué issues soluciona y en qué está trabajando en cualquier rango personalizado de fechas y horas."
+                align="left"
+              />
+            </div>
+            <p className="mt-1 text-xs text-zinc-400 sm:text-sm">
+              Sigue la ruta de <span className="font-mono text-zinc-200">autocraft-bot[bot]</span>{' '}
+              (o cualquier bot/desarrollador) por toda la familia{' '}
+              <span className="font-mono text-zinc-200">storytold</span> en el rango exacto que elijas.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={handleQuickAutoCraftLive}
+              disabled={loading}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/35 bg-emerald-500/10 px-3 py-1.5 text-xs font-medium text-emerald-300 transition-colors hover:bg-emerald-500/20 disabled:opacity-50"
+            >
+              <Radar className="h-3.5 w-3.5" />
+              AutoCraft en vivo (storytold)
+            </button>
+
+            <button
+              type="button"
+              onClick={handleQuickDemo}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-800 bg-zinc-900/80 px-3 py-1.5 text-xs font-medium text-zinc-200 transition-colors hover:border-indigo-500/40 hover:text-indigo-300"
+            >
+              <Sparkles className="h-3.5 w-3.5 text-indigo-400" />
+              Probar Demo AutoCraft
+            </button>
+          </div>
+        </div>
+
+        {/* Form: Target Bot + Org/Repo Scope + Custom Date/Time Window */}
+        <form onSubmit={handleSubmit} className="mt-5 space-y-3.5">
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-12">
+            <div className="md:col-span-5">
+              <label
+                htmlFor="bot-handle-input"
+                className="mb-1 block text-[11px] font-medium text-zinc-400"
+              >
+                Bot / App / Usuario de GitHub
+              </label>
+              <div className="relative">
+                <Bot className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-500" />
+                <input
+                  id="bot-handle-input"
+                  type="text"
+                  value={botInput}
+                  onChange={(e) => setBotInput(e.target.value)}
+                  placeholder="autocraft-bot[bot] o dependabot[bot]"
+                  className="w-full rounded-xl border border-zinc-800 bg-zinc-950 py-2.5 pl-9 pr-3 font-mono text-xs text-zinc-100 placeholder-zinc-500 focus:border-indigo-500/60 focus:outline-none sm:text-sm"
+                />
+              </div>
+            </div>
+
+            <div className="md:col-span-4">
+              <label
+                htmlFor="bot-scope-input"
+                className="mb-1 block text-[11px] font-medium text-zinc-400"
+              >
+                Organización o repo <span className="text-zinc-500">(vacío = todo GitHub)</span>
+              </label>
+              <div className="relative">
+                <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-500" />
+                <input
+                  id="bot-scope-input"
+                  type="text"
+                  value={scopeInput}
+                  onChange={(e) => setScopeInput(e.target.value)}
+                  placeholder="storytold o storytold/photocraft"
+                  className="w-full rounded-xl border border-zinc-800 bg-zinc-950 py-2.5 pl-9 pr-3 font-mono text-xs text-zinc-100 placeholder-zinc-500 focus:border-indigo-500/60 focus:outline-none sm:text-sm"
+                />
+              </div>
+            </div>
+
+            <div className="flex items-end gap-2 md:col-span-3">
+              <button
+                type="submit"
+                disabled={loading}
+                className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-indigo-500 px-4 py-2.5 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-indigo-400 disabled:cursor-not-allowed disabled:opacity-50 sm:text-sm"
+              >
+                {loading ? (
+                  <>
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                    Rastreando...
+                  </>
+                ) : (
+                  <>
+                    <Activity className="h-4 w-4" />
+                    Monitorizar
+                  </>
+                )}
+              </button>
+            </div>
+          </div>
+
+          {/* Preset & Custom Date/Time Picker Strip */}
+          <div className="rounded-xl border border-zinc-800/80 bg-zinc-950/65 p-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-2.5">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="mr-1 inline-flex items-center gap-1 text-[11px] font-medium text-zinc-400">
+                  <Calendar className="h-3.5 w-3.5 text-indigo-400" />
+                  Rango:
+                </span>
+                {RANGE_PRESETS.map((p) => (
+                  <button
+                    key={p.key}
+                    type="button"
+                    onClick={() => handleSelectPreset(p.key)}
+                    className={`rounded-lg border px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                      rangePreset === p.key
+                        ? 'border-indigo-500/50 bg-indigo-500/15 text-indigo-200'
+                        : 'border-zinc-800 bg-zinc-900/70 text-zinc-400 hover:border-zinc-700 hover:text-zinc-200'
+                    }`}
+                  >
+                    {p.label}
+                  </button>
+                ))}
+                <span
+                  className={`rounded-lg border px-2.5 py-1 text-[11px] font-medium ${
+                    rangePreset === 'custom'
+                      ? 'border-cyan-500/50 bg-cyan-500/15 text-cyan-200'
+                      : 'border-zinc-800/70 bg-zinc-950 text-zinc-500'
+                  }`}
+                >
+                  Personalizado
+                </span>
+              </div>
+
+              {currentRangeDuration && (
+                <span className="inline-flex items-center gap-1 font-mono text-[11px] text-zinc-400">
+                  <Clock className="h-3 w-3 text-zinc-500" />
+                  Ventana: <strong className="text-zinc-200">{currentRangeDuration}</strong>
+                </span>
+              )}
+            </div>
+
+            {/* Exact Custom From / To Date-Time Inputs */}
+            <div className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-12">
+              <div className="sm:col-span-5">
+                <label
+                  htmlFor="bot-from-datetime"
+                  className="mb-1 block text-[10px] font-medium uppercase tracking-wider text-zinc-500"
+                >
+                  Desde (fecha y hora local)
+                </label>
+                <input
+                  id="bot-from-datetime"
+                  type="datetime-local"
+                  value={fromValue}
+                  onChange={(e) => {
+                    setFromValue(e.target.value);
+                    setRangePreset('custom');
+                    setValidationError(null);
+                  }}
+                  style={{ colorScheme: 'dark' }}
+                  className="w-full rounded-lg border border-zinc-800 bg-[#111114] px-3 py-1.5 font-mono text-xs text-zinc-200 focus:border-cyan-500/50 focus:outline-none"
+                />
+              </div>
+
+              <div className="sm:col-span-5">
+                <label
+                  htmlFor="bot-to-datetime"
+                  className="mb-1 block text-[10px] font-medium uppercase tracking-wider text-zinc-500"
+                >
+                  Hasta (fecha y hora local)
+                </label>
+                <input
+                  id="bot-to-datetime"
+                  type="datetime-local"
+                  value={toValue}
+                  onChange={(e) => {
+                    setToValue(e.target.value);
+                    setRangePreset('custom');
+                    setValidationError(null);
+                  }}
+                  style={{ colorScheme: 'dark' }}
+                  className="w-full rounded-lg border border-zinc-800 bg-[#111114] px-3 py-1.5 font-mono text-xs text-zinc-200 focus:border-cyan-500/50 focus:outline-none"
+                />
+              </div>
+
+              <div className="flex items-end gap-1.5 sm:col-span-2">
+                <button
+                  type="button"
+                  onClick={handleSetUntilNow}
+                  title="Fijar «Hasta» al instante actual"
+                  className="w-full rounded-lg border border-zinc-800 bg-zinc-900/90 px-2.5 py-1.5 text-[11px] font-medium text-zinc-300 transition-colors hover:border-zinc-700 hover:text-white"
+                >
+                  Hasta ahora
+                </button>
+              </div>
+            </div>
+
+            {report?.isDemo && rangePreset === 'custom' && parsedRangeMs && parsedRangeMs.fromMs < parsedRangeMs.toMs && (
+              <div className="mt-2.5 flex items-center justify-between gap-2 rounded-lg border border-indigo-500/25 bg-indigo-500/[0.07] px-3 py-1.5 text-[11px] text-indigo-200">
+                <span>Estás en modo Demo: aplica el rango personalizado al demo o pulsa «Monitorizar» para consultar GitHub en vivo.</span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    loadDemoForRange(
+                      parsedRangeMs.fromMs,
+                      parsedRangeMs.toMs,
+                      scopeInput || 'storytold',
+                      botInput || 'autocraft-bot[bot]'
+                    )
+                  }
+                  className="shrink-0 rounded-md bg-indigo-500/25 px-2.5 py-1 font-medium text-indigo-100 hover:bg-indigo-500/35"
+                >
+                  Aplicar al Demo
+                </button>
+              </div>
+            )}
+          </div>
+
+          {validationError && (
+            <p className="flex items-center gap-1.5 text-xs text-rose-400">
+              <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+              {validationError}
+            </p>
+          )}
+        </form>
+      </section>
+
+      {/* API / Rate-Limit Error Banner */}
+      {error && (
+        <RateLimitBanner
+          message={error.message}
+          isRateLimit={error.isRateLimit}
+          resetAt={error.resetAt}
+          onOpenTokenModal={onOpenTokenModal}
+          onLoadDemo={handleQuickDemo}
+        />
+      )}
+
+      {/* Initial Empty State */}
+      {!report && !loading && !error && (
+        <section className="rounded-2xl border border-dashed border-zinc-800 bg-[#111114]/70 px-6 py-12 text-center">
+          <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl border border-indigo-500/30 bg-indigo-500/10 text-indigo-400">
+            <Route className="h-6 w-6" />
+          </div>
+          <h2 className="mt-4 text-base font-semibold text-zinc-100">
+            Listo para rastrear a {botInput || 'autocraft-bot[bot]'}
+          </h2>
+          <p className="mx-auto mt-1.5 max-w-lg text-xs leading-relaxed text-zinc-400 sm:text-sm">
+            Pulsa <strong className="text-zinc-200">Monitorizar</strong> para consultar en directo a
+            qué repositorios de <span className="font-mono text-zinc-200">{scopeInput || 'GitHub'}</span>{' '}
+            está saltando el bot, cuántos PRs ha creado/mergeado y qué issues ha resuelto — o abre el{' '}
+            <strong className="text-indigo-300">Demo AutoCraft</strong> al instante.
+          </p>
+          <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
+            <button
+              type="button"
+              onClick={handleQuickAutoCraftLive}
+              className="inline-flex items-center gap-2 rounded-xl bg-indigo-500 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-400"
+            >
+              <Radar className="h-4 w-4" />
+              Monitorizar AutoCraft en vivo
+            </button>
+            <button
+              type="button"
+              onClick={handleQuickDemo}
+              className="inline-flex items-center gap-2 rounded-xl border border-zinc-800 bg-zinc-900 px-4 py-2 text-xs font-medium text-zinc-200 hover:border-indigo-500/40 hover:text-indigo-200"
+            >
+              <Sparkles className="h-4 w-4 text-indigo-400" />
+              Ver Demo interactivo (storytold)
+            </button>
+          </div>
+          {!hasToken && (
+            <p className="mt-4 text-[11px] text-zinc-500">
+              Consejo: con un{' '}
+              <button
+                type="button"
+                onClick={onOpenTokenModal}
+                className="text-indigo-400 underline underline-offset-2 hover:text-indigo-300"
+              >
+                GitHub Token
+              </button>{' '}
+              usamos GraphQL (1–2 pts) para capturar también triage, líneas +/- y los issues enlazados exactos.
+            </p>
+          )}
+        </section>
+      )}
+
+      {/* Loading Skeleton */}
+      {loading && !report && (
+        <section className="flex flex-col items-center justify-center gap-3 rounded-2xl border border-zinc-800/90 bg-[#111114] px-6 py-16 text-center">
+          <Loader2 className="h-7 w-7 animate-spin text-indigo-400" />
+          <div className="text-sm font-medium text-zinc-200">
+            Rastreando actividad de <span className="font-mono text-indigo-300">{botInput}</span> en{' '}
+            <span className="font-mono text-zinc-100">{scopeInput || 'todo GitHub'}</span>...
+          </div>
+          <p className="text-xs text-zinc-500">
+            Recopilando PRs creados, merges, issues solucionados y comentarios de triage en tu ventana personalizada.
+          </p>
+        </section>
+      )}
+
+      {/* Main Loaded Report */}
+      {report && displayTotals && (
+        <>
+          {/* Source Metadata & Refresh Strip */}
+          <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-zinc-800/80 bg-[#111114] px-4 py-2.5 text-xs">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="inline-flex items-center gap-1.5 font-mono font-semibold text-zinc-100">
+                <Bot className="h-3.5 w-3.5 text-indigo-400" />
+                {report.botHandle}
+              </span>
+              <span className="text-zinc-600">·</span>
+              <span className="font-mono text-zinc-300">
+                {report.scope ? report.scope : 'Todo GitHub'}
+              </span>
+              <span className="text-zinc-600">·</span>
+              <span className="font-mono text-[11px] text-zinc-400">
+                {formatEventDateTime(report.fromMs)} → {formatEventDateTime(report.toMs)}
+              </span>
+
+              {report.isDemo ? (
+                <span className="rounded-full border border-indigo-500/35 bg-indigo-500/15 px-2 py-0.5 font-mono text-[10px] font-medium text-indigo-200">
+                  Demo offline
+                </span>
+              ) : report.source === 'graphql' ? (
+                <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 font-mono text-[10px] text-emerald-300">
+                  <Zap className="h-2.5 w-2.5" />
+                  GraphQL · {report.graphqlCost} pts ({report.resolvedQueryAuthor})
+                </span>
+              ) : (
+                <span className="rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 font-mono text-[10px] text-amber-300">
+                  REST Search ({report.resolvedQueryAuthor})
+                </span>
+              )}
+
+              {report.truncated && (
+                <span
+                  title="El bot superó la muestra máxima por stream en este rango; reduce la ventana para ver el 100% de los eventos individuales."
+                  className="rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[10px] text-amber-200"
+                >
+                  Muestra parcial (ventana muy activa)
+                </span>
+              )}
+            </div>
+
+            <div className="flex items-center gap-2">
+              {!hasToken && !report.isDemo && (
+                <button
+                  type="button"
+                  onClick={onOpenTokenModal}
+                  className="inline-flex items-center gap-1 rounded-lg border border-indigo-500/35 bg-indigo-500/10 px-2.5 py-1 text-[11px] font-medium text-indigo-200 hover:bg-indigo-500/20"
+                >
+                  <KeyRound className="h-3 w-3" />
+                  Añadir Token (GraphQL completo)
+                </button>
+              )}
+              {!report.isDemo && (
+                <button
+                  type="button"
+                  onClick={handleRefreshLive}
+                  disabled={loading}
+                  className="inline-flex items-center gap-1 rounded-lg border border-zinc-800 bg-zinc-900 px-2.5 py-1 text-[11px] font-medium text-zinc-300 transition-colors hover:border-zinc-700 hover:text-white disabled:opacity-50"
+                >
+                  <RefreshCw className={`h-3 w-3 ${loading ? 'animate-spin' : ''}`} />
+                  Actualizar
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* 6 KPI Summary Cards */}
+          <section className="grid grid-cols-2 gap-3 md:grid-cols-3 lg:grid-cols-6">
+            <div className="rounded-xl border border-zinc-800/90 bg-[#111114] p-3.5">
+              <div className="flex items-center justify-between text-[11px] text-zinc-400">
+                <span>PRs creados</span>
+                <GitPullRequest className="h-3.5 w-3.5 text-indigo-400" />
+              </div>
+              <div className="mt-1.5 font-mono text-2xl font-bold tabular-nums text-zinc-100">
+                {formatCompactNumber(displayTotals.prsCreated)}
+              </div>
+              <div className="mt-0.5 font-mono text-[10px] text-zinc-500">
+                {displayTotals.prsOpenInRange} abiertos del rango
+              </div>
+            </div>
+
+            <div className="rounded-xl border border-zinc-800/90 bg-[#111114] p-3.5">
+              <div className="flex items-center justify-between text-[11px] text-zinc-400">
+                <span>PRs mergeados</span>
+                <GitMerge className="h-3.5 w-3.5 text-emerald-400" />
+              </div>
+              <div className="mt-1.5 font-mono text-2xl font-bold tabular-nums text-emerald-300">
+                {formatCompactNumber(displayTotals.prsMerged)}
+              </div>
+              <div className="mt-0.5 font-mono text-[10px] text-zinc-500">
+                {displayTotals.prsCreated > 0
+                  ? `${Math.min(100, Math.round((displayTotals.prsMerged / displayTotals.prsCreated) * 100))}% tasa merge`
+                  : 'Sin PRs creados'}
+              </div>
+            </div>
+
+            <div className="rounded-xl border border-zinc-800/90 bg-[#111114] p-3.5">
+              <div className="flex items-center justify-between text-[11px] text-zinc-400">
+                <span>Issues solucionados</span>
+                <CheckCircle2 className="h-3.5 w-3.5 text-cyan-400" />
+              </div>
+              <div className="mt-1.5 font-mono text-2xl font-bold tabular-nums text-cyan-300">
+                {formatCompactNumber(displayTotals.issuesSolved)}
+              </div>
+              <div className="mt-0.5 font-mono text-[10px] text-zinc-500">
+                vía PRs y cierres del bot
+              </div>
+            </div>
+
+            <div className="rounded-xl border border-zinc-800/90 bg-[#111114] p-3.5">
+              <div className="flex items-center justify-between text-[11px] text-zinc-400">
+                <span>Triage / Issues</span>
+                <MessageSquare className="h-3.5 w-3.5 text-purple-400" />
+              </div>
+              <div className="mt-1.5 font-mono text-2xl font-bold tabular-nums text-purple-300">
+                {formatCompactNumber(displayTotals.triageActions + displayTotals.issuesCreated)}
+              </div>
+              <div className="mt-0.5 font-mono text-[10px] text-zinc-500">
+                {displayTotals.triageActions} triage · {displayTotals.issuesCreated} creados
+              </div>
+            </div>
+
+            <div className="rounded-xl border border-zinc-800/90 bg-[#111114] p-3.5">
+              <div className="flex items-center justify-between text-[11px] text-zinc-400">
+                <span>Repos visitados</span>
+                <Route className="h-3.5 w-3.5 text-amber-400" />
+              </div>
+              <div className="mt-1.5 font-mono text-2xl font-bold tabular-nums text-amber-300">
+                {displayTotals.reposVisited}
+              </div>
+              <div className="mt-0.5 font-mono text-[10px] text-zinc-500">
+                {displayTotals.repoSwitches}{' '}
+                {displayTotals.repoSwitches === 1 ? 'salto entre repos' : 'saltos entre repos'}
+              </div>
+            </div>
+
+            <div className="rounded-xl border border-zinc-800/90 bg-[#111114] p-3.5">
+              <div className="flex items-center justify-between text-[11px] text-zinc-400">
+                <span>{displayTotals.additions > 0 || displayTotals.deletions > 0 ? 'Código PRs' : 'Acciones'}</span>
+                <Code2 className="h-3.5 w-3.5 text-zinc-400" />
+              </div>
+              {displayTotals.additions > 0 || displayTotals.deletions > 0 ? (
+                <>
+                  <div className="mt-1.5 font-mono text-lg font-bold tabular-nums text-emerald-400">
+                    +{formatCompactNumber(displayTotals.additions)}
+                  </div>
+                  <div className="mt-0.5 font-mono text-[11px] tabular-nums text-rose-400">
+                    -{formatCompactNumber(displayTotals.deletions)} líneas
+                  </div>
+                </>
+              ) : (
+                <>
+                  <div className="mt-1.5 font-mono text-2xl font-bold tabular-nums text-zinc-100">
+                    {formatCompactNumber(visibleEvents.length)}
+                  </div>
+                  <div className="mt-0.5 font-mono text-[10px] text-zinc-500">
+                    eventos en ventana
+                  </div>
+                </>
+              )}
+            </div>
+          </section>
+
+          {/* Live "Trabajando ahora mismo" Banner + Currently Open PRs */}
+          <section className="rounded-2xl border border-zinc-800/90 bg-[#111114] p-5">
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+              <div className="flex items-center gap-2">
+                <span className="relative flex h-2.5 w-2.5">
+                  <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-60" />
+                  <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-emerald-400" />
+                </span>
+                <h2 className="text-sm font-semibold text-zinc-100">
+                  ¿En qué está trabajando ahora mismo?
+                </h2>
+              </div>
+
+              {latestEvent && (
+                <div className="font-mono text-[11px] text-zinc-400">
+                  Último repo tocado:{' '}
+                  <strong className="text-zinc-100">{latestEvent.repoShortName}</strong> ·{' '}
+                  {formatEventDateTime(latestEvent.timestamp)}
+                </div>
+              )}
+            </div>
+
+            {visibleActiveOpenPrs.length > 0 ? (
+              <div className="mt-3.5 grid grid-cols-1 gap-2.5 md:grid-cols-2">
+                {visibleActiveOpenPrs.slice(0, 6).map((pr) => {
+                  const col =
+                    stableColorMap.get(pr.repoFullName.toLowerCase()) ?? '#6366f1';
+                  return (
+                    <a
+                      key={`open-pr-${pr.repoFullName}-${pr.number}`}
+                      href={pr.url}
+                      target="_blank"
+                      rel="noreferrer"
+                      onMouseEnter={() => onHoverRepoSafe(pr.repoFullName, setHoveredRepoFullName)}
+                      onMouseLeave={() => setHoveredRepoFullName(null)}
+                      style={{
+                        borderColor:
+                          hoveredKey === pr.repoFullName.toLowerCase() ? col : undefined,
+                      }}
+                      className="group flex flex-col justify-between gap-2 rounded-xl border border-zinc-800/85 bg-zinc-950/70 p-3.5 transition-colors hover:bg-zinc-900/70"
+                    >
+                      <div>
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                          <span className="inline-flex items-center gap-1.5 font-mono font-semibold text-zinc-200">
+                            <span
+                              className="h-2 w-2 rounded-full"
+                              style={{ backgroundColor: col }}
+                            />
+                            {pr.repoShortName}
+                            <span className="text-zinc-500">#{pr.number}</span>
+                          </span>
+                          <div className="flex items-center gap-1.5">
+                            {pr.isDraft ? (
+                              <span className="rounded border border-zinc-700 bg-zinc-800 px-1.5 py-0.5 font-mono text-[10px] text-zinc-300">
+                                WIP / Draft
+                              </span>
+                            ) : (
+                              <span className="rounded border border-emerald-500/30 bg-emerald-500/15 px-1.5 py-0.5 font-mono text-[10px] text-emerald-300">
+                                PR abierto
+                              </span>
+                            )}
+                            <span className="font-mono text-[10px] text-zinc-500">
+                              {formatRelativeDate(pr.updatedAt)}
+                            </span>
+                          </div>
+                        </div>
+
+                        <p className="mt-1.5 flex items-center gap-1 text-xs font-medium text-zinc-100 group-hover:text-indigo-300">
+                          <span className="line-clamp-1">{pr.title}</span>
+                          <ExternalLink className="h-3 w-3 shrink-0 opacity-60" />
+                        </p>
+                      </div>
+
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-[10px]">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {pr.linkedIssues.slice(0, 2).map((iss) => (
+                            <span
+                              key={`active-iss-${iss.number}`}
+                              className="rounded border border-cyan-500/30 bg-cyan-500/10 px-1.5 py-0.5 font-mono text-cyan-200"
+                            >
+                              Apunta a #{iss.number}
+                            </span>
+                          ))}
+                          {pr.labels.slice(0, 2).map((lbl) => (
+                            <span
+                              key={`active-lbl-${lbl.name}`}
+                              className="rounded border border-zinc-800 bg-zinc-900 px-1.5 py-0.5 font-mono text-zinc-400"
+                            >
+                              {lbl.name}
+                            </span>
+                          ))}
+                        </div>
+
+                        {typeof pr.additions === 'number' && typeof pr.deletions === 'number' && (
+                          <span className="font-mono tabular-nums">
+                            <span className="text-emerald-400">+{pr.additions}</span>{' '}
+                            <span className="text-rose-400">-{pr.deletions}</span>
+                          </span>
+                        )}
+                      </div>
+                    </a>
+                  );
+                })}
+              </div>
+            ) : (
+              <p className="mt-2.5 text-xs text-zinc-400">
+                {latestEvent
+                  ? `No hay Pull Requests abiertos actualmente en este alcance. Su última acción registrada fue en ${latestEvent.repoFullName} (#${latestEvent.number}: «${latestEvent.title}»).`
+                  : 'No se encontró actividad para este bot en el rango seleccionado. Prueba ampliando la fecha «Desde» o comprobando el nombre del bot y la organización.'}
+              </p>
+            )}
+          </section>
+
+          {/* Main Interactive Radar: Unified Repo Share Ribbon + 3 Visual Lens Tabs */}
+          {fullRepoSummaries.length > 0 && (
+            <section className="rounded-2xl border border-zinc-800/90 bg-[#111114] p-5 sm:p-6">
+              {/* 100% Stacked Repo Share Ribbon */}
+              <div className="space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-zinc-400">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span>
+                      Reparto de actividad del bot por repositorio ({visibleEvents.length}{' '}
+                      {visibleEvents.length === 1 ? 'acción' : 'acciones'}
+                      {hiddenRepoCount > 0
+                        ? ` · ${hiddenRepoCount} ${hiddenRepoCount === 1 ? 'repo oculto' : 'repos ocultos'}`
+                        : ''}
+                      )
+                    </span>
+                    {hiddenRepoCount > 0 && (
+                      <button
+                        type="button"
+                        onClick={showAllRepos}
+                        className="inline-flex items-center gap-1 rounded-md border border-indigo-500/40 bg-indigo-500/15 px-2 py-0.5 text-[10px] font-medium text-indigo-200 transition-colors hover:bg-indigo-500/25"
+                      >
+                        <RotateCcw className="h-2.5 w-2.5" />
+                        Restaurar todos ({fullRepoSummaries.length})
+                      </button>
+                    )}
+                  </div>
+                  <span className="text-zinc-500">
+                    Clic: filtrar repo · Doble clic: aislar · ↗ abrir radiografía
+                  </span>
+                </div>
+
+                {/* 100% Bar */}
+                <div className="flex h-3.5 w-full overflow-hidden rounded-full bg-zinc-900 ring-1 ring-inset ring-zinc-800">
+                  {activeRepoSummaries.map((repo) => {
+                    const isHovered = hoveredKey === repo.repoFullName.toLowerCase();
+                    const isDimmed = hoveredKey !== null && isHoveredVisible && !isHovered;
+                    return (
+                      <button
+                        key={repo.repoFullName}
+                        type="button"
+                        onClick={() => toggleRepoVisibility(repo.repoFullName)}
+                        onDoubleClick={() => soloRepo(repo.repoFullName)}
+                        onMouseEnter={() => setHoveredRepoFullName(repo.repoFullName)}
+                        onMouseLeave={() => setHoveredRepoFullName(null)}
+                        title={`${repo.repoFullName}: ${repo.sharePct.toFixed(1)}% (${repo.totalActions} acciones · ${repo.prsCreated} PRs · ${repo.issuesSolved} issues resueltos)`}
+                        style={{
+                          width: `${Math.max(repo.sharePct, 2)}%`,
+                          backgroundColor: repo.color,
+                        }}
+                        className={`h-full border-r border-[#09090b]/80 transition-opacity duration-150 last:border-r-0 ${
+                          isHovered
+                            ? 'opacity-100 brightness-125 ring-1 ring-inset ring-white/75'
+                            : isDimmed
+                              ? 'opacity-30'
+                              : 'hover:opacity-90'
+                        }`}
+                      />
+                    );
+                  })}
+                </div>
+
+                {/* Zero-Flicker Repo Filter Pills */}
+                <div className="flex flex-wrap gap-2">
+                  {fullRepoSummaries.map((repo) => {
+                    const key = repo.repoFullName.toLowerCase();
+                    const isVisible = visibleRepos.has(key);
+                    const activeRepo = activeRepoSummaryMap.get(key);
+                    const isHovered = hoveredKey === key;
+                    const isDimmed = hoveredKey !== null && !isHovered;
+
+                    return (
+                      <div
+                        key={repo.repoFullName}
+                        onMouseEnter={() => setHoveredRepoFullName(repo.repoFullName)}
+                        onMouseLeave={() => setHoveredRepoFullName(null)}
+                        style={{
+                          borderColor: isHovered ? repo.color : undefined,
+                          boxShadow: isHovered ? `0 0 12px ${repo.color}3b` : undefined,
+                        }}
+                        className={`inline-flex items-center rounded-lg border text-[11px] transition-colors duration-150 ${
+                          !isVisible
+                            ? isHovered
+                              ? 'bg-zinc-900/90 text-zinc-300 opacity-85'
+                              : 'border-zinc-800/70 bg-zinc-950/40 text-zinc-500 opacity-50 hover:opacity-80'
+                            : isHovered
+                              ? 'bg-zinc-900 text-white'
+                              : isDimmed
+                                ? 'border-zinc-800/70 bg-zinc-950/45 opacity-55'
+                                : 'border-zinc-800/80 bg-zinc-950/60 hover:border-zinc-700'
+                        }`}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => toggleRepoVisibility(repo.repoFullName)}
+                          onDoubleClick={() => soloRepo(repo.repoFullName)}
+                          aria-pressed={isVisible}
+                          className="inline-flex items-center gap-2 px-2.5 py-1.5 font-medium"
+                        >
+                          <span
+                            className="h-2.5 w-2.5 shrink-0 rounded-full"
+                            style={{
+                              backgroundColor: repo.color,
+                              opacity: isVisible ? 1 : 0.35,
+                            }}
+                          />
+                          <span
+                            className={`font-mono ${
+                              !isVisible
+                                ? 'line-through text-zinc-500'
+                                : isHovered
+                                  ? 'text-white'
+                                  : 'text-zinc-200'
+                            }`}
+                          >
+                            {repo.repoShortName}
+                          </span>
+                          {isVisible && activeRepo ? (
+                            <>
+                              <span className="font-mono font-semibold tabular-nums text-zinc-100">
+                                {activeRepo.sharePct.toFixed(0)}%
+                              </span>
+                              <span className="font-mono text-[10px] text-zinc-500">
+                                ({activeRepo.totalActions})
+                              </span>
+                            </>
+                          ) : (
+                            <span className="font-mono text-[10px] text-zinc-500">oculto</span>
+                          )}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onOpenRepoRadiography(repo.repoFullName)}
+                          title={`Abrir radiografía completa de ${repo.repoFullName}`}
+                          aria-label={`Abrir radiografía de ${repo.repoShortName}`}
+                          className="flex items-center self-stretch border-l border-zinc-800/80 px-1.5 text-zinc-500 transition-colors hover:text-indigo-300"
+                        >
+                          <ArrowUpRight className="h-3 w-3" />
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* 3 Visual Lens Tabs */}
+              <div className="mt-6 flex flex-wrap items-center gap-1.5 border-b border-zinc-800/80 pb-3 text-xs">
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('route')}
+                  className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 font-medium transition-colors ${
+                    activeTab === 'route'
+                      ? 'border-indigo-500/50 bg-indigo-500/15 text-indigo-200'
+                      : 'border-zinc-800 bg-zinc-950/60 text-zinc-400 hover:text-zinc-200'
+                  }`}
+                >
+                  <Route className="h-3.5 w-3.5" />
+                  Mapa animado de ruta
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('timeline')}
+                  className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 font-medium transition-colors ${
+                    activeTab === 'timeline'
+                      ? 'border-indigo-500/50 bg-indigo-500/15 text-indigo-200'
+                      : 'border-zinc-800 bg-zinc-950/60 text-zinc-400 hover:text-zinc-200'
+                  }`}
+                >
+                  <BarChart3 className="h-3.5 w-3.5" />
+                  Actividad en el tiempo
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('worklog')}
+                  className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 font-medium transition-colors ${
+                    activeTab === 'worklog'
+                      ? 'border-indigo-500/50 bg-indigo-500/15 text-indigo-200'
+                      : 'border-zinc-800 bg-zinc-950/60 text-zinc-400 hover:text-zinc-200'
+                  }`}
+                >
+                  <ListChecks className="h-3.5 w-3.5" />
+                  Registro de trabajo ({visibleEvents.length})
+                </button>
+              </div>
+
+              {activeTab === 'route' && (
+                <BotRouteMap
+                  botHandle={report.botHandle}
+                  events={visibleEvents}
+                  repoSummaries={activeRepoSummaries}
+                  hoveredRepoFullName={hoveredRepoFullName}
+                  onHoverRepo={setHoveredRepoFullName}
+                  onToggleRepo={toggleRepoVisibility}
+                  onSoloRepo={soloRepo}
+                />
+              )}
+
+              {activeTab === 'timeline' && (
+                <BotTimelineChart
+                  events={visibleEvents}
+                  repoSummaries={activeRepoSummaries}
+                  fromMs={report.fromMs}
+                  toMs={report.toMs}
+                  hoveredRepoFullName={hoveredRepoFullName}
+                  onHoverRepo={setHoveredRepoFullName}
+                  onOpenRepoRadiography={onOpenRepoRadiography}
+                />
+              )}
+
+              {activeTab === 'worklog' && (
+                <BotWorkLog
+                  events={visibleEvents}
+                  repoSummaries={activeRepoSummaries}
+                  hoveredRepoFullName={hoveredRepoFullName}
+                  onHoverRepo={setHoveredRepoFullName}
+                />
+              )}
+            </section>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
+function onHoverRepoSafe(
+  repoFullName: string,
+  setter: (name: string | null) => void
+) {
+  setter(repoFullName);
+}

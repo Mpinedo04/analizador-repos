@@ -2,6 +2,7 @@ import {
   Activity,
   BarChart3,
   BookOpen,
+  Bot,
   CheckCircle2,
   KeyRound,
   Radar,
@@ -219,6 +220,21 @@ export function GuideSidebar({
                   de una cuenta analizar en bloque y ves sus radiografías in-situ. En{' '}
                   <strong className="text-zinc-200">Comparador</strong> los enfrentas en
                   gráficas y guardas listas.
+                </p>
+              </div>
+
+              <div className="rounded-xl border border-zinc-800/80 bg-zinc-950/60 p-3.5">
+                <div className="flex items-center gap-2 font-semibold text-zinc-100">
+                  <span className="flex h-5 w-5 items-center justify-center rounded-md bg-purple-500/20 font-mono text-[11px] text-purple-300">
+                    4
+                  </span>
+                  <Bot className="h-3.5 w-3.5 text-purple-400" />
+                  <span>Monitoriza bots y agentes</span>
+                </div>
+                <p className="mt-2 text-[11px] text-zinc-400">
+                  En <strong className="text-zinc-200">Monitor Bot</strong> rastreas bots como{' '}
+                  <code className="text-zinc-200">autocraft-bot[bot]</code> en cualquier rango
+                  personalizado de fechas y horas: ves su ruta animada entre repos, PRs creados/mergeados e issues solucionados.
                 </p>
               </div>
             </div>
