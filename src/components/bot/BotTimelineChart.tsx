@@ -1,4 +1,4 @@
-import { ArrowUpRight } from 'lucide-react';
+import { AlertTriangle, ArrowUpRight, CheckCircle2, KeyRound } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import {
   Bar,
@@ -9,7 +9,7 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import type { BotActivityEvent } from '../../types/github';
+import type { BotActivityEvent, BotExactTimeline } from '../../types/github';
 import {
   BOT_ACTION_META,
   type BotRepoSummary,
@@ -23,9 +23,13 @@ interface BotTimelineChartProps {
   repoSummaries: BotRepoSummary[];
   fromMs: number;
   toMs: number;
+  exactTimeline?: BotExactTimeline;
+  samplingStrategy?: 'complete' | 'stratified' | 'recent_only';
+  hasHiddenRepos?: boolean;
   hoveredRepoFullName: string | null;
   onHoverRepo: (repoFullName: string | null) => void;
   onOpenRepoRadiography: (repoFullName: string) => void;
+  onOpenTokenModal?: () => void;
 }
 
 type TimelineGroupMode = 'repo' | 'kind';
@@ -36,6 +40,7 @@ function TimelineDarkTooltip({
   mode,
   colorMap,
   highlightedName,
+  unitLabel,
 }: {
   active?: boolean;
   payload?: Array<{
@@ -47,6 +52,7 @@ function TimelineDarkTooltip({
   mode: TimelineGroupMode;
   colorMap: Map<string, string>;
   highlightedName?: string | null;
+  unitLabel: string;
 }) {
   if (!active || !payload || payload.length === 0) return null;
   const meta = payload[0]?.payload;
@@ -55,10 +61,12 @@ function TimelineDarkTooltip({
     .sort((a, b) => Number(b.value ?? 0) - Number(a.value ?? 0));
 
   return (
-    <div className="min-w-[215px] rounded-xl border border-zinc-700/90 bg-[#18181c]/95 px-3 py-2.5 text-xs shadow-2xl backdrop-blur-md">
+    <div className="min-w-[225px] rounded-xl border border-zinc-700/90 bg-[#18181c]/95 px-3 py-2.5 text-xs shadow-2xl backdrop-blur-md">
       <div className="mb-2 flex items-center justify-between gap-3 border-b border-zinc-800 pb-1.5 font-mono text-[11px] text-zinc-400">
         <span>{meta?.fullRange ?? ''}</span>
-        <span className="text-zinc-200">{meta?.total ?? 0} acc.</span>
+        <span className="text-zinc-200">
+          {formatCompactNumber(meta?.total ?? 0)} {unitLabel}
+        </span>
       </div>
       {nonZero.length === 0 ? (
         <p className="text-[11px] text-zinc-500">Sin actividad en este tramo</p>
@@ -79,13 +87,17 @@ function TimelineDarkTooltip({
                     className="h-2 w-2 rounded-full"
                     style={{
                       backgroundColor:
-                        mode === 'repo' ? colorMap.get(name) ?? item.color : item.color,
+                        mode === 'repo'
+                          ? name === 'Otros'
+                            ? '#71717a'
+                            : colorMap.get(name) ?? item.color
+                          : item.color,
                     }}
                   />
                   <span className={mode === 'repo' ? 'font-mono' : ''}>{name}</span>
                 </span>
                 <span className="font-mono font-semibold tabular-nums text-zinc-100">
-                  {item.value}
+                  {formatCompactNumber(Number(item.value ?? 0))}
                 </span>
               </div>
             );
@@ -101,14 +113,18 @@ export function BotTimelineChart({
   repoSummaries,
   fromMs,
   toMs,
+  exactTimeline,
+  samplingStrategy,
+  hasHiddenRepos = false,
   hoveredRepoFullName,
   onHoverRepo,
   onOpenRepoRadiography,
+  onOpenTokenModal,
 }: BotTimelineChartProps) {
   const [groupMode, setGroupMode] = useState<TimelineGroupMode>('repo');
 
-  const topRepoNames = useMemo(
-    () => repoSummaries.slice(0, 8).map((r) => r.repoShortName),
+  const visibleShortSet = useMemo(
+    () => new Set(repoSummaries.map((r) => r.repoShortName)),
     [repoSummaries]
   );
 
@@ -125,60 +141,139 @@ export function BotTimelineChart({
     return match?.repoShortName ?? null;
   }, [hoveredRepoFullName, repoSummaries]);
 
-  const { buckets, granularityLabel } = useMemo(
-    () => buildBotTimeBuckets(events, fromMs, toMs, topRepoNames),
-    [events, fromMs, toMs, topRepoNames]
+  const useExactGraphQL = Boolean(exactTimeline && exactTimeline.buckets.length > 0);
+
+  const localTopRepoNames = useMemo(
+    () => repoSummaries.slice(0, 8).map((r) => r.repoShortName),
+    [repoSummaries]
   );
 
-  const chartData = useMemo(() => {
-    return buckets.map((b) => {
+  const localBucketed = useMemo(
+    () =>
+      useExactGraphQL
+        ? null
+        : buildBotTimeBuckets(events, fromMs, toMs, localTopRepoNames),
+    [useExactGraphQL, events, fromMs, toMs, localTopRepoNames]
+  );
+
+  const granularityLabel = useExactGraphQL
+    ? exactTimeline!.granularityLabel
+    : localBucketed?.granularityLabel ?? 'por tramo';
+
+  // Active series keys (respects unified repo hiding/soloing cleanly!)
+  const { chartData, seriesKeys } = useMemo(() => {
+    if (useExactGraphQL && exactTimeline) {
       if (groupMode === 'repo') {
+        const visibleExactTop = exactTimeline.topRepos.filter((shortName) =>
+          visibleShortSet.has(shortName)
+        );
+        const includeOthers = exactTimeline.hasOthers && !hasHiddenRepos;
+        const keys = includeOthers ? [...visibleExactTop, 'Otros'] : visibleExactTop;
+
+        const rows = exactTimeline.buckets.map((b) => {
+          const row: Record<string, string | number> = {
+            label: b.label,
+            fullRange: b.fullRange,
+            total: 0,
+          };
+          let sum = 0;
+          for (const repoKey of visibleExactTop) {
+            const v = b.repoCounts[repoKey] ?? 0;
+            row[repoKey] = v;
+            sum += v;
+          }
+          if (includeOthers) {
+            const ov = b.repoCounts['Otros'] ?? 0;
+            row['Otros'] = ov;
+            sum += ov;
+          }
+          row.total = sum;
+          return row;
+        });
+
+        return { chartData: rows, seriesKeys: keys };
+      }
+
+      // Exact GraphQL by action kind
+      const keys = [
+        BOT_ACTION_META.pr_created.label,
+        BOT_ACTION_META.pr_merged.label,
+        BOT_ACTION_META.issue_solved.label,
+        BOT_ACTION_META.issue_created.label,
+      ];
+      const rows = exactTimeline.buckets.map((b) => {
+        const total =
+          b.byKind.pr_created +
+          b.byKind.pr_merged +
+          b.byKind.issue_solved +
+          b.byKind.issue_created;
+        return {
+          label: b.label,
+          fullRange: b.fullRange,
+          total,
+          [BOT_ACTION_META.pr_created.label]: b.byKind.pr_created,
+          [BOT_ACTION_META.pr_merged.label]: b.byKind.pr_merged,
+          [BOT_ACTION_META.issue_solved.label]: b.byKind.issue_solved,
+          [BOT_ACTION_META.issue_created.label]: b.byKind.issue_created,
+        };
+      });
+      return { chartData: rows, seriesKeys: keys };
+    }
+
+    // Complete local/demo or REST bucketed path
+    const buckets = localBucketed?.buckets ?? [];
+    if (groupMode === 'repo') {
+      const hasOthers = repoSummaries.length > localTopRepoNames.length;
+      const keys = hasOthers ? [...localTopRepoNames, 'Otros'] : [...localTopRepoNames];
+      const topSet = new Set(localTopRepoNames);
+
+      const rows = buckets.map((b) => {
         const row: Record<string, string | number> = {
           label: b.label,
           fullRange: b.fullRange,
           total: b.total,
         };
         let others = 0;
-        const topSet = new Set(topRepoNames);
-        for (const repo of topRepoNames) {
+        for (const repo of localTopRepoNames) {
           row[repo] = b.counts[repo] ?? 0;
         }
         for (const [repoName, cnt] of Object.entries(b.counts)) {
           if (!topSet.has(repoName)) others += cnt;
         }
-        if (repoSummaries.length > topRepoNames.length) {
-          row['Otros'] = others;
-        }
+        if (hasOthers) row['Otros'] = others;
         return row;
-      }
-
-      return {
-        label: b.label,
-        fullRange: b.fullRange,
-        total: b.total,
-        [BOT_ACTION_META.pr_created.label]: b.byKind.pr_created,
-        [BOT_ACTION_META.pr_merged.label]: b.byKind.pr_merged,
-        [BOT_ACTION_META.issue_solved.label]: b.byKind.issue_solved,
-        [BOT_ACTION_META.issue_created.label]: b.byKind.issue_created,
-        [BOT_ACTION_META.triage_comment.label]: b.byKind.triage_comment,
-      };
-    });
-  }, [buckets, groupMode, topRepoNames, repoSummaries.length]);
-
-  const seriesKeys = useMemo(() => {
-    if (groupMode === 'repo') {
-      const list = [...topRepoNames];
-      if (repoSummaries.length > topRepoNames.length) list.push('Otros');
-      return list;
+      });
+      return { chartData: rows, seriesKeys: keys };
     }
-    return [
+
+    const keys = [
       BOT_ACTION_META.pr_created.label,
       BOT_ACTION_META.pr_merged.label,
       BOT_ACTION_META.issue_solved.label,
       BOT_ACTION_META.issue_created.label,
       BOT_ACTION_META.triage_comment.label,
     ];
-  }, [groupMode, topRepoNames, repoSummaries.length]);
+    const rows = buckets.map((b) => ({
+      label: b.label,
+      fullRange: b.fullRange,
+      total: b.total,
+      [BOT_ACTION_META.pr_created.label]: b.byKind.pr_created,
+      [BOT_ACTION_META.pr_merged.label]: b.byKind.pr_merged,
+      [BOT_ACTION_META.issue_solved.label]: b.byKind.issue_solved,
+      [BOT_ACTION_META.issue_created.label]: b.byKind.issue_created,
+      [BOT_ACTION_META.triage_comment.label]: b.byKind.triage_comment,
+    }));
+    return { chartData: rows, seriesKeys: keys };
+  }, [
+    useExactGraphQL,
+    exactTimeline,
+    groupMode,
+    visibleShortSet,
+    hasHiddenRepos,
+    localBucketed,
+    repoSummaries.length,
+    localTopRepoNames,
+  ]);
 
   const kindColorByLabel = useMemo(
     () =>
@@ -192,7 +287,7 @@ export function BotTimelineChart({
     []
   );
 
-  if (events.length === 0) {
+  if (events.length === 0 && !useExactGraphQL) {
     return (
       <div className="mt-4 rounded-xl border border-dashed border-zinc-800 bg-zinc-950/60 px-6 py-12 text-center text-xs text-zinc-400">
         No hay actividad para graficar en el rango seleccionado.
@@ -202,11 +297,47 @@ export function BotTimelineChart({
 
   return (
     <div className="mt-4 space-y-5">
+      {/* Warning banner ONLY when running unauthenticated REST on a truncated high-volume window */}
+      {samplingStrategy === 'recent_only' && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-500/35 bg-amber-500/10 px-4 py-3 text-xs text-amber-200">
+          <div className="flex items-start gap-2">
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
+            <span>
+              <strong>Muestra parcial sin token (REST):</strong> GitHub devuelve solo los 100
+              items más recientes por consulta, por lo que los días anteriores pueden aparecer
+              vacíos en bots muy activos. Conecta un GitHub Token para activar conteos exactos por
+              tramo vía GraphQL.
+            </span>
+          </div>
+          {onOpenTokenModal && (
+            <button
+              type="button"
+              onClick={onOpenTokenModal}
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-amber-500/20 px-3 py-1.5 text-[11px] font-semibold text-amber-100 hover:bg-amber-500/30"
+            >
+              <KeyRound className="h-3.5 w-3.5" />
+              Añadir Token
+            </button>
+          )}
+        </div>
+      )}
+
       {/* Chart Header + Group Switcher */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="text-xs text-zinc-400">
-          Distribución temporal adaptada al rango seleccionado (
-          <span className="font-mono text-zinc-200">{granularityLabel}</span>)
+        <div className="flex flex-wrap items-center gap-2 text-xs text-zinc-400">
+          <span>
+            {useExactGraphQL && groupMode === 'repo'
+              ? 'PRs + issues creados exactos por repositorio'
+              : 'Distribución temporal adaptada al rango'}{' '}
+            (<span className="font-mono text-zinc-200">{granularityLabel}</span>)
+          </span>
+
+          {useExactGraphQL && (
+            <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 font-mono text-[10px] text-emerald-300">
+              <CheckCircle2 className="h-3 w-3" />
+              Conteo exacto GraphQL (sin truncamiento)
+            </span>
+          )}
         </div>
 
         <div className="inline-flex items-center rounded-lg border border-zinc-800 bg-zinc-950/80 p-0.5 text-[11px]">
@@ -238,7 +369,7 @@ export function BotTimelineChart({
       {/* Stacked Bar Timeline Chart */}
       <div className="h-[290px] w-full rounded-xl border border-zinc-800/80 bg-[#0b0b0f] p-3">
         <ResponsiveContainer width="100%" height="100%">
-          <BarChart data={chartData} margin={{ top: 10, right: 12, left: -16, bottom: 2 }}>
+          <BarChart data={chartData} margin={{ top: 10, right: 12, left: -10, bottom: 2 }}>
             <CartesianGrid strokeDasharray="3 3" stroke="#27272a" vertical={false} />
             <XAxis
               dataKey="label"
@@ -246,10 +377,11 @@ export function BotTimelineChart({
               axisLine={{ stroke: '#27272a' }}
               tickLine={false}
               interval="preserveStartEnd"
-              minTickGap={20}
+              minTickGap={18}
             />
             <YAxis
               allowDecimals={false}
+              tickFormatter={(v) => formatCompactNumber(Number(v))}
               tick={{ fill: '#a1a1aa', fontSize: 10, fontFamily: 'JetBrains Mono, monospace' }}
               axisLine={false}
               tickLine={false}
@@ -261,6 +393,7 @@ export function BotTimelineChart({
                   mode={groupMode}
                   colorMap={colorMap}
                   highlightedName={groupMode === 'repo' ? hoveredShortName : null}
+                  unitLabel={useExactGraphQL && groupMode === 'repo' ? 'creados' : 'acc.'}
                 />
               }
             />

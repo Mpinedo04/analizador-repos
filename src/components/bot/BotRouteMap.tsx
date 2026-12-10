@@ -26,6 +26,7 @@ interface BotRouteMapProps {
   botHandle: string;
   events: BotActivityEvent[];
   repoSummaries: BotRepoSummary[];
+  samplingStrategy?: 'complete' | 'stratified' | 'recent_only';
   hoveredRepoFullName: string | null;
   onHoverRepo: (repoFullName: string | null) => void;
   onToggleRepo: (repoFullName: string) => void;
@@ -41,6 +42,7 @@ export function BotRouteMap({
   botHandle,
   events,
   repoSummaries,
+  samplingStrategy,
   hoveredRepoFullName,
   onHoverRepo,
   onToggleRepo,
@@ -125,9 +127,19 @@ export function BotRouteMap({
   }, [isPlaying, maxIdx, speed]);
 
   const stations = useMemo(
-    () => layoutRepoStations(repoSummaries, SVG_W, SVG_H),
+    () => layoutRepoStations(repoSummaries.slice(0, 10), SVG_W, SVG_H),
     [repoSummaries]
   );
+
+  // Per-repo total inside `filteredEvents` so station progress rings always reach 100% cleanly
+  const sampledTotalByRepo = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const ev of filteredEvents) {
+      const k = ev.repoFullName.toLowerCase();
+      map.set(k, (map.get(k) ?? 0) + 1);
+    }
+    return map;
+  }, [filteredEvents]);
 
   const stationMap = useMemo(
     () => new Map(stations.map((s) => [s.repoFullName.toLowerCase(), s])),
@@ -555,9 +567,10 @@ export function BotRouteMap({
             const visited = liveCount.total > 0;
             const r = node.baseRadius + (isHovered ? 3.5 : isActiveHere ? 2 : 0);
 
-            // Progress ring around station showing share of its actions completed so far
+            // Progress ring around station showing share of its animated events completed so far
+            const sampledForStation = sampledTotalByRepo.get(key) ?? 0;
             const fillRatio =
-              node.totalActions > 0 ? Math.min(1, liveCount.total / node.totalActions) : 0;
+              sampledForStation > 0 ? Math.min(1, liveCount.total / sampledForStation) : 0;
             const ringR = r + 5;
             const circumference = 2 * Math.PI * ringR;
             const dashOffset = circumference * (1 - fillRatio);
@@ -850,6 +863,12 @@ export function BotRouteMap({
       </div>
 
       {/* Top Repo-to-Repo Transition Corridors */}
+      {samplingStrategy === 'stratified' && (
+        <div className="rounded-lg border border-indigo-500/25 bg-indigo-500/[0.06] px-3 py-2 text-[11px] text-indigo-200">
+          Ventana de muy alto volumen: el mapa anima una <strong>muestra estratificada de {filteredEvents.length} eventos</strong> repartidos de forma equilibrada por todos los tramos del rango (de inicio a fin), mientras que los KPIs, la barra superior y la gráfica temporal muestran <strong>conteos 100% exactos</strong> vía GraphQL.
+        </div>
+      )}
+
       {routes.length > 0 && (
         <div className="flex flex-wrap items-center gap-2 text-[11px]">
           <span className="font-medium text-zinc-500">Saltos más frecuentes:</span>

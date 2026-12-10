@@ -1,11 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import {
+  buildBotBucketGrid,
   buildBotTimeBuckets,
   buildDemoBotMonitorReport,
   computeBotAnimationState,
   computeBotRepoSummaries,
   computeBotTransitions,
   extractLinkedIssueNumbersFromBody,
+  hydrateExactRepoSummaries,
   layoutRepoStations,
   parseBotHandle,
   parseScopeInput,
@@ -134,5 +136,56 @@ describe('botMonitor utilities', () => {
       firstHop.fromEventIndex + 0.5
     );
     expect(midSnap.isInTransit).toBe(true);
+  });
+
+  it('aligns multi-day ranges cleanly to calendar days and hydrates exact repo shares to 100%', () => {
+    const fromMs = new Date(2026, 11, 3, 11, 30, 0).getTime();
+    const toMs = new Date(2026, 11, 10, 11, 30, 0).getTime();
+    const { specs, granularityLabel } = buildBotBucketGrid(fromMs, toMs);
+
+    expect(granularityLabel).toBe('por día');
+    expect(specs.length).toBe(8); // Dec 3, 4, 5, 6, 7, 8, 9, 10
+    expect(specs[0].startMs).toBe(fromMs);
+    expect(specs[specs.length - 1].endMs).toBe(toMs);
+    for (let i = 1; i < specs.length; i += 1) {
+      expect(specs[i].startMs).toBeGreaterThan(specs[i - 1].endMs);
+    }
+
+    const hydrated = hydrateExactRepoSummaries([
+      {
+        repoFullName: 'storytold/photocraft',
+        repoShortName: 'photocraft',
+        repoUrl: 'https://github.com/storytold/photocraft',
+        prsCreated: 1200,
+        prsMerged: 980,
+        issuesSolved: 400,
+        issuesCreated: 20,
+        triageActions: 0,
+        totalActions: 2600,
+        additions: 0,
+        deletions: 0,
+        firstSeenMs: fromMs,
+        lastSeenMs: toMs,
+      },
+      {
+        repoFullName: 'storytold/autocraft',
+        repoShortName: 'autocraft',
+        repoUrl: 'https://github.com/storytold/autocraft',
+        prsCreated: 600,
+        prsMerged: 500,
+        issuesSolved: 200,
+        issuesCreated: 100,
+        triageActions: 0,
+        totalActions: 1400,
+        additions: 0,
+        deletions: 0,
+        firstSeenMs: fromMs,
+        lastSeenMs: toMs,
+      },
+    ]);
+
+    expect(hydrated[0].repoShortName).toBe('photocraft');
+    expect(hydrated[0].sharePct).toBe(65);
+    expect(hydrated[1].sharePct).toBe(35);
   });
 });

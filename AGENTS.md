@@ -9,7 +9,7 @@
 - **UI Language & Theme:** All user-facing copy, tooltips, and labels are in **Spanish**. Dark theme (`#09090b` page, `#111114` cards, `#27272a` borders, `JetBrains Mono` for metrics).
 - **Commands:**
   - `npm run dev` — Vite dev server (default `http://localhost:5173`)
-  - `npm test` — Vitest unit test suite (`vitest run`, 5 files / 26 tests)
+  - `npm test` — Vitest unit test suite (`vitest run`, 5 files / 27 tests)
   - `npm run build` — TypeScript check + production bundle (`tsc -b && vite build`)
 
 ---
@@ -40,8 +40,8 @@
 | `src/utils/historyBuilder.test.ts` | 6 unit tests covering timeline reconstruction & conservation buckets. |
 | `src/utils/portfolioAttention.ts` | Portfolio attention & Radar math: `computePortfolioAttention`, `classifyAttentionQuadrant`, `computeDynamicMotionThreshold`, `interpolateMotionFrame`, `buildDemoAttentionTimeline`, `buildDemoMotionBundle`, `buildDemoDevelopersBundle`, `aggregateAndSortDevelopers`. |
 | `src/utils/portfolioAttention.test.ts` | 5 unit tests covering quadrants, 6-week flow, 2D motion interpolation, and developer range/sorting. |
-| `src/utils/botMonitor.ts` | Bot Monitor analytics & route animation math: `parseBotHandle` (`app/<slug>` + GraphQL/REST login normalization), `parseScopeInput`, `extractLinkedIssueNumbersFromBody`, `computeBotRepoSummaries`, `computeBotTransitions`, `buildBotTimeBuckets` (adaptive custom-range buckets), `layoutRepoStations`, `computeBotAnimationState`, `buildDemoBotMonitorReport`. |
-| `src/utils/botMonitor.test.ts` | 5 unit tests covering bot identity parsing, scope parsing, PR closing refs, custom-range demo & bucketing, and Bézier animation snapshots. |
+| `src/utils/botMonitor.ts` | Bot Monitor analytics & route animation math: `parseBotHandle` (`app/<slug>` + GraphQL/REST login normalization), `parseScopeInput`, `extractLinkedIssueNumbersFromBody`, `computeBotRepoSummaries`, `hydrateExactRepoSummaries`, `computeBotTransitions`, `buildBotBucketGrid` (calendar-day aligned grid), `buildBotTimeBuckets`, `layoutRepoStations`, `computeBotAnimationState`, `buildDemoBotMonitorReport`. |
+| `src/utils/botMonitor.test.ts` | 6 unit tests covering bot identity parsing, scope parsing, PR closing refs, custom-range demo & bucketing, calendar-day alignment/exact repo hydration, and Bézier animation snapshots. |
 | `src/utils/format.ts` | `formatCompactNumber`, `getISODateDaysAgo`, `parseRepoInput`, relative date helpers. |
 
 ### UI Components (`src/components/`)

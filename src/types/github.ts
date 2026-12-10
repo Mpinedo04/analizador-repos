@@ -383,6 +383,48 @@ export interface BotMonitorTotals {
   deletions: number;
 }
 
+export interface BotExactRepoSummary {
+  repoFullName: string;
+  repoShortName: string;
+  repoUrl: string;
+  prsCreated: number;
+  prsMerged: number;
+  issuesSolved: number;
+  issuesCreated: number;
+  triageActions: number;
+  totalActions: number;
+  additions: number;
+  deletions: number;
+  firstSeenMs: number;
+  lastSeenMs: number;
+}
+
+export interface BotExactTimeBucket {
+  startMs: number;
+  endMs: number;
+  label: string;
+  fullRange: string;
+  /** Exact total items created by bot in bucket (prsCreated + issuesCreated) */
+  exactCreatedTotal: number;
+  /** Exact counts by repo short name (top repos + optional 'Otros') */
+  repoCounts: Record<string, number>;
+  /** Exact counts by action kind */
+  byKind: {
+    pr_created: number;
+    pr_merged: number;
+    issue_solved: number;
+    issue_created: number;
+    triage_comment: number;
+  };
+}
+
+export interface BotExactTimeline {
+  granularityLabel: string;
+  topRepos: string[];
+  hasOthers: boolean;
+  buckets: BotExactTimeBucket[];
+}
+
 export interface BotMonitorReport {
   botHandle: string;
   resolvedQueryAuthor: string;
@@ -394,7 +436,12 @@ export interface BotMonitorReport {
   graphqlCost: number;
   isDemo: boolean;
   truncated: boolean;
+  samplingStrategy?: 'complete' | 'stratified' | 'recent_only';
   totals: BotMonitorTotals;
   events: BotActivityEvent[];
   activeOpenPrs: BotActiveWorkItem[];
+  /** Present in GraphQL high-volume windows so ribbon/table/KPIs stay 100% exact without truncation */
+  exactRepoSummaries?: BotExactRepoSummary[];
+  /** Present in GraphQL reports so timeline bars reflect 100% exact GitHub counts per bucket */
+  exactTimeline?: BotExactTimeline;
 }

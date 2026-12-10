@@ -18,7 +18,7 @@ const HISTORY_CACHE_PREFIX = 'repopulse_history_cache_v2:';
 const GQL_HISTORY_CACHE_PREFIX = 'repopulse_gql_history_v1:';
 const MOTION_CACHE_PREFIX = 'repopulse_motion_v1:';
 const DEV_RANGE_CACHE_PREFIX = 'repopulse_devs_v1:';
-const BOT_MONITOR_CACHE_PREFIX = 'repopulse_bot_v1:';
+const BOT_MONITOR_CACHE_PREFIX = 'repopulse_bot_v2:';
 const WATCHLISTS_KEY = 'repopulse_watchlists_v1';
 const RECENT_REPOS_KEY = 'repopulse_recent_repos_v1';
 

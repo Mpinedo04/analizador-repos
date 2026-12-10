@@ -34,6 +34,7 @@ import {
   formatEventDateTime,
   fromDateTimeLocalValue,
   getPresetWindowMs,
+  hydrateExactRepoSummaries,
   toDateTimeLocalValue,
 } from '../../utils/botMonitor';
 import { formatCompactNumber, formatRelativeDate } from '../../utils/format';
@@ -243,11 +244,14 @@ export function BotMonitorView({
     void executeLiveMonitor(botInput, scopeInput, win.fromMs, win.toMs, true);
   };
 
-  // Full repo summaries (preserves stable repo colors when hiding/soloing repos)
-  const fullRepoSummaries = useMemo(
-    () => (report ? computeBotRepoSummaries(report.events) : []),
-    [report]
-  );
+  // Full repo summaries: prefer exact GraphQL per-repo counts when present (zero truncation!)
+  const fullRepoSummaries = useMemo(() => {
+    if (!report) return [];
+    if (report.exactRepoSummaries && report.exactRepoSummaries.length > 0) {
+      return hydrateExactRepoSummaries(report.exactRepoSummaries);
+    }
+    return computeBotRepoSummaries(report.events);
+  }, [report]);
 
   const stableColorMap = useMemo(
     () => new Map(fullRepoSummaries.map((r) => [r.repoFullName.toLowerCase(), r.color])),
@@ -295,10 +299,18 @@ export function BotMonitorView({
     return report.events.filter((ev) => visibleRepos.has(ev.repoFullName.toLowerCase()));
   }, [report, visibleRepos]);
 
-  const activeRepoSummaries = useMemo(
-    () => computeBotRepoSummaries(visibleEvents, stableColorMap),
-    [visibleEvents, stableColorMap]
-  );
+  const activeRepoSummaries = useMemo(() => {
+    if (report?.exactRepoSummaries && report.exactRepoSummaries.length > 0) {
+      const filteredExact =
+        visibleRepos.size === 0
+          ? report.exactRepoSummaries
+          : report.exactRepoSummaries.filter((r) =>
+              visibleRepos.has(r.repoFullName.toLowerCase())
+            );
+      return hydrateExactRepoSummaries(filteredExact, stableColorMap);
+    }
+    return computeBotRepoSummaries(visibleEvents, stableColorMap);
+  }, [report, visibleRepos, visibleEvents, stableColorMap]);
 
   const activeRepoSummaryMap = useMemo(
     () => new Map(activeRepoSummaries.map((r) => [r.repoFullName.toLowerCase(), r])),
@@ -323,8 +335,25 @@ export function BotMonitorView({
     if (!report) return null;
     if (hiddenRepoCount === 0) return report.totals;
 
-    const prsCreatedEvs = visibleEvents.filter((e) => e.kind === 'pr_created');
     const { hops } = computeBotTransitions(visibleEvents);
+    if (report.exactRepoSummaries && report.exactRepoSummaries.length > 0) {
+      return {
+        prsCreated: activeRepoSummaries.reduce((acc, r) => acc + r.prsCreated, 0),
+        prsMerged: activeRepoSummaries.reduce((acc, r) => acc + r.prsMerged, 0),
+        prsOpenInRange: visibleEvents.filter(
+          (e) => e.kind === 'pr_created' && e.state === 'OPEN'
+        ).length,
+        issuesSolved: activeRepoSummaries.reduce((acc, r) => acc + r.issuesSolved, 0),
+        issuesCreated: activeRepoSummaries.reduce((acc, r) => acc + r.issuesCreated, 0),
+        triageActions: activeRepoSummaries.reduce((acc, r) => acc + r.triageActions, 0),
+        reposVisited: activeRepoSummaries.length,
+        repoSwitches: hops.length,
+        additions: activeRepoSummaries.reduce((acc, r) => acc + r.additions, 0),
+        deletions: activeRepoSummaries.reduce((acc, r) => acc + r.deletions, 0),
+      };
+    }
+
+    const prsCreatedEvs = visibleEvents.filter((e) => e.kind === 'pr_created');
     return {
       prsCreated: prsCreatedEvs.length,
       prsMerged: visibleEvents.filter((e) => e.kind === 'pr_merged').length,
@@ -338,6 +367,11 @@ export function BotMonitorView({
       deletions: activeRepoSummaries.reduce((acc, r) => acc + r.deletions, 0),
     };
   }, [report, hiddenRepoCount, visibleEvents, activeRepoSummaries]);
+
+  const ribbonTotalActions = useMemo(
+    () => activeRepoSummaries.reduce((acc, r) => acc + r.totalActions, 0),
+    [activeRepoSummaries]
+  );
 
   const latestEvent = visibleEvents.length > 0 ? visibleEvents[visibleEvents.length - 1] : null;
   const hoveredKey = hoveredRepoFullName ? hoveredRepoFullName.toLowerCase() : null;
@@ -694,14 +728,21 @@ export function BotMonitorView({
                 </span>
               )}
 
-              {report.truncated && (
+              {report.exactTimeline ? (
                 <span
-                  title="El bot superó la muestra máxima por stream en este rango; reduce la ventana para ver el 100% de los eventos individuales."
+                  title="Los totales por día y por repositorio provienen de conteos exactos de GitHub GraphQL (sin truncamiento), y la ruta animada usa una muestra estratificada de todo el rango."
+                  className="rounded-full border border-cyan-500/35 bg-cyan-500/10 px-2 py-0.5 text-[10px] text-cyan-200"
+                >
+                  Conteos exactos · ruta estratificada ({report.events.length} muestras)
+                </span>
+              ) : report.truncated ? (
+                <span
+                  title="Sin token, GitHub REST devuelve como máximo los 100 items más recientes por consulta."
                   className="rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[10px] text-amber-200"
                 >
                   Muestra parcial (ventana muy activa)
                 </span>
-              )}
+              ) : null}
             </div>
 
             <div className="flex items-center gap-2">
@@ -947,8 +988,9 @@ export function BotMonitorView({
                 <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-zinc-400">
                   <div className="flex flex-wrap items-center gap-2">
                     <span>
-                      Reparto de actividad del bot por repositorio ({visibleEvents.length}{' '}
-                      {visibleEvents.length === 1 ? 'acción' : 'acciones'}
+                      Reparto de actividad del bot por repositorio ({formatCompactNumber(ribbonTotalActions)}{' '}
+                      {ribbonTotalActions === 1 ? 'acción' : 'acciones'}
+                      {report.exactRepoSummaries ? ' exactas' : ''}
                       {hiddenRepoCount > 0
                         ? ` · ${hiddenRepoCount} ${hiddenRepoCount === 1 ? 'repo oculto' : 'repos ocultos'}`
                         : ''}
@@ -1061,7 +1103,7 @@ export function BotMonitorView({
                                 {activeRepo.sharePct.toFixed(0)}%
                               </span>
                               <span className="font-mono text-[10px] text-zinc-500">
-                                ({activeRepo.totalActions})
+                                ({formatCompactNumber(activeRepo.totalActions)})
                               </span>
                             </>
                           ) : (
@@ -1128,6 +1170,7 @@ export function BotMonitorView({
                   botHandle={report.botHandle}
                   events={visibleEvents}
                   repoSummaries={activeRepoSummaries}
+                  samplingStrategy={report.samplingStrategy}
                   hoveredRepoFullName={hoveredRepoFullName}
                   onHoverRepo={setHoveredRepoFullName}
                   onToggleRepo={toggleRepoVisibility}
@@ -1141,9 +1184,13 @@ export function BotMonitorView({
                   repoSummaries={activeRepoSummaries}
                   fromMs={report.fromMs}
                   toMs={report.toMs}
+                  exactTimeline={report.exactTimeline}
+                  samplingStrategy={report.samplingStrategy}
+                  hasHiddenRepos={hiddenRepoCount > 0}
                   hoveredRepoFullName={hoveredRepoFullName}
                   onHoverRepo={setHoveredRepoFullName}
                   onOpenRepoRadiography={onOpenRepoRadiography}
+                  onOpenTokenModal={onOpenTokenModal}
                 />
               )}
 

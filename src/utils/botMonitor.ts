@@ -2,6 +2,7 @@ import type {
   BotActionKind,
   BotActiveWorkItem,
   BotActivityEvent,
+  BotExactRepoSummary,
   BotLinkedIssue,
   BotMonitorReport,
   BotRangePreset,
@@ -269,6 +270,31 @@ export function computeBotRepoSummaries(
   }));
 }
 
+/**
+ * Hydrates exact GraphQL per-repo totals into `BotRepoSummary[]` with stable colors and
+ * recalculated share percentages (used both for full view and when filtering/hiding repos).
+ */
+export function hydrateExactRepoSummaries(
+  exactRepos: BotExactRepoSummary[],
+  stableColorMap?: Map<string, string>
+): BotRepoSummary[] {
+  const sorted = [...exactRepos].sort((a, b) => {
+    if (b.totalActions !== a.totalActions) return b.totalActions - a.totalActions;
+    return b.lastSeenMs - a.lastSeenMs;
+  });
+  const totalAll = Math.max(
+    1,
+    sorted.reduce((sum, r) => sum + r.totalActions, 0)
+  );
+  return sorted.map((item, idx) => ({
+    ...item,
+    color:
+      stableColorMap?.get(item.repoFullName.toLowerCase()) ??
+      BOT_REPO_PALETTE[idx % BOT_REPO_PALETTE.length],
+    sharePct: Math.round((item.totalActions / totalAll) * 1000) / 10,
+  }));
+}
+
 export interface BotHopSegment {
   hopIndex: number;
   fromEventIndex: number;
@@ -376,16 +402,113 @@ function formatShortDay(ms: number): string {
   });
 }
 
-function formatDayHour(ms: number): string {
-  const d = new Date(ms);
-  const day = d.toLocaleDateString('es-ES', { day: 'numeric', month: 'short' });
-  const hr = String(d.getHours()).padStart(2, '0');
-  return `${day} ${hr}h`;
+export interface BotBucketSpec {
+  startMs: number;
+  endMs: number;
+  label: string;
+  fullRange: string;
+}
+
+/**
+ * Builds the canonical adaptive time-bucket grid shared by both exact GraphQL bucket queries
+ * and local event aggregation. Multi-day ranges (2–16 days) snap cleanly to local calendar
+ * midnights so bars labeled e.g. `9 dic` and `10 dic` correspond to exact calendar days.
+ */
+export function buildBotBucketGrid(
+  fromMs: number,
+  toMs: number
+): { specs: BotBucketSpec[]; granularityLabel: string } {
+  const safeFrom = Math.min(fromMs, toMs - 60_000);
+  const safeTo = Math.max(toMs, safeFrom + 60_000);
+  const spanMs = safeTo - safeFrom;
+
+  // Calendar-day aligned buckets for 2..16 day windows (e.g. 3d, 7d, 14d, custom multi-day)
+  if (spanMs > 36 * HOUR_MS && spanMs <= 16 * DAY_MS) {
+    const specs: BotBucketSpec[] = [];
+    let cursor = safeFrom;
+
+    while (cursor < safeTo) {
+      const d = new Date(cursor);
+      const nextMidnight = new Date(
+        d.getFullYear(),
+        d.getMonth(),
+        d.getDate() + 1,
+        0,
+        0,
+        0,
+        0
+      ).getTime();
+      const bucketEnd = Math.min(safeTo, nextMidnight - 1000);
+      const safeEnd = Math.max(cursor, bucketEnd);
+      const dayLabel = formatShortDay(cursor);
+      const isPartialStart = cursor === safeFrom && (d.getHours() !== 0 || d.getMinutes() !== 0);
+      const isPartialEnd = safeEnd === safeTo && nextMidnight - 1000 > safeTo;
+      const fullRange =
+        isPartialStart || isPartialEnd
+          ? `${dayLabel} (${formatShortTime(cursor)} – ${formatShortTime(safeEnd)})`
+          : `${dayLabel} (día completo)`;
+
+      specs.push({
+        startMs: cursor,
+        endMs: safeEnd,
+        label: dayLabel,
+        fullRange,
+      });
+
+      if (nextMidnight > safeTo) break;
+      cursor = nextMidnight;
+    }
+
+    return { specs, granularityLabel: 'por día' };
+  }
+
+  let bucketCount: number;
+  let mode: 'time' | 'day' | 'week';
+  let granularityLabel: string;
+
+  if (spanMs <= 8 * HOUR_MS) {
+    bucketCount = Math.max(6, Math.min(12, Math.ceil(spanMs / (30 * 60 * 1000))));
+    mode = 'time';
+    granularityLabel = 'tramos de 30–45 min';
+  } else if (spanMs <= 36 * HOUR_MS) {
+    bucketCount = Math.max(8, Math.min(12, Math.ceil(spanMs / (2 * HOUR_MS))));
+    mode = 'time';
+    granularityLabel = 'tramos de 2–3 h';
+  } else if (spanMs <= 45 * DAY_MS) {
+    bucketCount = Math.max(10, Math.min(15, Math.ceil(spanMs / (3 * DAY_MS))));
+    mode = 'day';
+    granularityLabel = 'tramos de 2–3 días';
+  } else {
+    bucketCount = Math.max(10, Math.min(14, Math.ceil(spanMs / (7 * DAY_MS))));
+    mode = 'week';
+    granularityLabel = 'por semana';
+  }
+
+  const stepMs = spanMs / bucketCount;
+  const specs: BotBucketSpec[] = [];
+
+  for (let i = 0; i < bucketCount; i += 1) {
+    const startMs = Math.round(safeFrom + i * stepMs);
+    const endMs =
+      i === bucketCount - 1
+        ? safeTo
+        : Math.max(startMs, Math.round(safeFrom + (i + 1) * stepMs) - 1000);
+
+    const label = mode === 'time' ? formatShortTime(startMs) : formatShortDay(startMs);
+    const fullRange =
+      mode === 'time'
+        ? `${formatShortDay(startMs)} ${formatShortTime(startMs)} – ${formatShortTime(endMs)}`
+        : `${formatShortDay(startMs)} – ${formatShortDay(endMs)}`;
+
+    specs.push({ startMs, endMs, label, fullRange });
+  }
+
+  return { specs, granularityLabel };
 }
 
 /**
  * Adaptive timeline bucketing for arbitrary custom date/time windows.
- * Keeps between 8 and 28 readable buckets whether the user picks 3 hours or 90 days.
+ * Uses `buildBotBucketGrid` so local/demo charts align 1:1 with exact GraphQL bucket counts.
  */
 export function buildBotTimeBuckets(
   events: BotActivityEvent[],
@@ -393,71 +516,18 @@ export function buildBotTimeBuckets(
   toMs: number,
   repoShortNames: string[]
 ): { buckets: BotTimeBucket[]; granularityLabel: string } {
-  const safeFrom = Math.min(fromMs, toMs - 60_000);
-  const safeTo = Math.max(toMs, safeFrom + 60_000);
-  const spanMs = safeTo - safeFrom;
+  const { specs, granularityLabel } = buildBotBucketGrid(fromMs, toMs);
 
-  let bucketCount: number;
-  let mode: 'time' | 'day_hour' | 'day' | 'week';
-  let granularityLabel: string;
-
-  if (spanMs <= 8 * HOUR_MS) {
-    bucketCount = Math.max(6, Math.min(16, Math.ceil(spanMs / (30 * 60 * 1000))));
-    mode = 'time';
-    granularityLabel = 'tramos de 30 min';
-  } else if (spanMs <= 36 * HOUR_MS) {
-    bucketCount = Math.max(8, Math.min(24, Math.ceil(spanMs / HOUR_MS)));
-    mode = 'time';
-    granularityLabel = 'por hora';
-  } else if (spanMs <= 5 * DAY_MS) {
-    bucketCount = Math.max(8, Math.min(20, Math.ceil(spanMs / (6 * HOUR_MS))));
-    mode = 'day_hour';
-    granularityLabel = 'tramos de 6 h';
-  } else if (spanMs <= 31 * DAY_MS) {
-    bucketCount = Math.max(7, Math.min(31, Math.ceil(spanMs / DAY_MS)));
-    mode = 'day';
-    granularityLabel = 'por día';
-  } else if (spanMs <= 75 * DAY_MS) {
-    bucketCount = Math.max(10, Math.min(25, Math.ceil(spanMs / (3 * DAY_MS))));
-    mode = 'day';
-    granularityLabel = 'tramos de 3 días';
-  } else {
-    bucketCount = Math.max(10, Math.min(24, Math.ceil(spanMs / (7 * DAY_MS))));
-    mode = 'week';
-    granularityLabel = 'por semana';
-  }
-
-  const stepMs = spanMs / bucketCount;
-  const buckets: BotTimeBucket[] = [];
-
-  for (let i = 0; i < bucketCount; i += 1) {
-    const startMs = Math.round(safeFrom + i * stepMs);
-    const endMs = i === bucketCount - 1 ? safeTo : Math.round(safeFrom + (i + 1) * stepMs);
-
-    const label =
-      mode === 'time'
-        ? formatShortTime(startMs)
-        : mode === 'day_hour'
-          ? formatDayHour(startMs)
-          : formatShortDay(startMs);
-
-    const fullRange =
-      mode === 'time'
-        ? `${formatShortDay(startMs)} ${formatShortTime(startMs)} – ${formatShortTime(endMs)}`
-        : mode === 'day_hour'
-          ? `${formatDayHour(startMs)} – ${formatDayHour(endMs)}`
-          : `${formatShortDay(startMs)} – ${formatShortDay(endMs)}`;
-
+  const buckets: BotTimeBucket[] = specs.map((spec) => {
     const counts: Record<string, number> = {};
     for (const shortName of repoShortNames) {
       counts[shortName] = 0;
     }
-
-    buckets.push({
-      startMs,
-      endMs,
-      label,
-      fullRange,
+    return {
+      startMs: spec.startMs,
+      endMs: spec.endMs,
+      label: spec.label,
+      fullRange: spec.fullRange,
       total: 0,
       counts,
       byKind: {
@@ -467,14 +537,22 @@ export function buildBotTimeBuckets(
         issue_created: 0,
         triage_comment: 0,
       },
-    });
-  }
+    };
+  });
+
+  const safeFrom = specs[0]?.startMs ?? fromMs;
+  const safeTo = specs[specs.length - 1]?.endMs ?? toMs;
 
   for (const ev of events) {
     if (ev.timestamp < safeFrom || ev.timestamp > safeTo) continue;
-    const rawIdx = Math.floor((ev.timestamp - safeFrom) / stepMs);
-    const idx = Math.min(bucketCount - 1, Math.max(0, rawIdx));
-    const bucket = buckets[idx];
+    let targetIdx = buckets.length - 1;
+    for (let i = 0; i < buckets.length; i += 1) {
+      if (ev.timestamp <= buckets[i].endMs || i === buckets.length - 1) {
+        targetIdx = i;
+        break;
+      }
+    }
+    const bucket = buckets[targetIdx];
     bucket.total += 1;
     bucket.counts[ev.repoShortName] = (bucket.counts[ev.repoShortName] ?? 0) + 1;
     bucket.byKind[ev.kind] += 1;
