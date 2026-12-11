@@ -5,6 +5,7 @@ import type {
   BotActiveWorkItem,
   BotActivityEvent,
   BotActivityLabel,
+  BotBacklogSanitationReport,
   BotExactRepoSummary,
   BotExactTimeBucket,
   BotExactTimeline,
@@ -29,6 +30,9 @@ import type {
   RepoMetadata,
   RepoMotionTrajectory,
   RepoRelease,
+  SanitationRepoEntry,
+  SanitationSubsetBuckets,
+  SanitationTimeBucket,
   TimeRangeKey,
 } from '../types/github';
 import {
@@ -39,6 +43,12 @@ import {
   parseBotHandle,
   parseScopeInput,
 } from '../utils/botMonitor';
+import {
+  DEFAULT_BATCH_PATTERN,
+  buildBatchExclusionQualifier,
+  buildBatchInclusionQualifier,
+  buildSanitationBucketGrid,
+} from '../utils/botSanitation';
 import { getISODateDaysAgo } from '../utils/format';
 import { calculateHealthScore } from '../utils/healthScore';
 import { buildTimelineFromAggregatedBuckets } from '../utils/historyBuilder';
@@ -49,6 +59,8 @@ import {
   getCachedHistory,
   getCachedMotionBundle,
   getCachedRepo,
+  getCachedSanitationReport,
+  getCachedSanitationSubset,
   getStoredToken,
   setCachedAggregatedHistory,
   setCachedBotReport,
@@ -56,6 +68,8 @@ import {
   setCachedHistory,
   setCachedMotionBundle,
   setCachedRepo,
+  setCachedSanitationReport,
+  setCachedSanitationSubset,
 } from './storage';
 
 const API_BASE = 'https://api.github.com';
@@ -4168,4 +4182,697 @@ export async function fetchBotActivityReport(options: {
 
   setCachedBotReport(cacheKey, primaryRest.report);
   return primaryRest.report;
+}
+
+/**
+ * Fetches exact Backlog Sanitation analytics for an organization / repository family via
+ * batched GitHub GraphQL `search(..., type: ISSUE) { issueCount }` queries:
+ *  - Excludes merge-train noise (`NOT in:title "Integration batch"` or custom pattern) from all real PR metrics
+ *  - Tracks integration batch PRs separately as merge-train load
+ *  - Auto-detects two milestones: bot start (`sort:created-asc`) & merge-train start
+ *  - Builds exact time-series buckets (PRs created/merged/closed, Issues created/closed, batch PRs)
+ *  - Evaluates up to 12 top repos in the family (including stuck repos with NO bot coverage)
+ * Cached for 15 minutes in localStorage; zero calls to unauthenticated REST `/search/issues`.
+ */
+export async function fetchBotBacklogSanitation(options: {
+  botHandle: string;
+  scope?: string;
+  fromMs: number;
+  toMs: number;
+  batchPattern?: string;
+  knownRepos?: Array<{ repoFullName: string; repoShortName: string; repoUrl: string }>;
+  forceRefresh?: boolean;
+  signal?: AbortSignal;
+}): Promise<BotBacklogSanitationReport> {
+  const token = getStoredToken();
+  if (!token) {
+    throw new GitHubApiError(
+      '«Saneamiento del Backlog» requiere un GitHub Token para ejecutar consultas exactas por tramos en GraphQL sin saturar el límite REST (10 req/min).',
+      401,
+      'unknown'
+    );
+  }
+
+  const parsedBot = parseBotHandle(options.botHandle);
+  if (!parsedBot) {
+    throw new GitHubApiError(
+      'Introduce un bot o usuario de GitHub válido (ej. autocraft-bot[bot]).',
+      400,
+      'unknown'
+    );
+  }
+
+  const parsedScope = parseScopeInput(options.scope ?? '');
+  const batchPattern =
+    options.batchPattern !== undefined ? options.batchPattern.trim() : DEFAULT_BATCH_PATTERN;
+  const batchExcQ = buildBatchExclusionQualifier(batchPattern);
+  const batchIncQ = buildBatchInclusionQualifier(batchPattern);
+
+  const DAY_MS = 24 * 60 * 60 * 1000;
+  const safeFrom = Math.min(options.fromMs, options.toMs - 60_000);
+  const safeTo = Math.max(options.toMs, safeFrom + 60_000);
+  const fromISO = toGitHubSearchISO(safeFrom);
+  const toISO = toGitHubSearchISO(safeTo);
+
+  const fromTenMin = Math.floor(safeFrom / 600_000);
+  const toTenMin = Math.floor(safeTo / 600_000);
+  const cacheKey = `${parsedBot.slug.toLowerCase()}|${parsedScope.displayScope.toLowerCase()}|${batchPattern.toLowerCase()}|${fromTenMin}|${toTenMin}`;
+
+  if (!options.forceRefresh) {
+    const cached = getCachedSanitationReport(cacheKey);
+    if (cached) return cached;
+  }
+
+  const scopeQ = parsedScope.qualifier;
+  const isOrgScope = parsedScope.kind === 'org' && Boolean(parsedScope.displayScope);
+
+  // ==================== STEP 1: Milestones, Current Open Queues & Family Repo Discovery ====================
+  const qFirstBotPrimary = buildSearchString([
+    scopeQ,
+    `author:${parsedBot.primarySearchAuthor}`,
+    'sort:created-asc',
+  ]);
+  const qFirstBotFallback = buildSearchString([
+    scopeQ,
+    `author:${parsedBot.fallbackSearchAuthor}`,
+    'sort:created-asc',
+  ]);
+  const qOpenPrsReal = buildSearchString([scopeQ, 'is:pr', 'is:open', batchExcQ]);
+  const qOpenIssues = buildSearchString([scopeQ, 'is:issue', 'is:open']);
+
+  const varDecls: string[] = [
+    '$qFirstBotPrimary: String!',
+    '$qFirstBotFallback: String!',
+    '$qOpenPrsReal: String!',
+    '$qOpenIssues: String!',
+  ];
+  const step1Vars: Record<string, string> = {
+    qFirstBotPrimary,
+    qFirstBotFallback,
+    qOpenPrsReal,
+    qOpenIssues,
+  };
+
+  let batchFields = '';
+  if (batchIncQ) {
+    varDecls.push('$qFirstBatchPrimary: String!', '$qFirstBatchFallback: String!', '$qOpenBatches: String!');
+    step1Vars.qFirstBatchPrimary = buildSearchString([
+      scopeQ,
+      'is:pr',
+      `author:${parsedBot.primarySearchAuthor}`,
+      batchIncQ,
+      'sort:created-asc',
+    ]);
+    step1Vars.qFirstBatchFallback = buildSearchString([
+      scopeQ,
+      'is:pr',
+      `author:${parsedBot.fallbackSearchAuthor}`,
+      batchIncQ,
+      'sort:created-asc',
+    ]);
+    step1Vars.qOpenBatches = buildSearchString([scopeQ, 'is:pr', 'is:open', batchIncQ]);
+    batchFields = `
+      firstBatchPrimary: search(query: $qFirstBatchPrimary, type: ISSUE, first: 1) {
+        issueCount
+        nodes { ... on PullRequest { createdAt } }
+      }
+      firstBatchFallback: search(query: $qFirstBatchFallback, type: ISSUE, first: 1) {
+        issueCount
+        nodes { ... on PullRequest { createdAt } }
+      }
+      openBatchPrsNow: search(query: $qOpenBatches, type: ISSUE) { issueCount }
+    `;
+  }
+
+  let ownerReposField = '';
+  if (isOrgScope) {
+    varDecls.push('$ownerLogin: String!');
+    step1Vars.ownerLogin = parsedScope.displayScope;
+    ownerReposField = `
+      ownerRepos: repositoryOwner(login: $ownerLogin) {
+        repositories(first: 30, orderBy: { field: PUSHED_AT, direction: DESC }) {
+          nodes {
+            nameWithOwner
+            name
+            url
+            isArchived
+            issues(states: OPEN) { totalCount }
+            pullRequests(states: OPEN) { totalCount }
+          }
+        }
+      }
+    `;
+  }
+
+  const step1Query = `
+    query(${varDecls.join(', ')}) {
+      rateLimit { cost }
+      firstBotPrimary: search(query: $qFirstBotPrimary, type: ISSUE, first: 1) {
+        issueCount
+        nodes {
+          ... on PullRequest { createdAt }
+          ... on Issue { createdAt }
+        }
+      }
+      firstBotFallback: search(query: $qFirstBotFallback, type: ISSUE, first: 1) {
+        issueCount
+        nodes {
+          ... on PullRequest { createdAt }
+          ... on Issue { createdAt }
+        }
+      }
+      openPrsRealNow: search(query: $qOpenPrsReal, type: ISSUE) { issueCount }
+      openIssuesNow: search(query: $qOpenIssues, type: ISSUE) { issueCount }
+      ${batchFields}
+      ${ownerReposField}
+    }
+  `;
+
+  const step1Resp = await fetch(`${API_BASE}/graphql`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${token}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ query: step1Query, variables: step1Vars }),
+    signal: options.signal,
+  });
+
+  if (step1Resp.status === 401) {
+    throw new GitHubApiError(
+      'Tu GitHub Token no es válido o ha caducado (HTTP 401).',
+      401,
+      'unknown'
+    );
+  }
+  if (step1Resp.status === 403 || step1Resp.status === 429) {
+    const resetRaw = step1Resp.headers.get('x-ratelimit-reset');
+    throw new GitHubApiError(
+      'Se alcanzó el límite de peticiones de GitHub GraphQL.',
+      step1Resp.status,
+      'rate_limit',
+      resetRaw ? Number(resetRaw) * 1000 : null,
+      'core'
+    );
+  }
+  if (!step1Resp.ok) {
+    throw new GitHubApiError(
+      `Error consultando Saneamiento del Backlog en GitHub GraphQL (HTTP ${step1Resp.status}).`,
+      step1Resp.status,
+      'unknown'
+    );
+  }
+
+  interface FirstNodeConn {
+    issueCount?: number;
+    nodes?: Array<{ createdAt?: string } | null>;
+  }
+  interface OwnerRepoNode {
+    nameWithOwner?: string;
+    name?: string;
+    url?: string;
+    isArchived?: boolean;
+    issues?: { totalCount?: number } | null;
+    pullRequests?: { totalCount?: number } | null;
+  }
+
+  const step1Json = (await step1Resp.json()) as {
+    data?: {
+      rateLimit?: { cost?: number };
+      firstBotPrimary?: FirstNodeConn;
+      firstBotFallback?: FirstNodeConn;
+      firstBatchPrimary?: FirstNodeConn;
+      firstBatchFallback?: FirstNodeConn;
+      openPrsRealNow?: { issueCount?: number };
+      openIssuesNow?: { issueCount?: number };
+      openBatchPrsNow?: { issueCount?: number };
+      ownerRepos?: { repositories?: { nodes?: Array<OwnerRepoNode | null> } | null } | null;
+    };
+    errors?: Array<{ message?: string }>;
+  };
+
+  if (!step1Json.data && step1Json.errors?.length) {
+    throw new GitHubApiError(
+      step1Json.errors[0]?.message ?? 'Error al consultar Saneamiento del Backlog en GraphQL.',
+      422,
+      'unknown'
+    );
+  }
+
+  const d1 = step1Json.data ?? {};
+  let totalCost = Number(d1.rateLimit?.cost ?? 1);
+
+  const primaryBotCount = d1.firstBotPrimary?.issueCount ?? 0;
+  const fallbackBotCount = d1.firstBotFallback?.issueCount ?? 0;
+  const useFallbackAuthor = primaryBotCount === 0 && fallbackBotCount > 0;
+  const resolvedAuthor = useFallbackAuthor
+    ? parsedBot.fallbackSearchAuthor
+    : parsedBot.primarySearchAuthor;
+
+  const firstBotCreatedStr = (
+    useFallbackAuthor ? d1.firstBotFallback?.nodes?.[0] : d1.firstBotPrimary?.nodes?.[0]
+  )?.createdAt;
+  const botStartMs =
+    firstBotCreatedStr && Number.isFinite(Date.parse(firstBotCreatedStr))
+      ? Date.parse(firstBotCreatedStr)
+      : null;
+
+  const firstBatchCreatedStr = (
+    useFallbackAuthor ? d1.firstBatchFallback?.nodes?.[0] : d1.firstBatchPrimary?.nodes?.[0]
+  )?.createdAt;
+  const mergeTrainStartMs =
+    firstBatchCreatedStr && Number.isFinite(Date.parse(firstBatchCreatedStr))
+      ? Date.parse(firstBatchCreatedStr)
+      : null;
+
+  const openPrsRealNow = Number(d1.openPrsRealNow?.issueCount ?? 0);
+  const openIssuesNow = Number(d1.openIssuesNow?.issueCount ?? 0);
+  const openBatchPrsNow = Number(d1.openBatchPrsNow?.issueCount ?? 0);
+
+  // ==================== STEP 2: Exact Time-Series Buckets ====================
+  const { specs: bucketSpecs, granularityLabel } = buildSanitationBucketGrid(safeFrom, safeTo);
+  const bucketQueries: Record<string, string> = {};
+
+  bucketSpecs.forEach((b, i) => {
+    const bFrom = toGitHubSearchISO(b.startMs);
+    const bTo = toGitHubSearchISO(b.endMs);
+    bucketQueries[`b${i}_pc`] = buildSearchString([
+      scopeQ,
+      'is:pr',
+      batchExcQ,
+      `created:${bFrom}..${bTo}`,
+    ]);
+    bucketQueries[`b${i}_pm`] = buildSearchString([
+      scopeQ,
+      'is:pr',
+      'is:merged',
+      batchExcQ,
+      `merged:${bFrom}..${bTo}`,
+    ]);
+    bucketQueries[`b${i}_pcl`] = buildSearchString([
+      scopeQ,
+      'is:pr',
+      'is:closed',
+      batchExcQ,
+      `closed:${bFrom}..${bTo}`,
+    ]);
+    bucketQueries[`b${i}_ic`] = buildSearchString([
+      scopeQ,
+      'is:issue',
+      `created:${bFrom}..${bTo}`,
+    ]);
+    bucketQueries[`b${i}_icl`] = buildSearchString([
+      scopeQ,
+      'is:issue',
+      'is:closed',
+      `closed:${bFrom}..${bTo}`,
+    ]);
+    if (batchIncQ) {
+      bucketQueries[`b${i}_bp`] = buildSearchString([
+        scopeQ,
+        'is:pr',
+        batchIncQ,
+        `created:${bFrom}..${bTo}`,
+      ]);
+    }
+  });
+
+  const bucketRes = await runGraphQLSearchCounts(token, bucketQueries, options.signal);
+  totalCost += bucketRes.cost;
+  const bc = bucketRes.counts;
+
+  const buckets: SanitationTimeBucket[] = bucketSpecs.map((b, i) => {
+    const prsMerged = bc[`b${i}_pm`] ?? 0;
+    const prsClosed = Math.max(prsMerged, bc[`b${i}_pcl`] ?? 0);
+    return {
+      startMs: b.startMs,
+      endMs: b.endMs,
+      label: b.label,
+      fullRange: b.fullRange,
+      prsCreated: bc[`b${i}_pc`] ?? 0,
+      prsMerged,
+      prsClosed,
+      issuesCreated: bc[`b${i}_ic`] ?? 0,
+      issuesClosed: bc[`b${i}_icl`] ?? 0,
+      batchPrs: batchIncQ ? bc[`b${i}_bp`] ?? 0 : 0,
+    };
+  });
+
+  // ==================== STEP 3: Family Repo Sanitation Matrix (up to 12 top repos) ====================
+  interface CandidateRepoInfo {
+    repoFullName: string;
+    repoShortName: string;
+    repoUrl: string;
+    knownOpenIssues?: number;
+    priorityScore: number;
+  }
+
+  const candidateMap = new Map<string, CandidateRepoInfo>();
+
+  if (parsedScope.kind === 'repo' && parsedScope.displayScope) {
+    candidateMap.set(parsedScope.displayScope.toLowerCase(), {
+      repoFullName: parsedScope.displayScope,
+      repoShortName: repoShortFromFullName(parsedScope.displayScope),
+      repoUrl: `https://github.com/${parsedScope.displayScope}`,
+      knownOpenIssues: openIssuesNow,
+      priorityScore: 1_000_000,
+    });
+  }
+
+  for (const node of d1.ownerRepos?.repositories?.nodes ?? []) {
+    if (!node?.nameWithOwner || node.isArchived) continue;
+    const oIssues = Number(node.issues?.totalCount ?? 0);
+    const oPrs = Number(node.pullRequests?.totalCount ?? 0);
+    candidateMap.set(node.nameWithOwner.toLowerCase(), {
+      repoFullName: node.nameWithOwner,
+      repoShortName: node.name || repoShortFromFullName(node.nameWithOwner),
+      repoUrl: node.url || `https://github.com/${node.nameWithOwner}`,
+      knownOpenIssues: oIssues,
+      priorityScore: oIssues + oPrs * 1.5,
+    });
+  }
+
+  for (const known of options.knownRepos ?? []) {
+    const k = known.repoFullName.toLowerCase();
+    const existing = candidateMap.get(k);
+    if (existing) {
+      // Boost bot-visited repos slightly so both active and stuck-without-bot repos appear together
+      existing.priorityScore += 50;
+    } else {
+      candidateMap.set(k, {
+        repoFullName: known.repoFullName,
+        repoShortName: known.repoShortName,
+        repoUrl: known.repoUrl,
+        priorityScore: 40,
+      });
+    }
+  }
+
+  const selectedRepos = Array.from(candidateMap.values())
+    .sort((a, b) => b.priorityScore - a.priorityScore)
+    .slice(0, 12);
+
+  // Split phase boundary: use detected botStartMs if it cleanly divides the window, else midpoint
+  const defaultMidMs = Math.round((safeFrom + safeTo) / 2);
+  const phaseSplitMs =
+    botStartMs !== null &&
+    botStartMs >= safeFrom + DAY_MS &&
+    botStartMs <= safeTo - DAY_MS
+      ? botStartMs
+      : defaultMidMs;
+
+  const earlyToISO = toGitHubSearchISO(phaseSplitMs);
+  const recentFromISO = toGitHubSearchISO(Math.min(safeTo, phaseSplitMs + 1000));
+
+  const repoQueries: Record<string, string> = {};
+  selectedRepos.forEach((repo, idx) => {
+    const rq = `repo:${repo.repoFullName}`;
+    repoQueries[`r${idx}_op`] = buildSearchString([rq, 'is:pr', 'is:open', batchExcQ]);
+    if (repo.knownOpenIssues === undefined) {
+      repoQueries[`r${idx}_oi`] = buildSearchString([rq, 'is:issue', 'is:open']);
+    }
+    if (batchIncQ) {
+      repoQueries[`r${idx}_ob`] = buildSearchString([rq, 'is:pr', 'is:open', batchIncQ]);
+      repoQueries[`r${idx}_bb`] = buildSearchString([
+        rq,
+        'is:pr',
+        `author:${resolvedAuthor}`,
+        batchIncQ,
+        `created:${fromISO}..${toISO}`,
+      ]);
+    }
+    // Early phase
+    repoQueries[`r${idx}_epc`] = buildSearchString([
+      rq,
+      'is:pr',
+      batchExcQ,
+      `created:${fromISO}..${earlyToISO}`,
+    ]);
+    repoQueries[`r${idx}_epm`] = buildSearchString([
+      rq,
+      'is:pr',
+      'is:merged',
+      batchExcQ,
+      `merged:${fromISO}..${earlyToISO}`,
+    ]);
+    repoQueries[`r${idx}_epcl`] = buildSearchString([
+      rq,
+      'is:pr',
+      'is:closed',
+      batchExcQ,
+      `closed:${fromISO}..${earlyToISO}`,
+    ]);
+    repoQueries[`r${idx}_eic`] = buildSearchString([
+      rq,
+      'is:issue',
+      `created:${fromISO}..${earlyToISO}`,
+    ]);
+    repoQueries[`r${idx}_eicl`] = buildSearchString([
+      rq,
+      'is:issue',
+      'is:closed',
+      `closed:${fromISO}..${earlyToISO}`,
+    ]);
+    // Recent phase
+    repoQueries[`r${idx}_rpc`] = buildSearchString([
+      rq,
+      'is:pr',
+      batchExcQ,
+      `created:${recentFromISO}..${toISO}`,
+    ]);
+    repoQueries[`r${idx}_rpm`] = buildSearchString([
+      rq,
+      'is:pr',
+      'is:merged',
+      batchExcQ,
+      `merged:${recentFromISO}..${toISO}`,
+    ]);
+    repoQueries[`r${idx}_rpcl`] = buildSearchString([
+      rq,
+      'is:pr',
+      'is:closed',
+      batchExcQ,
+      `closed:${recentFromISO}..${toISO}`,
+    ]);
+    repoQueries[`r${idx}_ric`] = buildSearchString([
+      rq,
+      'is:issue',
+      `created:${recentFromISO}..${toISO}`,
+    ]);
+    repoQueries[`r${idx}_ricl`] = buildSearchString([
+      rq,
+      'is:issue',
+      'is:closed',
+      `closed:${recentFromISO}..${toISO}`,
+    ]);
+    // Bot coverage in window
+    repoQueries[`r${idx}_bpr`] = buildSearchString([
+      rq,
+      'is:pr',
+      `author:${resolvedAuthor}`,
+      batchExcQ,
+      `created:${fromISO}..${toISO}`,
+    ]);
+    repoQueries[`r${idx}_bt`] = buildSearchString([
+      rq,
+      `commenter:${resolvedAuthor}`,
+      `updated:${fromISO}..${toISO}`,
+    ]);
+  });
+
+  const repoRes = await runGraphQLSearchCounts(token, repoQueries, options.signal);
+  totalCost += repoRes.cost;
+  const rc = repoRes.counts;
+
+  const repos: SanitationRepoEntry[] = selectedRepos
+    .map((repo, idx) => {
+      const openPrsReal = rc[`r${idx}_op`] ?? 0;
+      const openIssues =
+        repo.knownOpenIssues !== undefined ? repo.knownOpenIssues : rc[`r${idx}_oi`] ?? 0;
+      const openBatchPrs = batchIncQ ? rc[`r${idx}_ob`] ?? 0 : 0;
+
+      const epm = rc[`r${idx}_epm`] ?? 0;
+      const rpm = rc[`r${idx}_rpm`] ?? 0;
+
+      return {
+        repoFullName: repo.repoFullName,
+        repoShortName: repo.repoShortName,
+        repoUrl: repo.repoUrl,
+        openPrsReal,
+        openIssues,
+        openBatchPrs,
+        early: {
+          prsCreated: rc[`r${idx}_epc`] ?? 0,
+          prsMerged: epm,
+          prsClosed: Math.max(epm, rc[`r${idx}_epcl`] ?? 0),
+          issuesCreated: rc[`r${idx}_eic`] ?? 0,
+          issuesClosed: rc[`r${idx}_eicl`] ?? 0,
+        },
+        recent: {
+          prsCreated: rc[`r${idx}_rpc`] ?? 0,
+          prsMerged: rpm,
+          prsClosed: Math.max(rpm, rc[`r${idx}_rpcl`] ?? 0),
+          issuesCreated: rc[`r${idx}_ric`] ?? 0,
+          issuesClosed: rc[`r${idx}_ricl`] ?? 0,
+        },
+        botRealPrs: rc[`r${idx}_bpr`] ?? 0,
+        botBatches: batchIncQ ? rc[`r${idx}_bb`] ?? 0 : 0,
+        botTriage: rc[`r${idx}_bt`] ?? 0,
+      };
+    })
+    .filter(
+      (r) =>
+        r.openPrsReal +
+          r.openIssues +
+          r.early.prsCreated +
+          r.recent.prsCreated +
+          r.early.issuesCreated +
+          r.recent.issuesCreated +
+          r.botRealPrs +
+          r.botBatches >
+        0
+    );
+
+  const totalBatchPrsInRange = buckets.reduce((acc, b) => acc + b.batchPrs, 0);
+
+  const report: BotBacklogSanitationReport = {
+    botHandle: parsedBot.displayHandle,
+    resolvedQueryAuthor: resolvedAuthor,
+    scope: parsedScope.displayScope,
+    batchPattern,
+    fromMs: safeFrom,
+    toMs: safeTo,
+    fetchedAt: Date.now(),
+    source: 'graphql',
+    graphqlCost: totalCost,
+    isDemo: false,
+    granularityLabel,
+    botStartMs,
+    mergeTrainStartMs,
+    phaseSplitMs,
+    openPrsRealNow,
+    openIssuesNow,
+    openBatchPrsNow,
+    totalBatchPrsInRange,
+    buckets,
+    repos,
+  };
+
+  setCachedSanitationReport(cacheKey, report);
+  return report;
+}
+
+/**
+ * Lightweight GraphQL helper (~3-4 pts, cached 15 min) that recalculates exact time-series
+ * sanitation buckets and open queues for a filtered/soloed subset of repositories when the
+ * user hides or isolates repos in live mode.
+ */
+export async function fetchSanitationSubsetBuckets(options: {
+  scope: string;
+  visibleFullNames: string[];
+  hiddenFullNames: string[];
+  fromMs: number;
+  toMs: number;
+  batchPattern: string;
+  signal?: AbortSignal;
+}): Promise<SanitationSubsetBuckets> {
+  const token = getStoredToken();
+  if (!token) {
+    throw new GitHubApiError('Requiere GitHub Token para recalcular subconjuntos en GraphQL.', 401, 'unknown');
+  }
+
+  const parsedScope = parseScopeInput(options.scope);
+  const batchExcQ = buildBatchExclusionQualifier(options.batchPattern);
+  const batchIncQ = buildBatchInclusionQualifier(options.batchPattern);
+
+  let subsetScopeQ: string;
+  if (options.visibleFullNames.length === 1) {
+    subsetScopeQ = `repo:${options.visibleFullNames[0]}`;
+  } else if (parsedScope.kind === 'org' && options.hiddenFullNames.length > 0) {
+    const exclusions = options.hiddenFullNames.map((r) => `-repo:${r}`).join(' ');
+    subsetScopeQ = `${parsedScope.qualifier} ${exclusions}`;
+  } else if (options.visibleFullNames.length > 1) {
+    subsetScopeQ = `(${options.visibleFullNames.map((r) => `repo:${r}`).join(' OR ')})`;
+  } else {
+    subsetScopeQ = parsedScope.qualifier;
+  }
+
+  const fromTenMin = Math.floor(options.fromMs / 600_000);
+  const toTenMin = Math.floor(options.toMs / 600_000);
+  const sig = `${subsetScopeQ.toLowerCase()}|${options.batchPattern.toLowerCase()}|${fromTenMin}|${toTenMin}`;
+
+  const cached = getCachedSanitationSubset(sig);
+  if (cached) return cached;
+
+  const { specs: bucketSpecs } = buildSanitationBucketGrid(options.fromMs, options.toMs);
+  const queries: Record<string, string> = {
+    openPrsReal: buildSearchString([subsetScopeQ, 'is:pr', 'is:open', batchExcQ]),
+    openIssues: buildSearchString([subsetScopeQ, 'is:issue', 'is:open']),
+  };
+  if (batchIncQ) {
+    queries.openBatches = buildSearchString([subsetScopeQ, 'is:pr', 'is:open', batchIncQ]);
+  }
+
+  bucketSpecs.forEach((b, i) => {
+    const bFrom = toGitHubSearchISO(b.startMs);
+    const bTo = toGitHubSearchISO(b.endMs);
+    queries[`b${i}_pc`] = buildSearchString([subsetScopeQ, 'is:pr', batchExcQ, `created:${bFrom}..${bTo}`]);
+    queries[`b${i}_pm`] = buildSearchString([
+      subsetScopeQ,
+      'is:pr',
+      'is:merged',
+      batchExcQ,
+      `merged:${bFrom}..${bTo}`,
+    ]);
+    queries[`b${i}_pcl`] = buildSearchString([
+      subsetScopeQ,
+      'is:pr',
+      'is:closed',
+      batchExcQ,
+      `closed:${bFrom}..${bTo}`,
+    ]);
+    queries[`b${i}_ic`] = buildSearchString([subsetScopeQ, 'is:issue', `created:${bFrom}..${bTo}`]);
+    queries[`b${i}_icl`] = buildSearchString([
+      subsetScopeQ,
+      'is:issue',
+      'is:closed',
+      `closed:${bFrom}..${bTo}`,
+    ]);
+    if (batchIncQ) {
+      queries[`b${i}_bp`] = buildSearchString([subsetScopeQ, 'is:pr', batchIncQ, `created:${bFrom}..${bTo}`]);
+    }
+  });
+
+  const res = await runGraphQLSearchCounts(token, queries, options.signal);
+  const c = res.counts;
+
+  const buckets: SanitationTimeBucket[] = bucketSpecs.map((b, i) => {
+    const prsMerged = c[`b${i}_pm`] ?? 0;
+    const prsClosed = Math.max(prsMerged, c[`b${i}_pcl`] ?? 0);
+    return {
+      startMs: b.startMs,
+      endMs: b.endMs,
+      label: b.label,
+      fullRange: b.fullRange,
+      prsCreated: c[`b${i}_pc`] ?? 0,
+      prsMerged,
+      prsClosed,
+      issuesCreated: c[`b${i}_ic`] ?? 0,
+      issuesClosed: c[`b${i}_icl`] ?? 0,
+      batchPrs: batchIncQ ? c[`b${i}_bp`] ?? 0 : 0,
+    };
+  });
+
+  const subset: SanitationSubsetBuckets = {
+    signature: sig,
+    fetchedAt: Date.now(),
+    graphqlCost: res.cost,
+    openPrsRealNow: c.openPrsReal ?? 0,
+    openIssuesNow: c.openIssues ?? 0,
+    openBatchPrsNow: batchIncQ ? c.openBatches ?? 0 : 0,
+    buckets,
+  };
+
+  setCachedSanitationSubset(sig, subset);
+  return subset;
 }

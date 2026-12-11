@@ -317,6 +317,7 @@ export type BotRangePreset =
   | '14d'
   | '30d'
   | '90d'
+  | '6m'
   | 'custom';
 
 export interface BotLinkedIssue {
@@ -444,4 +445,92 @@ export interface BotMonitorReport {
   exactRepoSummaries?: BotExactRepoSummary[];
   /** Present in GraphQL reports so timeline bars reflect 100% exact GitHub counts per bucket */
   exactTimeline?: BotExactTimeline;
+}
+
+export type SanitationEntityFilter = 'prs' | 'issues' | 'both';
+export type SanitationChartView = 'flow' | 'backlog';
+export type SanitationVerdictTone = 'draining' | 'slowing' | 'expanding';
+export type RepoBotCoverageTier = 'none' | 'partial' | 'merge_train';
+export type RepoSanitationDiagnosis =
+  | 'draining'
+  | 'slowing'
+  | 'review_bottleneck'
+  | 'stuck_no_bot'
+  | 'stable';
+
+export interface SanitationTimeBucket {
+  startMs: number;
+  endMs: number;
+  label: string;
+  fullRange: string;
+  /** Real PRs created (excluding merge-train batch pattern) */
+  prsCreated: number;
+  /** Real PRs merged (excluding merge-train batch pattern) */
+  prsMerged: number;
+  /** Real PRs closed in total: merged + closed-unmerged (excluding batch pattern, for exact backlog conservation) */
+  prsClosed: number;
+  issuesCreated: number;
+  issuesClosed: number;
+  /** Temporary integration batch PRs created in this bucket (tracked separately as merge-train load) */
+  batchPrs: number;
+}
+
+export interface SanitationRepoPhaseMetrics {
+  prsCreated: number;
+  prsMerged: number;
+  prsClosed: number;
+  issuesCreated: number;
+  issuesClosed: number;
+}
+
+export interface SanitationRepoEntry {
+  repoFullName: string;
+  repoShortName: string;
+  repoUrl: string;
+  openPrsReal: number;
+  openIssues: number;
+  openBatchPrs: number;
+  early: SanitationRepoPhaseMetrics;
+  recent: SanitationRepoPhaseMetrics;
+  botRealPrs: number;
+  botBatches: number;
+  botTriage: number;
+  /** Full per-bucket time series per repo (always populated in Demo mode for instant 0ms filtering) */
+  perBucket?: SanitationTimeBucket[];
+}
+
+export interface SanitationSubsetBuckets {
+  signature: string;
+  fetchedAt: number;
+  graphqlCost: number;
+  openPrsRealNow: number;
+  openIssuesNow: number;
+  openBatchPrsNow: number;
+  buckets: SanitationTimeBucket[];
+}
+
+export interface BotBacklogSanitationReport {
+  botHandle: string;
+  resolvedQueryAuthor: string;
+  scope: string;
+  batchPattern: string;
+  fromMs: number;
+  toMs: number;
+  fetchedAt: number;
+  source: 'graphql' | 'demo';
+  graphqlCost: number;
+  isDemo: boolean;
+  granularityLabel: string;
+  /** Exact epoch ms of bot's first PR/issue in scope (if detected) */
+  botStartMs: number | null;
+  /** Exact epoch ms of first merge-train batch PR in scope (if detected) */
+  mergeTrainStartMs: number | null;
+  /** Split boundary epoch ms used for pre-fetched early vs recent per-repo metrics */
+  phaseSplitMs: number;
+  openPrsRealNow: number;
+  openIssuesNow: number;
+  openBatchPrsNow: number;
+  totalBatchPrsInRange: number;
+  buckets: SanitationTimeBucket[];
+  repos: SanitationRepoEntry[];
 }

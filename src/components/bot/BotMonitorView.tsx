@@ -20,13 +20,25 @@ import {
   RotateCcw,
   Route,
   Search,
+  ShieldCheck,
   Sparkles,
   Zap,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { GitHubApiError, fetchBotActivityReport } from '../../services/githubApi';
-import type { BotMonitorReport, BotRangePreset } from '../../types/github';
 import {
+  GitHubApiError,
+  fetchBotActivityReport,
+  fetchBotBacklogSanitation,
+  fetchSanitationSubsetBuckets,
+} from '../../services/githubApi';
+import type {
+  BotBacklogSanitationReport,
+  BotMonitorReport,
+  BotRangePreset,
+  SanitationSubsetBuckets,
+} from '../../types/github';
+import {
+  BOT_REPO_PALETTE,
   buildDemoBotMonitorReport,
   computeBotRepoSummaries,
   computeBotTransitions,
@@ -37,9 +49,14 @@ import {
   hydrateExactRepoSummaries,
   toDateTimeLocalValue,
 } from '../../utils/botMonitor';
+import {
+  DEFAULT_BATCH_PATTERN,
+  buildDemoBacklogSanitationReport,
+} from '../../utils/botSanitation';
 import { formatCompactNumber, formatRelativeDate } from '../../utils/format';
 import { RateLimitBanner } from '../RateLimitBanner';
 import { InfoTooltip } from '../Tooltip';
+import { BotBacklogSanitation } from './BotBacklogSanitation';
 import { BotRouteMap } from './BotRouteMap';
 import { BotTimelineChart } from './BotTimelineChart';
 import { BotWorkLog } from './BotWorkLog';
@@ -52,7 +69,7 @@ interface BotMonitorViewProps {
   onOpenTokenModal: () => void;
 }
 
-type MonitorTab = 'route' | 'timeline' | 'worklog';
+type MonitorTab = 'sanitation' | 'route' | 'timeline' | 'worklog';
 
 const RANGE_PRESETS: Array<{ key: Exclude<BotRangePreset, 'custom'>; label: string }> = [
   { key: '6h', label: '6 h' },
@@ -62,6 +79,7 @@ const RANGE_PRESETS: Array<{ key: Exclude<BotRangePreset, 'custom'>; label: stri
   { key: '14d', label: '2 semanas' },
   { key: '30d', label: '1 mes' },
   { key: '90d', label: '3 meses' },
+  { key: '6m', label: '6 meses' },
 ];
 
 export function BotMonitorView({
@@ -71,11 +89,11 @@ export function BotMonitorView({
   onOpenRepoRadiography,
   onOpenTokenModal,
 }: BotMonitorViewProps) {
-  const defaultWindow = useMemo(() => getPresetWindowMs('7d'), []);
+  const defaultWindow = useMemo(() => getPresetWindowMs('30d'), []);
 
   const [botInput, setBotInput] = useState(initialBotHandle || 'autocraft-bot[bot]');
   const [scopeInput, setScopeInput] = useState(initialScope ?? 'storytold');
-  const [rangePreset, setRangePreset] = useState<BotRangePreset>('7d');
+  const [rangePreset, setRangePreset] = useState<BotRangePreset>('30d');
   const [fromValue, setFromValue] = useState(() => toDateTimeLocalValue(defaultWindow.fromMs));
   const [toValue, setToValue] = useState(() => toDateTimeLocalValue(defaultWindow.toMs));
   const [validationError, setValidationError] = useState<string | null>(null);
@@ -88,11 +106,23 @@ export function BotMonitorView({
     resetAt?: number | null;
   } | null>(null);
 
-  const [activeTab, setActiveTab] = useState<MonitorTab>('route');
+  const [activeTab, setActiveTab] = useState<MonitorTab>('sanitation');
   const [hoveredRepoFullName, setHoveredRepoFullName] = useState<string | null>(null);
   const [visibleRepos, setVisibleRepos] = useState<Set<string>>(() => new Set());
 
+  // Backlog Sanitation tab state (shares unified visibleRepos + hoveredRepoFullName)
+  const [batchPattern, setBatchPattern] = useState<string>(DEFAULT_BATCH_PATTERN);
+  const [sanitationReport, setSanitationReport] = useState<BotBacklogSanitationReport | null>(null);
+  const [loadingSanitation, setLoadingSanitation] = useState(false);
+  const [sanitationError, setSanitationError] = useState<string | null>(null);
+  const [subsetBuckets, setSubsetBuckets] = useState<SanitationSubsetBuckets | null>(null);
+  const [loadingSubset, setLoadingSubset] = useState(false);
+
   const abortRef = useRef<AbortController | null>(null);
+  const sanitationAbortRef = useRef<AbortController | null>(null);
+  const subsetAbortRef = useRef<AbortController | null>(null);
+  const lastSanitationKeyRef = useRef<string>('');
+  const pendingForceSanitationRef = useRef<boolean>(false);
 
   // Sync when navigated from Profile Explorer shortcut
   useEffect(() => {
@@ -107,6 +137,8 @@ export function BotMonitorView({
   useEffect(() => {
     return () => {
       abortRef.current?.abort();
+      sanitationAbortRef.current?.abort();
+      subsetAbortRef.current?.abort();
     };
   }, []);
 
@@ -136,7 +168,14 @@ export function BotMonitorView({
 
       setValidationError(null);
       setError(null);
+      setSanitationError(null);
+      setSanitationReport(null);
+      setSubsetBuckets(null);
+      lastSanitationKeyRef.current = '';
+      pendingForceSanitationRef.current = forceRefresh;
       abortRef.current?.abort();
+      sanitationAbortRef.current?.abort();
+      subsetAbortRef.current?.abort();
       const controller = new AbortController();
       abortRef.current = controller;
       setLoading(true);
@@ -173,18 +212,40 @@ export function BotMonitorView({
   );
 
   const loadDemoForRange = useCallback(
-    (fromMs: number, toMs: number, scopeOverride?: string, botOverride?: string) => {
+    (
+      fromMs: number,
+      toMs: number,
+      scopeOverride?: string,
+      botOverride?: string,
+      patternOverride?: string
+    ) => {
       abortRef.current?.abort();
+      sanitationAbortRef.current?.abort();
+      subsetAbortRef.current?.abort();
       setLoading(false);
+      setLoadingSanitation(false);
+      setLoadingSubset(false);
       setError(null);
+      setSanitationError(null);
       setValidationError(null);
+      setSubsetBuckets(null);
       const nextBot = botOverride ?? 'autocraft-bot[bot]';
       const nextScope = scopeOverride ?? 'storytold';
+      const nextPattern = patternOverride ?? batchPattern;
       setBotInput(nextBot);
       setScopeInput(nextScope);
       setReport(buildDemoBotMonitorReport(fromMs, toMs, nextScope, nextBot));
+      setSanitationReport(
+        buildDemoBacklogSanitationReport({
+          fromMs,
+          toMs,
+          scope: nextScope,
+          botHandle: nextBot,
+          batchPattern: nextPattern,
+        })
+      );
     },
-    []
+    [batchPattern]
   );
 
   const handleSelectPreset = (preset: Exclude<BotRangePreset, 'custom'>) => {
@@ -196,6 +257,15 @@ export function BotMonitorView({
 
     if (report?.isDemo) {
       setReport(buildDemoBotMonitorReport(win.fromMs, win.toMs, report.scope, report.botHandle));
+      setSanitationReport(
+        buildDemoBacklogSanitationReport({
+          fromMs: win.fromMs,
+          toMs: win.toMs,
+          scope: report.scope,
+          botHandle: report.botHandle,
+          batchPattern,
+        })
+      );
     } else if (report) {
       void executeLiveMonitor(botInput, scopeInput, win.fromMs, win.toMs);
     }
@@ -221,26 +291,29 @@ export function BotMonitorView({
   };
 
   const handleQuickAutoCraftLive = () => {
-    const win = parsedRangeMs && parsedRangeMs.fromMs < parsedRangeMs.toMs
-      ? parsedRangeMs
-      : getPresetWindowMs('7d');
+    const win =
+      parsedRangeMs && parsedRangeMs.fromMs < parsedRangeMs.toMs
+        ? parsedRangeMs
+        : getPresetWindowMs('30d');
     setBotInput('autocraft-bot[bot]');
     setScopeInput('storytold');
     void executeLiveMonitor('autocraft-bot[bot]', 'storytold', win.fromMs, win.toMs, false);
   };
 
   const handleQuickDemo = () => {
-    const win = parsedRangeMs && parsedRangeMs.fromMs < parsedRangeMs.toMs
-      ? parsedRangeMs
-      : getPresetWindowMs('7d');
+    const win =
+      parsedRangeMs && parsedRangeMs.fromMs < parsedRangeMs.toMs
+        ? parsedRangeMs
+        : getPresetWindowMs('30d');
     loadDemoForRange(win.fromMs, win.toMs, 'storytold', 'autocraft-bot[bot]');
   };
 
   const handleRefreshLive = () => {
     if (!report || report.isDemo) return;
-    const win = parsedRangeMs && parsedRangeMs.fromMs < parsedRangeMs.toMs
-      ? parsedRangeMs
-      : { fromMs: report.fromMs, toMs: report.toMs };
+    const win =
+      parsedRangeMs && parsedRangeMs.fromMs < parsedRangeMs.toMs
+        ? parsedRangeMs
+        : { fromMs: report.fromMs, toMs: report.toMs };
     void executeLiveMonitor(botInput, scopeInput, win.fromMs, win.toMs, true);
   };
 
@@ -253,10 +326,29 @@ export function BotMonitorView({
     return computeBotRepoSummaries(report.events);
   }, [report]);
 
-  const stableColorMap = useMemo(
-    () => new Map(fullRepoSummaries.map((r) => [r.repoFullName.toLowerCase(), r.color])),
-    [fullRepoSummaries]
-  );
+  // Unified color map covering BOTH bot-visited repos and sanitation-only org repos (e.g. stuck without bot)
+  const stableColorMap = useMemo(() => {
+    const map = new Map<string, string>();
+    fullRepoSummaries.forEach((r) => {
+      map.set(r.repoFullName.toLowerCase(), r.color);
+    });
+    let nextIdx = fullRepoSummaries.length;
+    for (const sRepo of sanitationReport?.repos ?? []) {
+      const k = sRepo.repoFullName.toLowerCase();
+      if (!map.has(k)) {
+        map.set(k, BOT_REPO_PALETTE[nextIdx % BOT_REPO_PALETTE.length]);
+        nextIdx += 1;
+      }
+    }
+    return map;
+  }, [fullRepoSummaries, sanitationReport]);
+
+  const allUnifiedRepoKeys = useMemo(() => {
+    const set = new Set<string>();
+    fullRepoSummaries.forEach((r) => set.add(r.repoFullName.toLowerCase()));
+    (sanitationReport?.repos ?? []).forEach((r) => set.add(r.repoFullName.toLowerCase()));
+    return set;
+  }, [fullRepoSummaries, sanitationReport]);
 
   const reportSig = useMemo(
     () =>
@@ -266,11 +358,183 @@ export function BotMonitorView({
     [report]
   );
 
+  // Live GraphQL fetcher for "Saneamiento del Backlog"
+  const loadLiveSanitation = useCallback(
+    async (
+      targetReport: BotMonitorReport,
+      pattern: string,
+      forceRefresh = false
+    ) => {
+      if (targetReport.isDemo || !hasToken) return;
+      sanitationAbortRef.current?.abort();
+      const controller = new AbortController();
+      sanitationAbortRef.current = controller;
+
+      setLoadingSanitation(true);
+      setSanitationError(null);
+      setSubsetBuckets(null);
+
+      try {
+        const res = await fetchBotBacklogSanitation({
+          botHandle: targetReport.botHandle,
+          scope: targetReport.scope,
+          fromMs: targetReport.fromMs,
+          toMs: targetReport.toMs,
+          batchPattern: pattern,
+          knownRepos: fullRepoSummaries.map((r) => ({
+            repoFullName: r.repoFullName,
+            repoShortName: r.repoShortName,
+            repoUrl: r.repoUrl,
+          })),
+          forceRefresh,
+          signal: controller.signal,
+        });
+        if (!controller.signal.aborted) {
+          setSanitationReport(res);
+          // Add newly discovered org repos (e.g. stuck without bot) into visibleRepos without resetting user filters
+          setVisibleRepos((prev) => {
+            const next = new Set(prev);
+            res.repos.forEach((r) => next.add(r.repoFullName.toLowerCase()));
+            return next;
+          });
+        }
+      } catch (err) {
+        if ((err as Error)?.name === 'AbortError') return;
+        setSanitationError(
+          err instanceof GitHubApiError
+            ? err.message
+            : 'No se pudo cargar el análisis de Saneamiento del Backlog.'
+        );
+      } finally {
+        if (!controller.signal.aborted) {
+          setLoadingSanitation(false);
+        }
+      }
+    },
+    [hasToken, fullRepoSummaries]
+  );
+
+  // Auto-load live Backlog Sanitation when user opens/is on the Sanitation tab with a token
   useEffect(() => {
-    setVisibleRepos(new Set(fullRepoSummaries.map((r) => r.repoFullName.toLowerCase())));
+    if (!report || report.isDemo || activeTab !== 'sanitation' || !hasToken) return;
+    const reqKey = `${reportSig}|${batchPattern}`;
+    if (lastSanitationKeyRef.current === reqKey) return;
+    lastSanitationKeyRef.current = reqKey;
+    const force = pendingForceSanitationRef.current;
+    pendingForceSanitationRef.current = false;
+    void loadLiveSanitation(report, batchPattern, force);
+  }, [report, reportSig, activeTab, hasToken, batchPattern, loadLiveSanitation]);
+
+  const handleApplyBatchPattern = useCallback(
+    (nextPattern: string) => {
+      setBatchPattern(nextPattern);
+      if (report?.isDemo) {
+        setSanitationReport(
+          buildDemoBacklogSanitationReport({
+            fromMs: report.fromMs,
+            toMs: report.toMs,
+            scope: report.scope,
+            botHandle: report.botHandle,
+            batchPattern: nextPattern,
+          })
+        );
+      } else if (report && hasToken) {
+        lastSanitationKeyRef.current = `${reportSig}|${nextPattern}`;
+        void loadLiveSanitation(report, nextPattern, false);
+      }
+    },
+    [report, reportSig, hasToken, loadLiveSanitation]
+  );
+
+  useEffect(() => {
+    const initialKeys = new Set<string>();
+    fullRepoSummaries.forEach((r) => initialKeys.add(r.repoFullName.toLowerCase()));
+    if (report?.isDemo) {
+      (sanitationReport?.repos ?? []).forEach((r) =>
+        initialKeys.add(r.repoFullName.toLowerCase())
+      );
+    }
+    setVisibleRepos(initialKeys);
     setHoveredRepoFullName(null);
+    setSubsetBuckets(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [reportSig]);
+
+  // Recalculate exact live GraphQL evolutionary buckets when user hides/solos repos
+  const visibleSanitationNames = useMemo(() => {
+    if (!sanitationReport) return [];
+    return sanitationReport.repos
+      .filter((r) => visibleRepos.has(r.repoFullName.toLowerCase()))
+      .map((r) => r.repoFullName);
+  }, [sanitationReport, visibleRepos]);
+
+  const hiddenSanitationNames = useMemo(() => {
+    if (!sanitationReport) return [];
+    return sanitationReport.repos
+      .filter((r) => !visibleRepos.has(r.repoFullName.toLowerCase()))
+      .map((r) => r.repoFullName);
+  }, [sanitationReport, visibleRepos]);
+
+  const subsetSig = useMemo(
+    () =>
+      `${visibleSanitationNames.join(',').toLowerCase()}|${hiddenSanitationNames.join(',').toLowerCase()}`,
+    [visibleSanitationNames, hiddenSanitationNames]
+  );
+
+  useEffect(() => {
+    if (
+      !sanitationReport ||
+      sanitationReport.isDemo ||
+      !hasToken ||
+      hiddenSanitationNames.length === 0 ||
+      visibleSanitationNames.length === 0
+    ) {
+      subsetAbortRef.current?.abort();
+      setSubsetBuckets(null);
+      setLoadingSubset(false);
+      return;
+    }
+
+    const timer = setTimeout(() => {
+      subsetAbortRef.current?.abort();
+      const controller = new AbortController();
+      subsetAbortRef.current = controller;
+      setLoadingSubset(true);
+
+      fetchSanitationSubsetBuckets({
+        scope: sanitationReport.scope,
+        visibleFullNames: visibleSanitationNames,
+        hiddenFullNames: hiddenSanitationNames,
+        fromMs: sanitationReport.fromMs,
+        toMs: sanitationReport.toMs,
+        batchPattern: sanitationReport.batchPattern,
+        signal: controller.signal,
+      })
+        .then((res) => {
+          if (!controller.signal.aborted) {
+            setSubsetBuckets(res);
+          }
+        })
+        .catch(() => {
+          // Keep KPIs recalculated locally from per-repo metrics even if subset curve fails
+        })
+        .finally(() => {
+          if (!controller.signal.aborted) {
+            setLoadingSubset(false);
+          }
+        });
+    }, 180);
+
+    return () => {
+      clearTimeout(timer);
+    };
+  }, [
+    sanitationReport,
+    hasToken,
+    subsetSig,
+    visibleSanitationNames,
+    hiddenSanitationNames,
+  ]);
 
   const toggleRepoVisibility = useCallback((repoFullName: string) => {
     const key = repoFullName.toLowerCase();
@@ -290,8 +554,8 @@ export function BotMonitorView({
   }, []);
 
   const showAllRepos = useCallback(() => {
-    setVisibleRepos(new Set(fullRepoSummaries.map((r) => r.repoFullName.toLowerCase())));
-  }, [fullRepoSummaries]);
+    setVisibleRepos(new Set(allUnifiedRepoKeys));
+  }, [allUnifiedRepoKeys]);
 
   const visibleEvents = useMemo(() => {
     if (!report) return [];
@@ -980,10 +1244,11 @@ export function BotMonitorView({
             )}
           </section>
 
-          {/* Main Interactive Radar: Unified Repo Share Ribbon + 3 Visual Lens Tabs */}
-          {fullRepoSummaries.length > 0 && (
+          {/* Main Interactive Radar: Unified Repo Share Ribbon + 4 Visual Lens Tabs */}
+          {(fullRepoSummaries.length > 0 || sanitationReport !== null || activeTab === 'sanitation') && (
             <section className="rounded-2xl border border-zinc-800/90 bg-[#111114] p-5 sm:p-6">
               {/* 100% Stacked Repo Share Ribbon */}
+              {fullRepoSummaries.length > 0 && (
               <div className="space-y-2.5">
                 <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-zinc-400">
                   <div className="flex flex-wrap items-center gap-2">
@@ -1124,9 +1389,24 @@ export function BotMonitorView({
                   })}
                 </div>
               </div>
+              )}
 
-              {/* 3 Visual Lens Tabs */}
-              <div className="mt-6 flex flex-wrap items-center gap-1.5 border-b border-zinc-800/80 pb-3 text-xs">
+              {/* 4 Visual Lens Tabs (Saneamiento del Backlog featured first) */}
+              <div
+                className={`${fullRepoSummaries.length > 0 ? 'mt-6' : ''} flex flex-wrap items-center gap-1.5 border-b border-zinc-800/80 pb-3 text-xs`}
+              >
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('sanitation')}
+                  className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 font-medium transition-colors ${
+                    activeTab === 'sanitation'
+                      ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-200'
+                      : 'border-zinc-800 bg-zinc-950/60 text-zinc-300 hover:border-emerald-500/35 hover:text-emerald-200'
+                  }`}
+                >
+                  <ShieldCheck className="h-3.5 w-3.5" />
+                  Saneamiento del Backlog
+                </button>
                 <button
                   type="button"
                   onClick={() => setActiveTab('route')}
@@ -1164,6 +1444,36 @@ export function BotMonitorView({
                   Registro de trabajo ({visibleEvents.length})
                 </button>
               </div>
+
+              {activeTab === 'sanitation' && (
+                <BotBacklogSanitation
+                  report={sanitationReport}
+                  loading={loadingSanitation}
+                  error={sanitationError}
+                  hasToken={hasToken}
+                  isDemo={report.isDemo}
+                  batchPattern={batchPattern}
+                  onApplyBatchPattern={handleApplyBatchPattern}
+                  onRetryLive={() => {
+                    if (report && !report.isDemo) {
+                      void loadLiveSanitation(report, batchPattern, true);
+                    }
+                  }}
+                  onLoadDemo={handleQuickDemo}
+                  onOpenTokenModal={onOpenTokenModal}
+                  onSelectRangePreset={handleSelectPreset}
+                  visibleRepos={visibleRepos}
+                  hoveredRepoFullName={hoveredRepoFullName}
+                  colorMap={stableColorMap}
+                  subsetBuckets={subsetBuckets}
+                  loadingSubset={loadingSubset}
+                  onHoverRepo={setHoveredRepoFullName}
+                  onToggleRepo={toggleRepoVisibility}
+                  onSoloRepo={soloRepo}
+                  onShowAllRepos={showAllRepos}
+                  onOpenRepoRadiography={onOpenRepoRadiography}
+                />
+              )}
 
               {activeTab === 'route' && (
                 <BotRouteMap

@@ -839,6 +839,7 @@ export function getPresetWindowMs(preset: Exclude<BotRangePreset, 'custom'>, now
     '14d': 14 * DAY_MS,
     '30d': 30 * DAY_MS,
     '90d': 90 * DAY_MS,
+    '6m': 180 * DAY_MS,
   };
   return {
     fromMs: now - durations[preset],

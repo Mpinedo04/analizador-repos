@@ -1,5 +1,6 @@
 import type {
   AggregatedHistoryBundle,
+  BotBacklogSanitationReport,
   BotMonitorReport,
   DeveloperRangeKey,
   MotionRangeKey,
@@ -8,6 +9,7 @@ import type {
   RepoActivityMetrics,
   RepoHistoryBundle,
   RepoMetadata,
+  SanitationSubsetBuckets,
   TimeRangeKey,
   Watchlist,
 } from '../types/github';
@@ -19,6 +21,8 @@ const GQL_HISTORY_CACHE_PREFIX = 'repopulse_gql_history_v1:';
 const MOTION_CACHE_PREFIX = 'repopulse_motion_v1:';
 const DEV_RANGE_CACHE_PREFIX = 'repopulse_devs_v1:';
 const BOT_MONITOR_CACHE_PREFIX = 'repopulse_bot_v2:';
+const SANITATION_CACHE_PREFIX = 'repopulse_sanitation_v1:';
+const SANITATION_SUBSET_CACHE_PREFIX = 'repopulse_sanitation_sub_v1:';
 const WATCHLISTS_KEY = 'repopulse_watchlists_v1';
 const RECENT_REPOS_KEY = 'repopulse_recent_repos_v1';
 
@@ -389,13 +393,98 @@ export function clearBotReportCache(): void {
     const keysToRemove: string[] = [];
     for (let i = 0; i < localStorage.length; i += 1) {
       const k = localStorage.key(i);
-      if (k && k.startsWith(BOT_MONITOR_CACHE_PREFIX)) {
+      if (
+        k &&
+        (k.startsWith(BOT_MONITOR_CACHE_PREFIX) ||
+          k.startsWith(SANITATION_CACHE_PREFIX) ||
+          k.startsWith(SANITATION_SUBSET_CACHE_PREFIX))
+      ) {
         keysToRemove.push(k);
       }
     }
     keysToRemove.forEach((k) => localStorage.removeItem(k));
   } catch {
     // Ignore
+  }
+}
+
+export function getCachedSanitationReport(
+  cacheKey: string
+): BotBacklogSanitationReport | null {
+  try {
+    const key = `${SANITATION_CACHE_PREFIX}${cacheKey}`;
+    const raw = localStorage.getItem(key);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as BotBacklogSanitationReport;
+    if (!parsed || typeof parsed.fetchedAt !== 'number' || !Array.isArray(parsed.buckets)) {
+      localStorage.removeItem(key);
+      return null;
+    }
+    if (Date.now() - parsed.fetchedAt > CACHE_TTL_MS) {
+      localStorage.removeItem(key);
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+export function setCachedSanitationReport(
+  cacheKey: string,
+  report: BotBacklogSanitationReport
+): void {
+  try {
+    const key = `${SANITATION_CACHE_PREFIX}${cacheKey}`;
+    localStorage.setItem(key, JSON.stringify(report));
+  } catch {
+    pruneExpiredCache();
+    try {
+      const key = `${SANITATION_CACHE_PREFIX}${cacheKey}`;
+      localStorage.setItem(key, JSON.stringify(report));
+    } catch {
+      // Ignore
+    }
+  }
+}
+
+export function getCachedSanitationSubset(
+  cacheKey: string
+): SanitationSubsetBuckets | null {
+  try {
+    const key = `${SANITATION_SUBSET_CACHE_PREFIX}${cacheKey}`;
+    const raw = localStorage.getItem(key);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as SanitationSubsetBuckets;
+    if (!parsed || typeof parsed.fetchedAt !== 'number' || !Array.isArray(parsed.buckets)) {
+      localStorage.removeItem(key);
+      return null;
+    }
+    if (Date.now() - parsed.fetchedAt > CACHE_TTL_MS) {
+      localStorage.removeItem(key);
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+export function setCachedSanitationSubset(
+  cacheKey: string,
+  subset: SanitationSubsetBuckets
+): void {
+  try {
+    const key = `${SANITATION_SUBSET_CACHE_PREFIX}${cacheKey}`;
+    localStorage.setItem(key, JSON.stringify(subset));
+  } catch {
+    pruneExpiredCache();
+    try {
+      const key = `${SANITATION_SUBSET_CACHE_PREFIX}${cacheKey}`;
+      localStorage.setItem(key, JSON.stringify(subset));
+    } catch {
+      // Ignore
+    }
   }
 }
 

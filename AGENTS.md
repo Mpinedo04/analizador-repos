@@ -9,7 +9,7 @@
 - **UI Language & Theme:** All user-facing copy, tooltips, and labels are in **Spanish**. Dark theme (`#09090b` page, `#111114` cards, `#27272a` borders, `JetBrains Mono` for metrics).
 - **Commands:**
   - `npm run dev` — Vite dev server (default `http://localhost:5173`)
-  - `npm test` — Vitest unit test suite (`vitest run`, 5 files / 27 tests)
+  - `npm test` — Vitest unit test suite (`vitest run`, 6 files / 33 tests)
   - `npm run build` — TypeScript check + production bundle (`tsc -b && vite build`)
 
 ---
@@ -21,15 +21,15 @@
 | :--- | :--- |
 | `src/App.tsx` | Root state & 4-mode switcher (`radiography` \| `profile` \| `comparator` \| `bot`), repo loading, demo loaders, Token modal & Guide sidebar state. |
 | `src/index.css` | Tailwind layers + custom range slider styles (`.rp-slider`). |
-| `src/types/github.ts` | All domain types (`RepoAnalysis`, `HealthScoreBreakdown`, `PortfolioAttentionTimeline`, `PortfolioMotionBundle`, `PortfolioDevelopersBundle`, `BotMonitorReport`, `BotActivityEvent`, `TimeRangeKey`, `MotionRangeKey`, `DeveloperRangeKey`, `BotRangePreset`). |
+| `src/types/github.ts` | All domain types (`RepoAnalysis`, `HealthScoreBreakdown`, `PortfolioAttentionTimeline`, `PortfolioMotionBundle`, `PortfolioDevelopersBundle`, `BotMonitorReport`, `BotActivityEvent`, `BotBacklogSanitationReport`, `SanitationTimeBucket`, `SanitationRepoEntry`, `TimeRangeKey`, `MotionRangeKey`, `DeveloperRangeKey`, `BotRangePreset`). |
 | `src/data/demoData.ts` | Built-in offline demo repos & `storytold` Craft family (`getAllDemoAnalyses`, `getDemoRepoAnalysis`, `getDemoProfileBundle`). |
 
 ### API & Persistence (`src/services/`)
 | File | Responsibility & Key Exports |
 | :--- | :--- |
-| `src/services/githubApi.ts` | All GitHub REST + GraphQL calls, Search API throttle queue, rate-limit pub/sub (`subscribeRateLimit`, `getRateLimitState`, `syncRateLimit`), 422 fallback. Key fetchers: `analyzeRepository`, `analyzeRepositoriesBatchGraphQL` (3 repos/call), `fetchGitHubProfileAndRepos`, `fetchOrgTopRepos`, `fetchRepoHistoryEvents` (dual-stream REST), `fetchAggregatedHistoryGraphQL`, `fetchPortfolioAttentionTimelineGraphQL` (6-week flow), `fetchPortfolioMotionGraphQL` (6-frame 2D trajectories), `fetchPortfolioDevelopersByRange` (`24h/7d/30d/90d` via GraphQL + REST fallback; `all` via REST `/contributors`), `fetchBotActivityReport` (custom `[fromMs, toMs]` bot/app monitor via batched GraphQL + REST fallback & automatic `app/<slug>` fallback). |
+| `src/services/githubApi.ts` | All GitHub REST + GraphQL calls, Search API throttle queue, rate-limit pub/sub (`subscribeRateLimit`, `getRateLimitState`, `syncRateLimit`), 422 fallback. Key fetchers: `analyzeRepository`, `analyzeRepositoriesBatchGraphQL` (3 repos/call), `fetchGitHubProfileAndRepos`, `fetchOrgTopRepos`, `fetchRepoHistoryEvents` (dual-stream REST), `fetchAggregatedHistoryGraphQL`, `fetchPortfolioAttentionTimelineGraphQL` (6-week flow), `fetchPortfolioMotionGraphQL` (6-frame 2D trajectories), `fetchPortfolioDevelopersByRange` (`24h/7d/30d/90d` via GraphQL + REST fallback; `all` via REST `/contributors`), `fetchBotActivityReport` (custom `[fromMs, toMs]` bot/app monitor via batched GraphQL + REST fallback & automatic `app/<slug>` fallback), `fetchBotBacklogSanitation` & `fetchSanitationSubsetBuckets` (GraphQL batched backlog sanitation excluding configurable merge-train batch titles). |
 | `src/services/githubApi.test.ts` | API utility & error-handling tests. |
-| `src/services/storage.ts` | `localStorage` persistence with 15-min TTL (`CACHE_TTL_MS`): PAT token, cached repos, REST/GraphQL histories, 2D motion bundles, time-ranged developer bundles, bot monitor reports, watchlists, recent repos. |
+| `src/services/storage.ts` | `localStorage` persistence with 15-min TTL (`CACHE_TTL_MS`): PAT token, cached repos, REST/GraphQL histories, 2D motion bundles, time-ranged developer bundles, bot monitor reports, backlog sanitation reports & subsets, watchlists, recent repos. |
 
 ### Pure Domain Logic & Tests (`src/utils/`)
 | File | Responsibility & Key Exports |
@@ -42,6 +42,8 @@
 | `src/utils/portfolioAttention.test.ts` | 5 unit tests covering quadrants, 6-week flow, 2D motion interpolation, and developer range/sorting. |
 | `src/utils/botMonitor.ts` | Bot Monitor analytics & route animation math: `parseBotHandle` (`app/<slug>` + GraphQL/REST login normalization), `parseScopeInput`, `extractLinkedIssueNumbersFromBody`, `computeBotRepoSummaries`, `hydrateExactRepoSummaries`, `computeBotTransitions`, `buildBotBucketGrid` (calendar-day aligned grid), `buildBotTimeBuckets`, `layoutRepoStations`, `computeBotAnimationState`, `buildDemoBotMonitorReport`. |
 | `src/utils/botMonitor.test.ts` | 6 unit tests covering bot identity parsing, scope parsing, PR closing refs, custom-range demo & bucketing, calendar-day alignment/exact repo hydration, and Bézier animation snapshots. |
+| `src/utils/botSanitation.ts` | Backlog Sanitation domain logic: `buildBatchExclusionQualifier` (`NOT in:title "..."`), `buildBatchInclusionQualifier`, `matchesBatchPattern`, `buildSanitationBucketGrid`, `computeSanitationSeries` (backward queue conservation), `computeSanitationComparison`, `classifySanitationVerdict`, `evaluateSanitationRepos`, `classifyRepoSanitationDiagnosis`, `aggregateSubsetFromPerRepoBuckets`, `buildDemoBacklogSanitationReport` (8 `storytold` repos). |
+| `src/utils/botSanitation.test.ts` | 6 unit tests covering batch exclusion, absorption math, backward backlog conservation, verdicts, repo diagnoses, and subset recalculation. |
 | `src/utils/format.ts` | `formatCompactNumber`, `getISODateDaysAgo`, `parseRepoInput`, relative date helpers. |
 
 ### UI Components (`src/components/`)
@@ -62,7 +64,8 @@
 - **Mode 3 — Comparador (`src/components/comparator/`):**
   - `ComparatorView.tsx`, `WatchlistBar.tsx`, `ComparisonChart.tsx`, `ComparisonTable.tsx`.
 - **Mode 4 — Monitor Bot (`src/components/bot/`):**
-  - `BotMonitorView.tsx` — Custom date/time range bot tracker (pre-configured for `autocraft-bot[bot]` in `storytold` + offline Demo), 6 KPIs, live "En qué está trabajando ahora mismo" open PRs panel, unified repo visibility ribbon/pills, and 3 tabs.
+  - `BotMonitorView.tsx` — Custom date/time range bot tracker (`6h..6m` + custom, pre-configured for `autocraft-bot[bot]` in `storytold` + offline Demo), 6 KPIs, live "En qué está trabajando ahora mismo" open PRs panel, unified repo visibility ribbon/pills (`visibleRepos` + `hoveredRepoFullName`), and 4 tabs (default: `Saneamiento del Backlog`).
+  - `BotBacklogSanitation.tsx` — Featured Tab 1 (`Saneamiento del Backlog`): configurable merge-train batch exclusion (`Integration batch`), separate merge-train load pill, auto/manual milestones (`Inicio del bot` / `Merge train`), Before-vs-With-Bot verdict & 4 comparative KPIs, dual-view Recharts chart (`Flujo y % absorción` with 100% line & milestone markers | `Backlog acumulado` via backward conservation) for `PRs reales | Issues | Ambos`, and sortable Family Repo Sanitation Matrix with sparklines, coverage tiers, diagnosis badges, and `↗ Radiografía` links.
   - `BotRouteMap.tsx` — 60fps `requestAnimationFrame` SVG constellation (`viewBox 920x420`) animating the bot flying along curved Bézier arcs between repo stations with action ripples, Play/Pause/Reset, `0.5x/1x/2x/4x`, `Solo saltos`, scrubber with repo-switch ticks, live telemetry HUD, and top transition corridors.
   - `BotTimelineChart.tsx` — Adaptive-granularity stacked bar chart (by repo or by action kind) + per-repo breakdown table with direct `↗ Radiografía` links.
   - `BotWorkLog.tsx` — Searchable & filterable reverse-chronological feed of PRs created/merged, issues solved, issues created, and triage comments with linked-issue badges.
