@@ -6,6 +6,7 @@ import type {
   BotLinkedIssue,
   BotMonitorReport,
   BotRangePreset,
+  ProfileRepoItem,
 } from '../types/github';
 
 export const BOT_REPO_PALETTE = [
@@ -159,6 +160,156 @@ export function parseScopeInput(raw: string): ParsedScopeInput {
     displayScope: org,
     qualifier: `org:${org}`,
   };
+}
+
+export const MAX_MANUAL_BOT_REPOS = 12;
+
+/**
+ * Sanitizes and deduplicates a user-chosen list of `owner/repo` entries into GitHub Search's
+ * native `type: ISSUE` multi-repo qualifier (`repo:owner/a repo:owner/b ...`, implicit OR).
+ */
+export function normalizeSelectedRepos(repos?: string[]): string[] {
+  if (!Array.isArray(repos) || repos.length === 0) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of repos) {
+    const cleaned = raw
+      .trim()
+      .replace(/^https?:\/\/(www\.)?github\.com\//i, '')
+      .replace(/^\/+|\/+$/g, '')
+      .replace(/\.git$/i, '');
+    const parts = cleaned.split('/').filter(Boolean);
+    if (parts.length < 2) continue;
+    const owner = parts[0].replace(/[^A-Za-z0-9._-]/g, '');
+    const name = parts[1].replace(/[^A-Za-z0-9._-]/g, '');
+    if (!owner || !name) continue;
+    const full = `${owner}/${name}`;
+    const key = full.toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      out.push(full);
+      if (out.length >= MAX_MANUAL_BOT_REPOS) break;
+    }
+  }
+  return out;
+}
+
+export function buildExplicitReposQualifier(repos?: string[]): string {
+  const normalized = normalizeSelectedRepos(repos);
+  if (normalized.length === 0) return '';
+  return normalized.map((r) => `repo:${r}`).join(' ');
+}
+
+/**
+ * Returns the full offline Demo repository catalog for `storytold` so the manual
+ * checkbox picker in Monitor Bot works identically without network calls.
+ */
+export function getDemoBotOrgRepos(orgName = 'storytold'): ProfileRepoItem[] {
+  const org = orgName.trim() || 'storytold';
+  const daysAgo = (d: number) => new Date(Date.now() - d * DAY_MS).toISOString();
+  const seeds: Array<{
+    name: string;
+    desc: string;
+    stars: number;
+    forks: number;
+    lang: string;
+    pushedDays: number;
+  }> = [
+    {
+      name: 'photocraft',
+      desc: 'Editor de imagen GPU de código abierto con filtros WebGPU y capas PSD',
+      stars: 4820,
+      forks: 312,
+      lang: 'Rust',
+      pushedDays: 0.2,
+    },
+    {
+      name: 'craft-libs',
+      desc: 'Crates compartidos de color, fuentes, ICC y renderizado de la familia Craft',
+      stars: 2140,
+      forks: 198,
+      lang: 'Rust',
+      pushedDays: 0.3,
+    },
+    {
+      name: 'wordcraft',
+      desc: 'Procesador de textos y documentos colaborativos rápido en Rust',
+      stars: 3390,
+      forks: 244,
+      lang: 'Rust',
+      pushedDays: 0.5,
+    },
+    {
+      name: 'autocraft',
+      desc: 'Model harness y pipeline de triage/mantenimiento autónomo para GitHub',
+      stars: 1860,
+      forks: 127,
+      lang: 'TypeScript',
+      pushedDays: 0.4,
+    },
+    {
+      name: 'designcraft',
+      desc: 'Herramienta de diseño de interfaces, componentes y prototipado interactivo',
+      stars: 2950,
+      forks: 185,
+      lang: 'Rust',
+      pushedDays: 0.8,
+    },
+    {
+      name: 'filmcraft',
+      desc: 'Editor de vídeo no lineal con aceleración por hardware y timeline multicapa',
+      stars: 2680,
+      forks: 204,
+      lang: 'Rust',
+      pushedDays: 1.1,
+    },
+    {
+      name: 'vectorcraft',
+      desc: 'Editor vectorial Bézier de alta precisión y exportación SVG/PDF',
+      stars: 1740,
+      forks: 112,
+      lang: 'Rust',
+      pushedDays: 1.5,
+    },
+    {
+      name: 'pdfcraft',
+      desc: 'Visor, anotador y motor de maquetación PDF open-source (sin bot aún)',
+      stars: 1520,
+      forks: 138,
+      lang: 'Rust',
+      pushedDays: 3,
+    },
+    {
+      name: 'gridcraft',
+      desc: 'Hoja de cálculo de alto rendimiento con motor de fórmulas reactivo (sin bot aún)',
+      stars: 1190,
+      forks: 94,
+      lang: 'Rust',
+      pushedDays: 4,
+    },
+    {
+      name: 'canvas-engine',
+      desc: 'Motor de renderizado 2D/WebGL ligero compartido por los editores Craft',
+      stars: 1240,
+      forks: 88,
+      lang: 'Rust',
+      pushedDays: 2,
+    },
+  ];
+
+  return seeds.map((s) => ({
+    fullName: `${org}/${s.name}`,
+    owner: org,
+    name: s.name,
+    description: s.desc,
+    stars: s.stars,
+    forks: s.forks,
+    language: s.lang,
+    pushedAt: daysAgo(s.pushedDays),
+    archived: false,
+    isFork: false,
+    htmlUrl: `https://github.com/${org}/${s.name}`,
+  }));
 }
 
 /**
@@ -896,12 +1047,14 @@ export function buildDemoBotMonitorReport(
   fromMs: number,
   toMs: number,
   scope = 'storytold',
-  botHandle = 'autocraft-bot[bot]'
+  botHandle = 'autocraft-bot[bot]',
+  selectedRepos?: string[]
 ): BotMonitorReport {
   const safeFrom = Math.min(fromMs, toMs - 30 * 60_000);
   const safeTo = Math.max(toMs, safeFrom + 30 * 60_000);
   const spanMs = safeTo - safeFrom;
   const orgName = scope && !scope.includes('/') ? scope : 'storytold';
+  const normalizedSelected = normalizeSelectedRepos(selectedRepos);
 
   interface DemoTemplateEvent {
     frac: number; // position in [0.03 .. 0.98]
@@ -1269,13 +1422,21 @@ export function buildDemoBotMonitorReport(
     },
   ];
 
-  // If scope is a specific repo (e.g. storytold/photocraft), filter demo script to it
+  // Respect explicit manual repo selection (or single-repo scope filter)
+  const selectedShortSet =
+    normalizedSelected.length > 0
+      ? new Set(normalizedSelected.map((r) => (r.split('/')[1] ?? r).toLowerCase()))
+      : null;
   const repoScopeFilter = scope.includes('/') ? scope.split('/')[1]?.toLowerCase() : null;
-  const filteredScript = repoScopeFilter
-    ? script.filter((s) => s.repo.toLowerCase() === repoScopeFilter)
-    : script;
 
-  const finalScript = filteredScript.length > 0 ? filteredScript : script;
+  const finalScript = selectedShortSet
+    ? script.filter((s) => selectedShortSet.has(s.repo.toLowerCase()))
+    : repoScopeFilter
+      ? (() => {
+          const matched = script.filter((s) => s.repo.toLowerCase() === repoScopeFilter);
+          return matched.length > 0 ? matched : script;
+        })()
+      : script;
 
   const events: BotActivityEvent[] = finalScript.map((item, idx) => {
     const repoFullName = `${orgName}/${item.repo}`;
@@ -1344,6 +1505,7 @@ export function buildDemoBotMonitorReport(
     botHandle,
     resolvedQueryAuthor: `app/${botHandle.replace(/\[bot\]$/i, '')}`,
     scope: scope || orgName,
+    selectedRepos: normalizedSelected.length > 0 ? normalizedSelected : undefined,
     fromMs: safeFrom,
     toMs: safeTo,
     fetchedAt: Date.now(),

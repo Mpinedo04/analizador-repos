@@ -37,9 +37,11 @@ import type {
 } from '../types/github';
 import {
   buildBotBucketGrid,
+  buildExplicitReposQualifier,
   computeBotRepoSummaries,
   computeBotTransitions,
   extractLinkedIssueNumbersFromBody,
+  normalizeSelectedRepos,
   parseBotHandle,
   parseScopeInput,
 } from '../utils/botMonitor';
@@ -2869,6 +2871,7 @@ function normalizeGqlLinkedIssues(
 export async function fetchBotActivityReport(options: {
   botHandle: string;
   scope?: string;
+  selectedRepos?: string[];
   fromMs: number;
   toMs: number;
   forceRefresh?: boolean;
@@ -2884,6 +2887,12 @@ export async function fetchBotActivityReport(options: {
   }
 
   const parsedScope = parseScopeInput(options.scope ?? '');
+  const normalizedSelected = normalizeSelectedRepos(options.selectedRepos);
+  const hasExplicitRepos = normalizedSelected.length > 0;
+  const effectiveScopeQualifier = hasExplicitRepos
+    ? buildExplicitReposQualifier(normalizedSelected)
+    : parsedScope.qualifier;
+
   const safeFrom = Math.min(options.fromMs, options.toMs - 60_000);
   const safeTo = Math.max(options.toMs, safeFrom + 60_000);
   const fromISO = toGitHubSearchISO(safeFrom);
@@ -2892,7 +2901,10 @@ export async function fetchBotActivityReport(options: {
   const token = getStoredToken();
   const fromMin = Math.floor(safeFrom / 60_000);
   const toMin = Math.floor(safeTo / 60_000);
-  const cacheKey = `${parsedBot.slug.toLowerCase()}|${parsedScope.displayScope.toLowerCase()}|${token ? 'gql' : 'rest'}|${fromMin}|${toMin}`;
+  const selectedKey = hasExplicitRepos
+    ? [...normalizedSelected].map((r) => r.toLowerCase()).sort().join(',')
+    : '';
+  const cacheKey = `${parsedBot.slug.toLowerCase()}|${parsedScope.displayScope.toLowerCase()}|${selectedKey}|${token ? 'gql' : 'rest'}|${fromMin}|${toMin}`;
 
   if (!options.forceRefresh) {
     const cached = getCachedBotReport(cacheKey);
@@ -2907,7 +2919,7 @@ export async function fetchBotActivityReport(options: {
       report: BotMonitorReport;
       rawMatchCount: number;
     }> => {
-      const scopeQ = parsedScope.qualifier;
+      const scopeQ = effectiveScopeQualifier;
       const qPrsCreated = buildSearchString([
         scopeQ,
         'is:pr',
@@ -2952,7 +2964,8 @@ export async function fetchBotActivityReport(options: {
         'sort:updated-desc',
       ]);
 
-      const isOrgScope = parsedScope.kind === 'org' && Boolean(parsedScope.displayScope);
+      const isOrgScope =
+        !hasExplicitRepos && parsedScope.kind === 'org' && Boolean(parsedScope.displayScope);
       const ownerVarDecl = isOrgScope ? ',\n          $ownerLogin: String!' : '';
       const ownerReposField = isOrgScope
         ? `
@@ -3372,11 +3385,17 @@ export async function fetchBotActivityReport(options: {
           });
         };
 
-        if (parsedScope.kind === 'repo' && parsedScope.displayScope) {
-          registerCandidate(parsedScope.displayScope);
-        }
-        for (const r of data.ownerRepos?.repositories?.nodes ?? []) {
-          if (r?.nameWithOwner) registerCandidate(r.nameWithOwner, r.name, r.url);
+        if (hasExplicitRepos) {
+          for (const explicitRepo of normalizedSelected) {
+            registerCandidate(explicitRepo);
+          }
+        } else {
+          if (parsedScope.kind === 'repo' && parsedScope.displayScope) {
+            registerCandidate(parsedScope.displayScope);
+          }
+          for (const r of data.ownerRepos?.repositories?.nodes ?? []) {
+            if (r?.nameWithOwner) registerCandidate(r.nameWithOwner, r.name, r.url);
+          }
         }
         for (const pr of [...prsCreatedNodes, ...prsMergedNodes, ...prsOpenNodes]) {
           registerCandidate(
@@ -3817,6 +3836,7 @@ export async function fetchBotActivityReport(options: {
         botHandle: parsedBot.displayHandle,
         resolvedQueryAuthor: authorQualifier,
         scope: parsedScope.displayScope,
+        selectedRepos: hasExplicitRepos ? normalizedSelected : undefined,
         fromMs: safeFrom,
         toMs: safeTo,
         fetchedAt: Date.now(),
@@ -3913,7 +3933,7 @@ export async function fetchBotActivityReport(options: {
   const runRestAttempt = async (
     authorQualifier: string
   ): Promise<{ report: BotMonitorReport; rawMatchCount: number }> => {
-    const scopeQ = parsedScope.qualifier;
+    const scopeQ = effectiveScopeQualifier;
     const prsCreatedResp = await runRestSearch(
       buildSearchString([
         scopeQ,
@@ -4139,6 +4159,7 @@ export async function fetchBotActivityReport(options: {
       botHandle: parsedBot.displayHandle,
       resolvedQueryAuthor: authorQualifier,
       scope: parsedScope.displayScope,
+      selectedRepos: hasExplicitRepos ? normalizedSelected : undefined,
       fromMs: safeFrom,
       toMs: safeTo,
       fetchedAt: Date.now(),
@@ -4197,6 +4218,7 @@ export async function fetchBotActivityReport(options: {
 export async function fetchBotBacklogSanitation(options: {
   botHandle: string;
   scope?: string;
+  selectedRepos?: string[];
   fromMs: number;
   toMs: number;
   batchPattern?: string;
@@ -4223,6 +4245,8 @@ export async function fetchBotBacklogSanitation(options: {
   }
 
   const parsedScope = parseScopeInput(options.scope ?? '');
+  const normalizedSelected = normalizeSelectedRepos(options.selectedRepos);
+  const hasExplicitRepos = normalizedSelected.length > 0;
   const batchPattern =
     options.batchPattern !== undefined ? options.batchPattern.trim() : DEFAULT_BATCH_PATTERN;
   const batchExcQ = buildBatchExclusionQualifier(batchPattern);
@@ -4236,15 +4260,21 @@ export async function fetchBotBacklogSanitation(options: {
 
   const fromTenMin = Math.floor(safeFrom / 600_000);
   const toTenMin = Math.floor(safeTo / 600_000);
-  const cacheKey = `${parsedBot.slug.toLowerCase()}|${parsedScope.displayScope.toLowerCase()}|${batchPattern.toLowerCase()}|${fromTenMin}|${toTenMin}`;
+  const selectedKey = hasExplicitRepos
+    ? [...normalizedSelected].map((r) => r.toLowerCase()).sort().join(',')
+    : '';
+  const cacheKey = `${parsedBot.slug.toLowerCase()}|${parsedScope.displayScope.toLowerCase()}|${selectedKey}|${batchPattern.toLowerCase()}|${fromTenMin}|${toTenMin}`;
 
   if (!options.forceRefresh) {
     const cached = getCachedSanitationReport(cacheKey);
     if (cached) return cached;
   }
 
-  const scopeQ = parsedScope.qualifier;
-  const isOrgScope = parsedScope.kind === 'org' && Boolean(parsedScope.displayScope);
+  const scopeQ = hasExplicitRepos
+    ? buildExplicitReposQualifier(normalizedSelected)
+    : parsedScope.qualifier;
+  const isOrgScope =
+    !hasExplicitRepos && parsedScope.kind === 'org' && Boolean(parsedScope.displayScope);
 
   // ==================== STEP 1: Milestones, Current Open Queues & Family Repo Discovery ====================
   const qFirstBotPrimary = buildSearchString([
@@ -4529,42 +4559,53 @@ export async function fetchBotBacklogSanitation(options: {
 
   const candidateMap = new Map<string, CandidateRepoInfo>();
 
-  if (parsedScope.kind === 'repo' && parsedScope.displayScope) {
-    candidateMap.set(parsedScope.displayScope.toLowerCase(), {
-      repoFullName: parsedScope.displayScope,
-      repoShortName: repoShortFromFullName(parsedScope.displayScope),
-      repoUrl: `https://github.com/${parsedScope.displayScope}`,
-      knownOpenIssues: openIssuesNow,
-      priorityScore: 1_000_000,
-    });
-  }
-
-  for (const node of d1.ownerRepos?.repositories?.nodes ?? []) {
-    if (!node?.nameWithOwner || node.isArchived) continue;
-    const oIssues = Number(node.issues?.totalCount ?? 0);
-    const oPrs = Number(node.pullRequests?.totalCount ?? 0);
-    candidateMap.set(node.nameWithOwner.toLowerCase(), {
-      repoFullName: node.nameWithOwner,
-      repoShortName: node.name || repoShortFromFullName(node.nameWithOwner),
-      repoUrl: node.url || `https://github.com/${node.nameWithOwner}`,
-      knownOpenIssues: oIssues,
-      priorityScore: oIssues + oPrs * 1.5,
-    });
-  }
-
-  for (const known of options.knownRepos ?? []) {
-    const k = known.repoFullName.toLowerCase();
-    const existing = candidateMap.get(k);
-    if (existing) {
-      // Boost bot-visited repos slightly so both active and stuck-without-bot repos appear together
-      existing.priorityScore += 50;
-    } else {
-      candidateMap.set(k, {
-        repoFullName: known.repoFullName,
-        repoShortName: known.repoShortName,
-        repoUrl: known.repoUrl,
-        priorityScore: 40,
+  if (hasExplicitRepos) {
+    normalizedSelected.forEach((fullName, idx) => {
+      candidateMap.set(fullName.toLowerCase(), {
+        repoFullName: fullName,
+        repoShortName: repoShortFromFullName(fullName),
+        repoUrl: `https://github.com/${fullName}`,
+        priorityScore: 1_000_000 - idx,
       });
+    });
+  } else {
+    if (parsedScope.kind === 'repo' && parsedScope.displayScope) {
+      candidateMap.set(parsedScope.displayScope.toLowerCase(), {
+        repoFullName: parsedScope.displayScope,
+        repoShortName: repoShortFromFullName(parsedScope.displayScope),
+        repoUrl: `https://github.com/${parsedScope.displayScope}`,
+        knownOpenIssues: openIssuesNow,
+        priorityScore: 1_000_000,
+      });
+    }
+
+    for (const node of d1.ownerRepos?.repositories?.nodes ?? []) {
+      if (!node?.nameWithOwner || node.isArchived) continue;
+      const oIssues = Number(node.issues?.totalCount ?? 0);
+      const oPrs = Number(node.pullRequests?.totalCount ?? 0);
+      candidateMap.set(node.nameWithOwner.toLowerCase(), {
+        repoFullName: node.nameWithOwner,
+        repoShortName: node.name || repoShortFromFullName(node.nameWithOwner),
+        repoUrl: node.url || `https://github.com/${node.nameWithOwner}`,
+        knownOpenIssues: oIssues,
+        priorityScore: oIssues + oPrs * 1.5,
+      });
+    }
+
+    for (const known of options.knownRepos ?? []) {
+      const k = known.repoFullName.toLowerCase();
+      const existing = candidateMap.get(k);
+      if (existing) {
+        // Boost bot-visited repos slightly so both active and stuck-without-bot repos appear together
+        existing.priorityScore += 50;
+      } else {
+        candidateMap.set(k, {
+          repoFullName: known.repoFullName,
+          repoShortName: known.repoShortName,
+          repoUrl: known.repoUrl,
+          priorityScore: 40,
+        });
+      }
     }
   }
 
@@ -4722,6 +4763,7 @@ export async function fetchBotBacklogSanitation(options: {
     })
     .filter(
       (r) =>
+        hasExplicitRepos ||
         r.openPrsReal +
           r.openIssues +
           r.early.prsCreated +
@@ -4730,7 +4772,7 @@ export async function fetchBotBacklogSanitation(options: {
           r.recent.issuesCreated +
           r.botRealPrs +
           r.botBatches >
-        0
+          0
     );
 
   const totalBatchPrsInRange = buckets.reduce((acc, b) => acc + b.batchPrs, 0);
@@ -4739,6 +4781,7 @@ export async function fetchBotBacklogSanitation(options: {
     botHandle: parsedBot.displayHandle,
     resolvedQueryAuthor: resolvedAuthor,
     scope: parsedScope.displayScope,
+    selectedRepos: hasExplicitRepos ? normalizedSelected : undefined,
     batchPattern,
     fromMs: safeFrom,
     toMs: safeTo,
@@ -4769,6 +4812,7 @@ export async function fetchBotBacklogSanitation(options: {
  */
 export async function fetchSanitationSubsetBuckets(options: {
   scope: string;
+  hasExplicitSelection?: boolean;
   visibleFullNames: string[];
   hiddenFullNames: string[];
   fromMs: number;
@@ -4788,11 +4832,13 @@ export async function fetchSanitationSubsetBuckets(options: {
   let subsetScopeQ: string;
   if (options.visibleFullNames.length === 1) {
     subsetScopeQ = `repo:${options.visibleFullNames[0]}`;
+  } else if (options.hasExplicitSelection && options.visibleFullNames.length > 1) {
+    subsetScopeQ = buildExplicitReposQualifier(options.visibleFullNames);
   } else if (parsedScope.kind === 'org' && options.hiddenFullNames.length > 0) {
     const exclusions = options.hiddenFullNames.map((r) => `-repo:${r}`).join(' ');
     subsetScopeQ = `${parsedScope.qualifier} ${exclusions}`;
   } else if (options.visibleFullNames.length > 1) {
-    subsetScopeQ = `(${options.visibleFullNames.map((r) => `repo:${r}`).join(' OR ')})`;
+    subsetScopeQ = buildExplicitReposQualifier(options.visibleFullNames);
   } else {
     subsetScopeQ = parsedScope.qualifier;
   }

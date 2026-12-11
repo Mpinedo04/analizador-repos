@@ -3,12 +3,14 @@ import {
   buildBotBucketGrid,
   buildBotTimeBuckets,
   buildDemoBotMonitorReport,
+  buildExplicitReposQualifier,
   computeBotAnimationState,
   computeBotRepoSummaries,
   computeBotTransitions,
   extractLinkedIssueNumbersFromBody,
   hydrateExactRepoSummaries,
   layoutRepoStations,
+  normalizeSelectedRepos,
   parseBotHandle,
   parseScopeInput,
 } from './botMonitor';
@@ -187,5 +189,38 @@ describe('botMonitor utilities', () => {
     expect(hydrated[0].repoShortName).toBe('photocraft');
     expect(hydrated[0].sharePct).toBe(65);
     expect(hydrated[1].sharePct).toBe(35);
+  });
+
+  it('normalizes explicit selectedRepos and builds native multi-repo GitHub Search qualifiers', () => {
+    const normalized = normalizeSelectedRepos([
+      'storytold/photocraft',
+      'https://github.com/storytold/wordcraft/',
+      'STORYTOLD/PHOTOCRAFT',
+      'storytold/pdfcraft.git',
+    ]);
+    expect(normalized).toEqual([
+      'storytold/photocraft',
+      'storytold/wordcraft',
+      'storytold/pdfcraft',
+    ]);
+    expect(buildExplicitReposQualifier(normalized)).toBe(
+      'repo:storytold/photocraft repo:storytold/wordcraft repo:storytold/pdfcraft'
+    );
+
+    const toMs = Date.UTC(2026, 11, 11, 12, 0, 0);
+    const fromMs = toMs - 30 * 24 * 60 * 60 * 1000;
+    const demoFiltered = buildDemoBotMonitorReport(
+      fromMs,
+      toMs,
+      'storytold',
+      'autocraft-bot[bot]',
+      ['storytold/photocraft', 'storytold/wordcraft']
+    );
+    expect(demoFiltered.selectedRepos).toEqual([
+      'storytold/photocraft',
+      'storytold/wordcraft',
+    ]);
+    const uniqueRepos = new Set(demoFiltered.events.map((e) => e.repoShortName));
+    expect(Array.from(uniqueRepos).sort()).toEqual(['photocraft', 'wordcraft']);
   });
 });

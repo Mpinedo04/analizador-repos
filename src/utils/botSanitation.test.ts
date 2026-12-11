@@ -322,4 +322,27 @@ describe('botSanitation pure utilities', () => {
     });
     expect(subsetCmp.verdictTone).toBe('draining');
   });
+
+  it('filters demo sanitation report strictly to manually selected repos including extra catalog repos', () => {
+    const toMs = Date.UTC(2026, 11, 11, 12, 0, 0);
+    const fromMs = toMs - 30 * 24 * 60 * 60 * 1000;
+    const picked = ['storytold/photocraft', 'storytold/pdfcraft', 'storytold/canvas-engine'];
+    const customDemo = buildDemoBacklogSanitationReport({
+      fromMs,
+      toMs,
+      scope: 'storytold',
+      botHandle: 'autocraft-bot[bot]',
+      selectedRepos: picked,
+    });
+
+    expect(customDemo.selectedRepos).toEqual(picked);
+    expect(customDemo.repos.map((r) => r.repoShortName).sort()).toEqual([
+      'canvas-engine',
+      'pdfcraft',
+      'photocraft',
+    ]);
+    const expectedOpenPrs = customDemo.repos.reduce((acc, r) => acc + r.openPrsReal, 0);
+    expect(customDemo.openPrsRealNow).toBe(expectedOpenPrs);
+    expect(customDemo.buckets.length).toBeGreaterThan(0);
+  });
 });

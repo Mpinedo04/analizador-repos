@@ -234,7 +234,8 @@ export function GuideSidebar({
                 <p className="mt-2 text-[11px] text-zinc-400">
                   En <strong className="text-zinc-200">Monitor Bot</strong> rastreas bots como{' '}
                   <code className="text-zinc-200">autocraft-bot[bot]</code> en cualquier rango
-                  personalizado: evalúa el <strong className="text-emerald-300">Saneamiento del Backlog</strong>{' '}
+                  personalizado, eligiendo exactamente qué repos de la org analizar (o en automático):
+                  evalúa el <strong className="text-emerald-300">Saneamiento del Backlog</strong>{' '}
                   (excluyendo lotes temporales como <code className="text-zinc-200">Integration batch</code>),
                   su ruta animada entre repos, PRs reales e issues solucionados.
                 </p>

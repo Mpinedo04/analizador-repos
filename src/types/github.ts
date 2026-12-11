@@ -430,6 +430,8 @@ export interface BotMonitorReport {
   botHandle: string;
   resolvedQueryAuthor: string;
   scope: string;
+  /** Optional explicit list of `owner/repo` chosen manually by the user before analyzing */
+  selectedRepos?: string[];
   fromMs: number;
   toMs: number;
   fetchedAt: number;
@@ -513,6 +515,8 @@ export interface BotBacklogSanitationReport {
   botHandle: string;
   resolvedQueryAuthor: string;
   scope: string;
+  /** Optional explicit list of `owner/repo` chosen manually by the user before analyzing */
+  selectedRepos?: string[];
   batchPattern: string;
   fromMs: number;
   toMs: number;

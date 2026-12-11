@@ -29,24 +29,30 @@ import {
   GitHubApiError,
   fetchBotActivityReport,
   fetchBotBacklogSanitation,
+  fetchGitHubProfileAndRepos,
   fetchSanitationSubsetBuckets,
 } from '../../services/githubApi';
 import type {
   BotBacklogSanitationReport,
   BotMonitorReport,
   BotRangePreset,
+  ProfileRepoItem,
   SanitationSubsetBuckets,
 } from '../../types/github';
 import {
   BOT_REPO_PALETTE,
+  MAX_MANUAL_BOT_REPOS,
   buildDemoBotMonitorReport,
   computeBotRepoSummaries,
   computeBotTransitions,
   formatDurationSpanish,
   formatEventDateTime,
   fromDateTimeLocalValue,
+  getDemoBotOrgRepos,
   getPresetWindowMs,
   hydrateExactRepoSummaries,
+  normalizeSelectedRepos,
+  parseScopeInput,
   toDateTimeLocalValue,
 } from '../../utils/botMonitor';
 import {
@@ -57,6 +63,7 @@ import { formatCompactNumber, formatRelativeDate } from '../../utils/format';
 import { RateLimitBanner } from '../RateLimitBanner';
 import { InfoTooltip } from '../Tooltip';
 import { BotBacklogSanitation } from './BotBacklogSanitation';
+import { BotRepoPicker } from './BotRepoPicker';
 import { BotRouteMap } from './BotRouteMap';
 import { BotTimelineChart } from './BotTimelineChart';
 import { BotWorkLog } from './BotWorkLog';
@@ -118,11 +125,25 @@ export function BotMonitorView({
   const [subsetBuckets, setSubsetBuckets] = useState<SanitationSubsetBuckets | null>(null);
   const [loadingSubset, setLoadingSubset] = useState(false);
 
+  // Manual pre-analysis repository selector state (for organization/owner scopes)
+  const [orgCatalog, setOrgCatalog] = useState<ProfileRepoItem[]>([]);
+  const [orgCatalogMode, setOrgCatalogMode] = useState<'live' | 'demo' | null>(null);
+  const [loadingOrgCatalog, setLoadingOrgCatalog] = useState(false);
+  const [orgCatalogError, setOrgCatalogError] = useState<string | null>(null);
+  const [pickerExpanded, setPickerExpanded] = useState(false);
+  const [manualSelectedRepos, setManualSelectedRepos] = useState<string[]>([]);
+
   const abortRef = useRef<AbortController | null>(null);
   const sanitationAbortRef = useRef<AbortController | null>(null);
   const subsetAbortRef = useRef<AbortController | null>(null);
+  const orgCatalogAbortRef = useRef<AbortController | null>(null);
   const lastSanitationKeyRef = useRef<string>('');
   const pendingForceSanitationRef = useRef<boolean>(false);
+
+  const parsedScopeInput = useMemo(() => parseScopeInput(scopeInput), [scopeInput]);
+  const currentOrgLower =
+    parsedScopeInput.kind === 'org' ? parsedScopeInput.displayScope.toLowerCase() : '';
+  const prevOrgLowerRef = useRef<string>(currentOrgLower);
 
   // Sync when navigated from Profile Explorer shortcut
   useEffect(() => {
@@ -134,11 +155,26 @@ export function BotMonitorView({
     }
   }, [initialScope, initialBotHandle]);
 
+  // Reset manual repo selection & org catalog whenever the user switches to a different org/scope
+  useEffect(() => {
+    if (prevOrgLowerRef.current !== currentOrgLower) {
+      prevOrgLowerRef.current = currentOrgLower;
+      orgCatalogAbortRef.current?.abort();
+      setOrgCatalog([]);
+      setOrgCatalogMode(null);
+      setLoadingOrgCatalog(false);
+      setOrgCatalogError(null);
+      setPickerExpanded(false);
+      setManualSelectedRepos([]);
+    }
+  }, [currentOrgLower]);
+
   useEffect(() => {
     return () => {
       abortRef.current?.abort();
       sanitationAbortRef.current?.abort();
       subsetAbortRef.current?.abort();
+      orgCatalogAbortRef.current?.abort();
     };
   }, []);
 
@@ -155,7 +191,8 @@ export function BotMonitorView({
       targetScope: string,
       fromMs: number,
       toMs: number,
-      forceRefresh = false
+      forceRefresh = false,
+      selectedReposOverride?: string[]
     ) => {
       if (!targetBot.trim()) {
         setValidationError('Introduce el nombre del bot o usuario (ej. autocraft-bot[bot]).');
@@ -164,6 +201,19 @@ export function BotMonitorView({
       if (fromMs >= toMs) {
         setValidationError('La fecha «Desde» debe ser anterior a la fecha «Hasta».');
         return;
+      }
+
+      const parsedTargetScope = parseScopeInput(targetScope);
+      const effectiveSelected =
+        parsedTargetScope.kind === 'org'
+          ? normalizeSelectedRepos(selectedReposOverride ?? manualSelectedRepos)
+          : [];
+
+      // If catalog was loaded from offline Demo, clear it so opening picker in Live mode fetches GitHub repos
+      if (orgCatalogMode === 'demo') {
+        setOrgCatalog([]);
+        setOrgCatalogMode(null);
+        setOrgCatalogError(null);
       }
 
       setValidationError(null);
@@ -186,6 +236,7 @@ export function BotMonitorView({
           scope: targetScope,
           fromMs,
           toMs,
+          selectedRepos: effectiveSelected.length > 0 ? effectiveSelected : undefined,
           forceRefresh,
           signal: controller.signal,
         });
@@ -208,7 +259,7 @@ export function BotMonitorView({
         }
       }
     },
-    []
+    [manualSelectedRepos, orgCatalogMode]
   );
 
   const loadDemoForRange = useCallback(
@@ -217,24 +268,46 @@ export function BotMonitorView({
       toMs: number,
       scopeOverride?: string,
       botOverride?: string,
-      patternOverride?: string
+      patternOverride?: string,
+      selectedReposOverride?: string[]
     ) => {
       abortRef.current?.abort();
       sanitationAbortRef.current?.abort();
       subsetAbortRef.current?.abort();
+      orgCatalogAbortRef.current?.abort();
       setLoading(false);
       setLoadingSanitation(false);
       setLoadingSubset(false);
+      setLoadingOrgCatalog(false);
       setError(null);
       setSanitationError(null);
+      setOrgCatalogError(null);
       setValidationError(null);
       setSubsetBuckets(null);
       const nextBot = botOverride ?? 'autocraft-bot[bot]';
       const nextScope = scopeOverride ?? 'storytold';
       const nextPattern = patternOverride ?? batchPattern;
+      const parsedNextScope = parseScopeInput(nextScope);
+      const effectiveSelected =
+        parsedNextScope.kind === 'org'
+          ? normalizeSelectedRepos(selectedReposOverride ?? manualSelectedRepos)
+          : [];
+
       setBotInput(nextBot);
       setScopeInput(nextScope);
-      setReport(buildDemoBotMonitorReport(fromMs, toMs, nextScope, nextBot));
+      if (parsedNextScope.kind === 'org') {
+        setOrgCatalog(getDemoBotOrgRepos(parsedNextScope.displayScope));
+        setOrgCatalogMode('demo');
+      }
+      setReport(
+        buildDemoBotMonitorReport(
+          fromMs,
+          toMs,
+          nextScope,
+          nextBot,
+          effectiveSelected.length > 0 ? effectiveSelected : undefined
+        )
+      );
       setSanitationReport(
         buildDemoBacklogSanitationReport({
           fromMs,
@@ -242,11 +315,119 @@ export function BotMonitorView({
           scope: nextScope,
           botHandle: nextBot,
           batchPattern: nextPattern,
+          selectedRepos: effectiveSelected.length > 0 ? effectiveSelected : undefined,
         })
       );
     },
-    [batchPattern]
+    [batchPattern, manualSelectedRepos]
   );
+
+  const handleOpenRepoPicker = useCallback(async () => {
+    if (parsedScopeInput.kind !== 'org' || !parsedScopeInput.displayScope) return;
+    const orgName = parsedScopeInput.displayScope;
+
+    if (report?.isDemo) {
+      setOrgCatalog(getDemoBotOrgRepos(orgName));
+      setOrgCatalogMode('demo');
+      setOrgCatalogError(null);
+      setPickerExpanded(true);
+      return;
+    }
+
+    orgCatalogAbortRef.current?.abort();
+    const controller = new AbortController();
+    orgCatalogAbortRef.current = controller;
+    setLoadingOrgCatalog(true);
+    setOrgCatalogError(null);
+    setPickerExpanded(true);
+
+    try {
+      const { repos } = await fetchGitHubProfileAndRepos(orgName, controller.signal);
+      if (!controller.signal.aborted) {
+        setOrgCatalog(repos);
+        setOrgCatalogMode('live');
+      }
+    } catch (err) {
+      if ((err as Error)?.name === 'AbortError') return;
+      setOrgCatalogError(
+        err instanceof GitHubApiError
+          ? err.message
+          : `No se pudieron listar los repositorios de ${orgName}.`
+      );
+    } finally {
+      if (!controller.signal.aborted) {
+        setLoadingOrgCatalog(false);
+      }
+    }
+  }, [parsedScopeInput, report?.isDemo]);
+
+  const handleToggleManualRepo = useCallback((fullName: string) => {
+    setManualSelectedRepos((prev) => {
+      const lower = fullName.toLowerCase();
+      if (prev.some((r) => r.toLowerCase() === lower)) {
+        return prev.filter((r) => r.toLowerCase() !== lower);
+      }
+      if (prev.length >= MAX_MANUAL_BOT_REPOS) return prev;
+      return [...prev, fullName];
+    });
+  }, []);
+
+  const handleSetManualRepos = useCallback((fullNames: string[]) => {
+    setManualSelectedRepos(normalizeSelectedRepos(fullNames));
+  }, []);
+
+  const handleApplyManualRepos = useCallback(
+    (reposOverride?: string[]) => {
+      const nextSelected = normalizeSelectedRepos(reposOverride ?? manualSelectedRepos);
+      if (reposOverride !== undefined) {
+        setManualSelectedRepos(nextSelected);
+      }
+      setPickerExpanded(false);
+
+      const win =
+        parsedRangeMs && parsedRangeMs.fromMs < parsedRangeMs.toMs
+          ? parsedRangeMs
+          : report
+            ? { fromMs: report.fromMs, toMs: report.toMs }
+            : getPresetWindowMs('30d');
+
+      if (report?.isDemo) {
+        loadDemoForRange(
+          win.fromMs,
+          win.toMs,
+          scopeInput || report.scope || 'storytold',
+          botInput || report.botHandle,
+          batchPattern,
+          nextSelected
+        );
+      } else {
+        void executeLiveMonitor(botInput, scopeInput, win.fromMs, win.toMs, false, nextSelected);
+      }
+    },
+    [
+      manualSelectedRepos,
+      parsedRangeMs,
+      report,
+      scopeInput,
+      botInput,
+      batchPattern,
+      loadDemoForRange,
+      executeLiveMonitor,
+    ]
+  );
+
+  const hasPendingManualSelection = useMemo(() => {
+    if (!report) return false;
+    const active = normalizeSelectedRepos(report.selectedRepos)
+      .map((r) => r.toLowerCase())
+      .sort()
+      .join(',');
+    const draft = normalizeSelectedRepos(manualSelectedRepos)
+      .map((r) => r.toLowerCase())
+      .sort()
+      .join(',');
+    return active !== draft;
+  }, [report, manualSelectedRepos]);
 
   const handleSelectPreset = (preset: Exclude<BotRangePreset, 'custom'>) => {
     const win = getPresetWindowMs(preset);
@@ -256,7 +437,15 @@ export function BotMonitorView({
     setValidationError(null);
 
     if (report?.isDemo) {
-      setReport(buildDemoBotMonitorReport(win.fromMs, win.toMs, report.scope, report.botHandle));
+      setReport(
+        buildDemoBotMonitorReport(
+          win.fromMs,
+          win.toMs,
+          report.scope,
+          report.botHandle,
+          report.selectedRepos
+        )
+      );
       setSanitationReport(
         buildDemoBacklogSanitationReport({
           fromMs: win.fromMs,
@@ -264,10 +453,18 @@ export function BotMonitorView({
           scope: report.scope,
           botHandle: report.botHandle,
           batchPattern,
+          selectedRepos: report.selectedRepos,
         })
       );
     } else if (report) {
-      void executeLiveMonitor(botInput, scopeInput, win.fromMs, win.toMs);
+      void executeLiveMonitor(
+        botInput,
+        scopeInput,
+        win.fromMs,
+        win.toMs,
+        false,
+        manualSelectedRepos
+      );
     }
   };
 
@@ -287,7 +484,15 @@ export function BotMonitorView({
       setValidationError('La fecha «Desde» debe ser anterior a la fecha «Hasta».');
       return;
     }
-    void executeLiveMonitor(botInput, scopeInput, parsedRangeMs.fromMs, parsedRangeMs.toMs, false);
+    setPickerExpanded(false);
+    void executeLiveMonitor(
+      botInput,
+      scopeInput,
+      parsedRangeMs.fromMs,
+      parsedRangeMs.toMs,
+      false,
+      manualSelectedRepos
+    );
   };
 
   const handleQuickAutoCraftLive = () => {
@@ -295,9 +500,21 @@ export function BotMonitorView({
       parsedRangeMs && parsedRangeMs.fromMs < parsedRangeMs.toMs
         ? parsedRangeMs
         : getPresetWindowMs('30d');
+    const keepSelection = currentOrgLower === 'storytold' ? manualSelectedRepos : [];
+    if (currentOrgLower !== 'storytold') {
+      setManualSelectedRepos([]);
+    }
     setBotInput('autocraft-bot[bot]');
     setScopeInput('storytold');
-    void executeLiveMonitor('autocraft-bot[bot]', 'storytold', win.fromMs, win.toMs, false);
+    setPickerExpanded(false);
+    void executeLiveMonitor(
+      'autocraft-bot[bot]',
+      'storytold',
+      win.fromMs,
+      win.toMs,
+      false,
+      keepSelection
+    );
   };
 
   const handleQuickDemo = () => {
@@ -305,7 +522,18 @@ export function BotMonitorView({
       parsedRangeMs && parsedRangeMs.fromMs < parsedRangeMs.toMs
         ? parsedRangeMs
         : getPresetWindowMs('30d');
-    loadDemoForRange(win.fromMs, win.toMs, 'storytold', 'autocraft-bot[bot]');
+    const keepSelection = currentOrgLower === 'storytold' ? manualSelectedRepos : [];
+    if (currentOrgLower !== 'storytold') {
+      setManualSelectedRepos([]);
+    }
+    loadDemoForRange(
+      win.fromMs,
+      win.toMs,
+      'storytold',
+      'autocraft-bot[bot]',
+      batchPattern,
+      keepSelection
+    );
   };
 
   const handleRefreshLive = () => {
@@ -314,7 +542,14 @@ export function BotMonitorView({
       parsedRangeMs && parsedRangeMs.fromMs < parsedRangeMs.toMs
         ? parsedRangeMs
         : { fromMs: report.fromMs, toMs: report.toMs };
-    void executeLiveMonitor(botInput, scopeInput, win.fromMs, win.toMs, true);
+    void executeLiveMonitor(
+      botInput,
+      scopeInput,
+      win.fromMs,
+      win.toMs,
+      true,
+      manualSelectedRepos
+    );
   };
 
   // Full repo summaries: prefer exact GraphQL per-repo counts when present (zero truncation!)
@@ -353,7 +588,7 @@ export function BotMonitorView({
   const reportSig = useMemo(
     () =>
       report
-        ? `${report.botHandle}|${report.scope}|${report.fromMs}|${report.toMs}|${report.fetchedAt}`
+        ? `${report.botHandle}|${report.scope}|${(report.selectedRepos ?? []).join(',')}|${report.fromMs}|${report.toMs}|${report.fetchedAt}`
         : '',
     [report]
   );
@@ -381,6 +616,7 @@ export function BotMonitorView({
           fromMs: targetReport.fromMs,
           toMs: targetReport.toMs,
           batchPattern: pattern,
+          selectedRepos: targetReport.selectedRepos,
           knownRepos: fullRepoSummaries.map((r) => ({
             repoFullName: r.repoFullName,
             repoShortName: r.repoShortName,
@@ -436,6 +672,7 @@ export function BotMonitorView({
             scope: report.scope,
             botHandle: report.botHandle,
             batchPattern: nextPattern,
+            selectedRepos: report.selectedRepos,
           })
         );
       } else if (report && hasToken) {
@@ -449,6 +686,7 @@ export function BotMonitorView({
   useEffect(() => {
     const initialKeys = new Set<string>();
     fullRepoSummaries.forEach((r) => initialKeys.add(r.repoFullName.toLowerCase()));
+    (report?.selectedRepos ?? []).forEach((r) => initialKeys.add(r.toLowerCase()));
     if (report?.isDemo) {
       (sanitationReport?.repos ?? []).forEach((r) =>
         initialKeys.add(r.repoFullName.toLowerCase())
@@ -505,6 +743,7 @@ export function BotMonitorView({
         scope: sanitationReport.scope,
         visibleFullNames: visibleSanitationNames,
         hiddenFullNames: hiddenSanitationNames,
+        hasExplicitSelection: Boolean(sanitationReport.selectedRepos?.length),
         fromMs: sanitationReport.fromMs,
         toMs: sanitationReport.toMs,
         batchPattern: sanitationReport.batchPattern,
@@ -757,6 +996,27 @@ export function BotMonitorView({
             </div>
           </div>
 
+          {/* Manual Pre-Analysis Organization Repository Picker */}
+          {parsedScopeInput.kind === 'org' && parsedScopeInput.displayScope && (
+            <BotRepoPicker
+              orgName={parsedScopeInput.displayScope}
+              repos={orgCatalog}
+              loading={loadingOrgCatalog}
+              error={orgCatalogError}
+              expanded={pickerExpanded}
+              isDemoMode={Boolean(report?.isDemo)}
+              selectedRepos={manualSelectedRepos}
+              hasPendingSelection={hasPendingManualSelection}
+              onOpenPicker={() => {
+                void handleOpenRepoPicker();
+              }}
+              onToggleExpanded={() => setPickerExpanded((prev) => !prev)}
+              onToggleRepo={handleToggleManualRepo}
+              onSetSelectedRepos={handleSetManualRepos}
+              onApplySelection={handleApplyManualRepos}
+            />
+          )}
+
           {/* Preset & Custom Date/Time Picker Strip */}
           <div className="rounded-xl border border-zinc-800/80 bg-zinc-950/65 p-3.5">
             <div className="flex flex-wrap items-center justify-between gap-2.5">
@@ -864,7 +1124,9 @@ export function BotMonitorView({
                       parsedRangeMs.fromMs,
                       parsedRangeMs.toMs,
                       scopeInput || 'storytold',
-                      botInput || 'autocraft-bot[bot]'
+                      botInput || 'autocraft-bot[bot]',
+                      batchPattern,
+                      manualSelectedRepos
                     )
                   }
                   className="shrink-0 rounded-md bg-indigo-500/25 px-2.5 py-1 font-medium text-indigo-100 hover:bg-indigo-500/35"
@@ -972,6 +1234,15 @@ export function BotMonitorView({
               <span className="font-mono text-zinc-300">
                 {report.scope ? report.scope : 'Todo GitHub'}
               </span>
+              {report.selectedRepos && report.selectedRepos.length > 0 && (
+                <span
+                  title={report.selectedRepos.join(', ')}
+                  className="rounded-full border border-indigo-500/40 bg-indigo-500/15 px-2 py-0.5 font-mono text-[10px] font-medium text-indigo-200"
+                >
+                  Selección manual ({report.selectedRepos.length}{' '}
+                  {report.selectedRepos.length === 1 ? 'repo' : 'repos'})
+                </span>
+              )}
               <span className="text-zinc-600">·</span>
               <span className="font-mono text-[11px] text-zinc-400">
                 {formatEventDateTime(report.fromMs)} → {formatEventDateTime(report.toMs)}

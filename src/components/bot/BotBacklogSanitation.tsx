@@ -333,7 +333,7 @@ export function BotBacklogSanitation({
 
   // Reset manual milestone overrides when underlying report scope/window changes
   const reportIdentity = report
-    ? `${report.botHandle}|${report.scope}|${report.fromMs}|${report.toMs}|${report.batchPattern}`
+    ? `${report.botHandle}|${report.scope}|${(report.selectedRepos ?? []).join(',')}|${report.fromMs}|${report.toMs}|${report.batchPattern}`
     : '';
   useEffect(() => {
     setManualBotStartMs(null);

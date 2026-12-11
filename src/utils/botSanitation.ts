@@ -8,7 +8,12 @@ import type {
   SanitationTimeBucket,
   SanitationVerdictTone,
 } from '../types/github';
-import { BOT_REPO_PALETTE, type BotBucketSpec, buildBotBucketGrid } from './botMonitor';
+import {
+  BOT_REPO_PALETTE,
+  type BotBucketSpec,
+  buildBotBucketGrid,
+  normalizeSelectedRepos,
+} from './botMonitor';
 
 const HOUR_MS = 60 * 60 * 1000;
 const DAY_MS = 24 * HOUR_MS;
@@ -863,12 +868,14 @@ export function buildDemoBacklogSanitationReport(params: {
   scope?: string;
   botHandle?: string;
   batchPattern?: string;
+  selectedRepos?: string[];
 }): BotBacklogSanitationReport {
   const safeFrom = Math.min(params.fromMs, params.toMs - DAY_MS);
   const safeTo = Math.max(params.toMs, safeFrom + DAY_MS);
   const spanMs = safeTo - safeFrom;
   const orgName =
     params.scope && !params.scope.includes('/') ? params.scope.trim() : 'storytold';
+  const normalizedSelected = normalizeSelectedRepos(params.selectedRepos);
   const singleRepoFilter = params.scope?.includes('/')
     ? params.scope.split('/')[1]?.toLowerCase() ?? null
     : null;
@@ -1058,9 +1065,56 @@ export function buildDemoBacklogSanitationReport(params: {
     },
   ];
 
-  const activeBlueprints = singleRepoFilter
-    ? blueprints.filter((b) => b.name.toLowerCase() === singleRepoFilter)
-    : blueprints;
+  // Additional catalog repos only included when explicitly chosen via manual picker or single-repo scope
+  const extraCatalogBlueprints: DemoRepoBlueprint[] = [
+    {
+      name: 'autocraft',
+      openPrsReal: 42,
+      openIssues: 86,
+      openBatchPrs: 4,
+      weeklyPrIn: 145,
+      weeklyIssueIn: 68,
+      prAbsPre: 0.72,
+      prAbsBot: 0.94,
+      prAbsTrain: 1.09,
+      issAbsPre: 0.70,
+      issAbsPost: 1.02,
+      weeklyBatches: 58,
+      botRealPrsShare: 0.44,
+      botTriageWeekly: 24,
+      hasBot: true,
+    },
+    {
+      name: 'canvas-engine',
+      openPrsReal: 98,
+      openIssues: 142,
+      openBatchPrs: 0,
+      weeklyPrIn: 62,
+      weeklyIssueIn: 74,
+      prAbsPre: 0.54,
+      prAbsBot: 0.56,
+      prAbsTrain: 0.55,
+      issAbsPre: 0.50,
+      issAbsPost: 0.52,
+      weeklyBatches: 0,
+      botRealPrsShare: 0,
+      botTriageWeekly: 0,
+      hasBot: false,
+    },
+  ];
+
+  const allCatalogBlueprints = [...blueprints, ...extraCatalogBlueprints];
+
+  const selectedShortSet =
+    normalizedSelected.length > 0
+      ? new Set(normalizedSelected.map((r) => (r.split('/')[1] ?? r).toLowerCase()))
+      : null;
+
+  const activeBlueprints = selectedShortSet
+    ? allCatalogBlueprints.filter((b) => selectedShortSet.has(b.name.toLowerCase()))
+    : singleRepoFilter
+      ? allCatalogBlueprints.filter((b) => b.name.toLowerCase() === singleRepoFilter)
+      : blueprints;
   const finalBlueprints = activeBlueprints.length > 0 ? activeBlueprints : blueprints;
 
   const phaseSplitMs = botStartMs;
@@ -1167,6 +1221,7 @@ export function buildDemoBacklogSanitationReport(params: {
     botHandle: params.botHandle || 'autocraft-bot[bot]',
     resolvedQueryAuthor: `app/${(params.botHandle || 'autocraft-bot').replace(/\[bot\]$/i, '')}`,
     scope: params.scope || orgName,
+    selectedRepos: normalizedSelected.length > 0 ? normalizedSelected : undefined,
     batchPattern,
     fromMs: safeFrom,
     toMs: safeTo,
