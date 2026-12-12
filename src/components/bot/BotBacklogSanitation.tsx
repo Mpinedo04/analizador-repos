@@ -72,6 +72,8 @@ interface BotBacklogSanitationProps {
   colorMap: Map<string, string>;
   subsetBuckets: SanitationSubsetBuckets | null;
   loadingSubset: boolean;
+  subsetError?: string | null;
+  onRetrySubset?: () => void;
   onHoverRepo: (repoFullName: string | null) => void;
   onToggleRepo: (repoFullName: string) => void;
   onSoloRepo: (repoFullName: string) => void;
@@ -88,11 +90,18 @@ function toDateInputValue(ms: number | null): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }
 
-function fromDateInputValue(val: string): number | null {
+function fromDateInputValue(val: string, clampFromMs?: number, clampToMs?: number): number | null {
   if (!val) return null;
   const parts = val.split('-').map(Number);
   if (parts.length !== 3 || parts.some((n) => !Number.isFinite(n))) return null;
-  return new Date(parts[0], parts[1] - 1, parts[2], 12, 0, 0).getTime();
+  const noon = new Date(parts[0], parts[1] - 1, parts[2], 12, 0, 0).getTime();
+  if (clampFromMs !== undefined && clampToMs !== undefined) {
+    const startOfDay = new Date(parts[0], parts[1] - 1, parts[2], 0, 0, 0).getTime();
+    const endOfDay = new Date(parts[0], parts[1] - 1, parts[2], 23, 59, 59).getTime();
+    if (noon > clampToMs && startOfDay <= clampToMs) return clampToMs;
+    if (noon < clampFromMs && endOfDay >= clampFromMs) return clampFromMs;
+  }
+  return noon;
 }
 
 function formatShortDateEs(ms: number | null): string {
@@ -198,31 +207,63 @@ function SanitationChartTooltip({
           <div className="flex items-center justify-between gap-4">
             <span className="inline-flex items-center gap-1.5 text-zinc-300">
               <span className="h-2 w-2 rounded-full bg-emerald-400" />
-              {entity === 'prs' ? 'Mergeados reales' : 'Resueltos'}
+              {entity === 'issues' ? 'Issues cerrados' : 'Salidas totales de cola'}
             </span>
             <span className="font-mono font-semibold tabular-nums text-emerald-300">
               {formatCompactNumber(pt.resolved)}
             </span>
           </div>
-          <div className="flex items-center justify-between gap-4">
+          {entity !== 'issues' && (
+            <div className="space-y-0.5 pl-3.5 text-[10px] text-zinc-400">
+              <div className="flex items-center justify-between gap-4">
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+                  {entity === 'prs' ? 'Mergeados reales' : 'Mergeados + issues cerrados'}
+                </span>
+                <span className="font-mono tabular-nums text-emerald-300/90">
+                  {formatCompactNumber(pt.resolvedMerged)}
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-4">
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="h-1.5 w-1.5 rounded-full bg-slate-400" />
+                  Cerrados sin merge
+                </span>
+                <span className="font-mono tabular-nums text-slate-300">
+                  {formatCompactNumber(pt.closedUnmergedPrs)}
+                </span>
+              </div>
+            </div>
+          )}
+          <div className="flex items-center justify-between gap-4 border-t border-zinc-800/70 pt-1">
             <span className="inline-flex items-center gap-1.5 text-zinc-300">
               <span className="h-2 w-2 rounded-full bg-indigo-400" />
-              Absorción
+              Absorción de cola
             </span>
             <span
               className={`font-mono font-semibold tabular-nums ${
-                pt.absorptionPct >= 100
-                  ? 'text-emerald-300'
-                  : pt.absorptionPct >= 70
-                    ? 'text-indigo-300'
-                    : 'text-amber-300'
+                !pt.hasIncoming && pt.resolved === 0
+                  ? 'text-zinc-400'
+                  : pt.absorptionPct >= 100
+                    ? 'text-emerald-300'
+                    : pt.absorptionPct >= 70
+                      ? 'text-indigo-300'
+                      : 'text-amber-300'
               }`}
             >
-              {pt.absorptionPct.toFixed(1)}%
+              {!pt.hasIncoming && pt.resolved === 0 ? 'Sin entradas' : `${pt.absorptionPct.toFixed(1)}%`}
             </span>
           </div>
+          {entity !== 'issues' && pt.mergeRatePct !== null && (
+            <div className="flex items-center justify-between gap-4 text-[10px] text-zinc-400">
+              <span>Tasa de merge real (PRs)</span>
+              <span className="font-mono tabular-nums text-zinc-300">
+                {pt.mergeRatePct.toFixed(1)}%
+              </span>
+            </div>
+          )}
           <div className="flex items-center justify-between gap-4">
-            <span className="text-zinc-400">Saldo neto del tramo</span>
+            <span className="text-zinc-400">Saldo neto de cola</span>
             <span
               className={`font-mono font-semibold tabular-nums ${
                 pt.netDelta < 0
@@ -235,14 +276,6 @@ function SanitationChartTooltip({
               {pt.netDelta > 0 ? `+${formatCompactNumber(pt.netDelta)}` : formatCompactNumber(pt.netDelta)}
             </span>
           </div>
-          {entity !== 'issues' && pt.closedUnmergedPrs > 0 && (
-            <div className="flex items-center justify-between gap-4 border-t border-zinc-800/80 pt-1 text-[10px] text-zinc-400">
-              <span>PRs reales cerrados sin merge</span>
-              <span className="font-mono tabular-nums text-zinc-300">
-                {formatCompactNumber(pt.closedUnmergedPrs)}
-              </span>
-            </div>
-          )}
           {pt.batchPrs > 0 && (
             <div className="flex items-center justify-between gap-4 border-t border-zinc-800/80 pt-1 text-[10px] text-sky-300/90">
               <span>Merge train (batches excluidos)</span>
@@ -311,6 +344,8 @@ export function BotBacklogSanitation({
   colorMap,
   subsetBuckets,
   loadingSubset,
+  subsetError = null,
+  onRetrySubset,
   onHoverRepo,
   onToggleRepo,
   onSoloRepo,
@@ -351,11 +386,19 @@ export function BotBacklogSanitation({
     ? Math.max(0, report.repos.length - visibleSanitationRepos.length)
     : 0;
   const isSubsetActive = Boolean(report && report.repos.length > 0 && hiddenSanitationCount > 0);
+  const isEmptySubset = Boolean(isSubsetActive && visibleSanitationRepos.length === 0);
+
+  const activeReposForCoverage = isSubsetActive ? visibleSanitationRepos : report?.repos ?? [];
+  const hasBotActivityInView = useMemo(() => {
+    if (!report) return false;
+    if (activeReposForCoverage.length === 0) return report.botStartMs !== null;
+    return activeReposForCoverage.some((r) => r.botRealPrs + r.botBatches + r.botTriage > 0);
+  }, [report, activeReposForCoverage]);
 
   // Resolve effective buckets & current open queues:
   // 1) All repos visible -> report's exact org/scope buckets
   // 2) Subset in Demo (perBucket available) -> 0ms exact local sum over visible repos
-  // 3) Subset in Live GraphQL -> exact `subsetBuckets` fetched via repo:/-repo: (or full buckets while loading)
+  // 3) Subset in Live GraphQL -> exact `subsetBuckets` (only used when matching current subsetSig)
   const effectiveTimeData = useMemo(() => {
     if (!report) return null;
 
@@ -366,6 +409,16 @@ export function BotBacklogSanitation({
         openIssuesNow: report.openIssuesNow,
         openBatchPrsNow: report.openBatchPrsNow,
         isExactSubset: true,
+      };
+    }
+
+    if (visibleSanitationRepos.length === 0) {
+      return {
+        buckets: [],
+        openPrsRealNow: 0,
+        openIssuesNow: 0,
+        openBatchPrsNow: 0,
+        isExactSubset: false,
       };
     }
 
@@ -388,7 +441,7 @@ export function BotBacklogSanitation({
     }
 
     return {
-      buckets: report.buckets,
+      buckets: [],
       openPrsRealNow: visibleSanitationRepos.reduce((acc, r) => acc + r.openPrsReal, 0),
       openIssuesNow: visibleSanitationRepos.reduce((acc, r) => acc + r.openIssues, 0),
       openBatchPrsNow: visibleSanitationRepos.reduce((acc, r) => acc + r.openBatchPrs, 0),
@@ -396,13 +449,22 @@ export function BotBacklogSanitation({
     };
   }, [report, isSubsetActive, visibleSanitationRepos, subsetBuckets]);
 
+  const rawBotStartMs =
+    isSubsetActive && subsetBuckets && subsetBuckets.botStartMs !== undefined
+      ? subsetBuckets.botStartMs
+      : report?.botStartMs ?? null;
+  const rawMergeTrainMs =
+    isSubsetActive && subsetBuckets && subsetBuckets.mergeTrainStartMs !== undefined
+      ? subsetBuckets.mergeTrainStartMs
+      : report?.mergeTrainStartMs ?? null;
+
   const effectiveBotStartMs =
-    manualBotStartMs !== null ? manualBotStartMs : report?.botStartMs ?? null;
+    manualBotStartMs !== null ? manualBotStartMs : hasBotActivityInView ? rawBotStartMs : null;
   const effectiveMergeTrainMs =
-    manualMergeTrainMs !== null ? manualMergeTrainMs : report?.mergeTrainStartMs ?? null;
+    manualMergeTrainMs !== null ? manualMergeTrainMs : hasBotActivityInView ? rawMergeTrainMs : null;
 
   const series = useMemo(() => {
-    if (!effectiveTimeData) return [];
+    if (!effectiveTimeData || effectiveTimeData.buckets.length === 0) return [];
     return computeSanitationSeries({
       buckets: effectiveTimeData.buckets,
       openPrsRealNow: effectiveTimeData.openPrsRealNow,
@@ -413,6 +475,7 @@ export function BotBacklogSanitation({
 
   const comparison = useMemo(() => {
     if (!report || !effectiveTimeData) return null;
+    if (isEmptySubset) return null;
     if (isSubsetActive && !effectiveTimeData.isExactSubset && visibleSanitationRepos.length > 0) {
       // Instant 0ms KPI recalculation from per-repo exact phases while subset buckets load
       return computeSanitationComparisonFromRepos({
@@ -428,13 +491,16 @@ export function BotBacklogSanitation({
       buckets: effectiveTimeData.buckets,
       entity,
       botStartMs: effectiveBotStartMs,
+      hasBotActivity: hasBotActivityInView,
     });
   }, [
     report,
     effectiveTimeData,
+    isEmptySubset,
     isSubsetActive,
     visibleSanitationRepos,
     effectiveBotStartMs,
+    hasBotActivityInView,
     entity,
   ]);
 
@@ -445,12 +511,13 @@ export function BotBacklogSanitation({
       fromMs: report.fromMs,
       toMs: report.toMs,
       phaseSplitMs: report.phaseSplitMs,
+      effectiveBotStartMs: manualBotStartMs !== null ? manualBotStartMs : undefined,
       entity,
       sortBy,
       sortDir,
       colorMap,
     });
-  }, [report, entity, sortBy, sortDir, colorMap]);
+  }, [report, manualBotStartMs, entity, sortBy, sortDir, colorMap]);
 
   const maxRepoBacklog = useMemo(
     () => Math.max(1, ...evaluatedRepos.map((r) => r.openTotal)),
@@ -550,9 +617,38 @@ export function BotBacklogSanitation({
     );
   }
 
-  if (!report || !comparison || !effectiveTimeData) return null;
+  if (!report || !effectiveTimeData) return null;
+
+  if (isEmptySubset) {
+    return (
+      <div className="mt-4 flex flex-col items-center justify-center gap-3 rounded-xl border border-dashed border-zinc-800 bg-zinc-950/70 px-6 py-10 text-center">
+        <Layers className="h-6 w-6 text-indigo-400" />
+        <p className="text-xs font-medium text-zinc-200">
+          El repositorio filtrado no está incluido en los {report.repos.length} repositorios de la
+          matriz de saneamiento actual.
+        </p>
+        <p className="max-w-md text-[11px] text-zinc-500">
+          Restaura todos los repositorios o elige este repo desde «Elegir repos de {report.scope}»
+          para incluirlo explícitamente en el análisis de saneamiento.
+        </p>
+        <button
+          type="button"
+          onClick={onShowAllRepos}
+          className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-500/40 bg-indigo-500/15 px-3 py-1.5 text-xs font-medium text-indigo-200 hover:bg-indigo-500/25"
+        >
+          <RotateCcw className="h-3.5 w-3.5" />
+          Restaurar todos los repositorios
+        </button>
+      </div>
+    );
+  }
+
+  if (!comparison) return null;
 
   const isShortWindow = report.toMs - report.fromMs < 14 * DAY_MS;
+  const chartNeedsSubsetSync = isSubsetActive && !effectiveTimeData.isExactSubset;
+  const entityShortLabel =
+    entity === 'prs' ? 'PRs reales' : entity === 'issues' ? 'Issues' : 'PRs + Issues';
 
   const verdictStyle =
     comparison.verdictTone === 'draining'
@@ -569,7 +665,8 @@ export function BotBacklogSanitation({
         : 'border-rose-500/40 bg-rose-500/20 text-rose-200';
 
   const netToneClass =
-    comparison.netBacklogPerWeek.recent < 0
+    comparison.netBacklogPerWeek.recent < 0 ||
+    (comparison.netBacklogPerWeek.recent === 0 && comparison.selectedAbsorption.recentPct >= 100)
       ? 'text-emerald-300'
       : comparison.netBacklogPerWeek.recent < comparison.netBacklogPerWeek.before
         ? 'text-amber-300'
@@ -588,45 +685,71 @@ export function BotBacklogSanitation({
 
   return (
     <div className="mt-4 space-y-5">
-      {/* Control Strip: Merge-Train Batch Exclusion + Milestones + GraphQL Cost */}
+      {/* Control Strip: Global Entity Selector + Batch Exclusion + Milestones + GraphQL Cost */}
       <div className="space-y-2.5 rounded-xl border border-zinc-800/85 bg-zinc-950/70 p-3.5">
         <div className="flex flex-wrap items-center justify-between gap-2.5">
-          {/* Batch exclusion form */}
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              onApplyBatchPattern(patternDraft.trim());
-            }}
-            className="flex flex-wrap items-center gap-2 text-[11px]"
-          >
-            <label
-              htmlFor="sanitation-batch-pattern"
-              className="inline-flex items-center gap-1 font-medium text-zinc-400"
+          <div className="flex flex-wrap items-center gap-3">
+            {/* Global Entity Selector (controls Verdict, KPI 4, Charts, and Matrix simultaneously) */}
+            <div className="inline-flex items-center rounded-lg border border-zinc-800 bg-[#111114] p-0.5 text-[11px]">
+              {(
+                [
+                  { key: 'prs', label: 'PRs reales' },
+                  { key: 'issues', label: 'Issues' },
+                  { key: 'both', label: 'Ambos' },
+                ] as const
+              ).map((opt) => (
+                <button
+                  key={opt.key}
+                  type="button"
+                  onClick={() => setEntity(opt.key)}
+                  className={`rounded-md px-2.5 py-1 font-medium transition-colors ${
+                    entity === opt.key
+                      ? 'bg-emerald-500/20 text-emerald-200'
+                      : 'text-zinc-400 hover:text-zinc-200'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+
+            {/* Batch exclusion form */}
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                onApplyBatchPattern(patternDraft.trim());
+              }}
+              className="flex flex-wrap items-center gap-2 text-[11px]"
             >
-              <Filter className="h-3.5 w-3.5 text-sky-400" />
-              Excluir batches:
-            </label>
-            <input
-              id="sanitation-batch-pattern"
-              type="text"
-              value={patternDraft}
-              onChange={(e) => setPatternDraft(e.target.value)}
-              placeholder="Integration batch"
-              className="w-44 rounded-lg border border-zinc-800 bg-[#111114] px-2.5 py-1 font-mono text-[11px] text-zinc-200 placeholder-zinc-600 focus:border-sky-500/50 focus:outline-none"
-            />
-            {patternDraft.trim() !== batchPattern.trim() && (
-              <button
-                type="submit"
-                className="rounded-lg bg-sky-500/20 px-2.5 py-1 font-medium text-sky-200 transition-colors hover:bg-sky-500/30"
+              <label
+                htmlFor="sanitation-batch-pattern"
+                className="inline-flex items-center gap-1 font-medium text-zinc-400"
               >
-                Aplicar
-              </button>
-            )}
-            <InfoTooltip
-              text="Excluye PRs desechables del merge train (NOT in:title) de los conteos de PRs reales creados, mergeados y abiertos. Admite varios patrones separados por coma."
-              align="left"
-            />
-          </form>
+                <Filter className="h-3.5 w-3.5 text-sky-400" />
+                Excluir batches:
+              </label>
+              <input
+                id="sanitation-batch-pattern"
+                type="text"
+                value={patternDraft}
+                onChange={(e) => setPatternDraft(e.target.value)}
+                placeholder="Integration batch"
+                className="w-40 rounded-lg border border-zinc-800 bg-[#111114] px-2.5 py-1 font-mono text-[11px] text-zinc-200 placeholder-zinc-600 focus:border-sky-500/50 focus:outline-none"
+              />
+              {patternDraft.trim() !== batchPattern.trim() && (
+                <button
+                  type="submit"
+                  className="rounded-lg bg-sky-500/20 px-2.5 py-1 font-medium text-sky-200 transition-colors hover:bg-sky-500/30"
+                >
+                  Aplicar
+                </button>
+              )}
+              <InfoTooltip
+                text="Flujo global del alcance (todos los autores, humanos + bot). Excluye PRs desechables del merge train (NOT in:title, hasta 3 patrones separados por coma) para medir saneamiento real."
+                align="left"
+              />
+            </form>
+          </div>
 
           {/* Separate Merge Train load pill + Milestones toggle */}
           <div className="flex flex-wrap items-center gap-2 text-[11px]">
@@ -666,55 +789,72 @@ export function BotBacklogSanitation({
           </div>
         </div>
 
+        <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] text-zinc-500">
+          <span>
+            Alcance de esta pestaña: <strong className="text-zinc-300">flujo completo de la cola (humanos + bot, sin batches)</strong> — a diferencia de los 6 KPIs superiores, que miden solo la actividad directa de <span className="font-mono text-zinc-400">{report.botHandle}</span>.
+          </span>
+        </div>
+
         {/* Optional Collapsible Manual Milestone Controls */}
         {milestonePanelOpen && (
-          <div className="flex flex-wrap items-end gap-3 border-t border-zinc-800/80 pt-2.5 text-[11px]">
-            <div>
-              <label
-                htmlFor="milestone-bot-start"
-                className="mb-1 block text-[10px] uppercase tracking-wider text-purple-300/90"
-              >
-                Inicio del bot ({manualBotStartMs !== null ? 'manual' : 'auto'})
-              </label>
-              <input
-                id="milestone-bot-start"
-                type="date"
-                value={toDateInputValue(effectiveBotStartMs)}
-                onChange={(e) => setManualBotStartMs(fromDateInputValue(e.target.value))}
-                style={{ colorScheme: 'dark' }}
-                className="rounded-lg border border-zinc-800 bg-[#111114] px-2.5 py-1 font-mono text-[11px] text-zinc-200 focus:border-purple-500/50 focus:outline-none"
-              />
-            </div>
+          <div className="space-y-2 border-t border-zinc-800/80 pt-2.5 text-[11px]">
+            <div className="flex flex-wrap items-end gap-3">
+              <div>
+                <label
+                  htmlFor="milestone-bot-start"
+                  className="mb-1 block text-[10px] uppercase tracking-wider text-purple-300/90"
+                >
+                  Inicio del bot ({manualBotStartMs !== null ? 'manual' : 'auto'})
+                </label>
+                <input
+                  id="milestone-bot-start"
+                  type="date"
+                  value={toDateInputValue(effectiveBotStartMs)}
+                  onChange={(e) =>
+                    setManualBotStartMs(fromDateInputValue(e.target.value, report.fromMs, report.toMs))
+                  }
+                  style={{ colorScheme: 'dark' }}
+                  className="rounded-lg border border-zinc-800 bg-[#111114] px-2.5 py-1 font-mono text-[11px] text-zinc-200 focus:border-purple-500/50 focus:outline-none"
+                />
+              </div>
 
-            <div>
-              <label
-                htmlFor="milestone-train-start"
-                className="mb-1 block text-[10px] uppercase tracking-wider text-sky-300/90"
-              >
-                Arranque merge train ({manualMergeTrainMs !== null ? 'manual' : 'auto'})
-              </label>
-              <input
-                id="milestone-train-start"
-                type="date"
-                value={toDateInputValue(effectiveMergeTrainMs)}
-                onChange={(e) => setManualMergeTrainMs(fromDateInputValue(e.target.value))}
-                style={{ colorScheme: 'dark' }}
-                className="rounded-lg border border-zinc-800 bg-[#111114] px-2.5 py-1 font-mono text-[11px] text-zinc-200 focus:border-sky-500/50 focus:outline-none"
-              />
-            </div>
+              <div>
+                <label
+                  htmlFor="milestone-train-start"
+                  className="mb-1 block text-[10px] uppercase tracking-wider text-sky-300/90"
+                >
+                  Arranque merge train ({manualMergeTrainMs !== null ? 'manual' : 'auto'})
+                </label>
+                <input
+                  id="milestone-train-start"
+                  type="date"
+                  value={toDateInputValue(effectiveMergeTrainMs)}
+                  onChange={(e) =>
+                    setManualMergeTrainMs(fromDateInputValue(e.target.value, report.fromMs, report.toMs))
+                  }
+                  style={{ colorScheme: 'dark' }}
+                  className="rounded-lg border border-zinc-800 bg-[#111114] px-2.5 py-1 font-mono text-[11px] text-zinc-200 focus:border-sky-500/50 focus:outline-none"
+                />
+              </div>
 
-            {(manualBotStartMs !== null || manualMergeTrainMs !== null) && (
-              <button
-                type="button"
-                onClick={() => {
-                  setManualBotStartMs(null);
-                  setManualMergeTrainMs(null);
-                }}
-                className="inline-flex items-center gap-1 rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1 text-[11px] text-zinc-300 hover:text-white"
-              >
-                <RotateCcw className="h-3 w-3" />
-                Restaurar auto
-              </button>
+              {(manualBotStartMs !== null || manualMergeTrainMs !== null) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setManualBotStartMs(null);
+                    setManualMergeTrainMs(null);
+                  }}
+                  className="inline-flex items-center gap-1 rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1 text-[11px] text-zinc-300 hover:text-white"
+                >
+                  <RotateCcw className="h-3 w-3" />
+                  Restaurar auto
+                </button>
+              )}
+            </div>
+            {!report.isDemo && (
+              <p className="text-[10px] text-zinc-500">
+                En modo en vivo, ajustar el hito manualmente recalcula al instante el veredicto, los 4 KPIs y las marcas de la gráfica (la tabla por repositorio conserva el corte original de la consulta GraphQL).
+              </p>
             )}
           </div>
         )}
@@ -835,7 +975,8 @@ export function BotBacklogSanitation({
             </span>
           </div>
           <div className="mt-1 text-[10px] text-zinc-500">
-            mergeados / creados (sin batches)
+            salidas / creados · merge real: {comparison.prAbsorption.beforeMergePct.toFixed(0)}% →{' '}
+            {comparison.prAbsorption.recentMergePct.toFixed(0)}%
           </div>
         </div>
 
@@ -894,26 +1035,27 @@ export function BotBacklogSanitation({
             </span>
             <span
               className={`ml-auto rounded px-1.5 py-0.5 text-[10px] font-semibold ${
-                comparison.mergesPerWeek.deltaPct > 0
+                comparison.mergesPerWeek.deltaPct === null || comparison.mergesPerWeek.deltaPct > 0
                   ? 'bg-emerald-500/15 text-emerald-300'
                   : comparison.mergesPerWeek.deltaPct < 0
                     ? 'bg-rose-500/15 text-rose-300'
                     : 'bg-zinc-800 text-zinc-400'
               }`}
             >
-              {comparison.mergesPerWeek.deltaPct >= 0 ? '+' : ''}
-              {comparison.mergesPerWeek.deltaPct}%
+              {comparison.mergesPerWeek.deltaPct === null
+                ? 'Nuevo'
+                : `${comparison.mergesPerWeek.deltaPct >= 0 ? '+' : ''}${comparison.mergesPerWeek.deltaPct}%`}
             </span>
           </div>
           <div className="mt-1 text-[10px] text-zinc-500">
-            PRs reales integrados por semana
+            solo PRs reales integrados / sem
           </div>
         </div>
 
         {/* KPI 4: Weekly Net Backlog Balance */}
         <div className="rounded-xl border border-zinc-800/90 bg-zinc-950/75 p-3.5">
           <div className="flex items-center justify-between text-[11px] text-zinc-400">
-            <span>Saldo neto backlog</span>
+            <span>Saldo neto ({entityShortLabel})</span>
             <ShieldCheck className={`h-3.5 w-3.5 ${netToneClass}`} />
           </div>
           <div className="mt-2 flex items-baseline gap-2 font-mono tabular-nums">
@@ -926,7 +1068,7 @@ export function BotBacklogSanitation({
             </span>
           </div>
           <div className="mt-1 flex items-center justify-between text-[10px] text-zinc-500">
-            <span>entrantes − resueltos</span>
+            <span>entrantes − salidas totales</span>
             <span className={`font-medium ${netToneClass}`}>{comparison.verdictBadge}</span>
           </div>
         </div>
@@ -935,31 +1077,11 @@ export function BotBacklogSanitation({
       {/* Section 2: Main Evolutionary Chart (Recharts) */}
       <div className="space-y-3 rounded-xl border border-zinc-800/85 bg-[#0b0b0f] p-4">
         <div className="flex flex-wrap items-center justify-between gap-2.5">
-          {/* Left: Entity Selector (PRs reales | Issues | Ambos) */}
+          {/* Left: Granularity & Open Queue Summary */}
           <div className="flex flex-wrap items-center gap-2">
-            <div className="inline-flex items-center rounded-lg border border-zinc-800 bg-zinc-950 p-0.5 text-[11px]">
-              {(
-                [
-                  { key: 'prs', label: 'PRs reales' },
-                  { key: 'issues', label: 'Issues' },
-                  { key: 'both', label: 'Ambos' },
-                ] as const
-              ).map((opt) => (
-                <button
-                  key={opt.key}
-                  type="button"
-                  onClick={() => setEntity(opt.key)}
-                  className={`rounded-md px-2.5 py-1 font-medium transition-colors ${
-                    entity === opt.key
-                      ? 'bg-zinc-800 text-zinc-100'
-                      : 'text-zinc-400 hover:text-zinc-200'
-                  }`}
-                >
-                  {opt.label}
-                </button>
-              ))}
-            </div>
-
+            <span className="rounded-md border border-zinc-800 bg-zinc-950 px-2 py-0.5 font-mono text-[10px] font-medium text-emerald-300">
+              {entityShortLabel}
+            </span>
             <span className="font-mono text-[11px] text-zinc-500">
               {report.granularityLabel} · cola actual:{' '}
               <strong className="text-zinc-300">
@@ -1009,10 +1131,20 @@ export function BotBacklogSanitation({
               </span>
               <span className="inline-flex items-center gap-1.5">
                 <span className="h-2.5 w-2.5 rounded-sm bg-emerald-400/85" />
-                {entity === 'prs' ? 'Mergeados reales' : 'Resueltos'}
+                {entity === 'prs'
+                  ? 'Mergeados reales'
+                  : entity === 'issues'
+                    ? 'Issues cerrados'
+                    : 'Mergeados + issues'}
               </span>
+              {entity !== 'issues' && (
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="h-2.5 w-2.5 rounded-sm bg-slate-500" />
+                  Cerrados sin merge
+                </span>
+              )}
               <span className="inline-flex items-center gap-1.5">
-                <span className="h-0.5 w-4 bg-indigo-400" />% Absorción (eje der.)
+                <span className="h-0.5 w-4 bg-indigo-400" />% Absorción de cola (eje der.)
               </span>
               <span className="inline-flex items-center gap-1.5 text-cyan-300/90">
                 <span className="h-0.5 w-4 border-t border-dashed border-cyan-400" />
@@ -1041,7 +1173,7 @@ export function BotBacklogSanitation({
               Inicio bot ({formatShortDateEs(effectiveBotStartMs)})
             </span>
           )}
-          {mergeTrainLabel && (
+          {mergeTrainLabel && mergeTrainLabel !== botStartLabel && (
             <span className="inline-flex items-center gap-1.5 text-sky-300">
               <span className="h-3 w-0.5 border-l border-dashed border-sky-400" />
               Merge train ({formatShortDateEs(effectiveMergeTrainMs)})
@@ -1049,9 +1181,37 @@ export function BotBacklogSanitation({
           )}
         </div>
 
-        {/* Chart Canvas */}
+        {/* Chart Canvas (never mixes global buckets with filtered open counts) */}
         <div className="h-[310px] w-full">
-          <ResponsiveContainer width="100%" height="100%">
+          {chartNeedsSubsetSync ? (
+            <div className="flex h-full flex-col items-center justify-center gap-2.5 rounded-lg border border-zinc-800/70 bg-zinc-950/60 px-4 text-center">
+              {subsetError ? (
+                <>
+                  <AlertTriangle className="h-5 w-5 text-amber-400" />
+                  <p className="max-w-md text-xs text-amber-200">{subsetError}</p>
+                  {onRetrySubset && (
+                    <button
+                      type="button"
+                      onClick={onRetrySubset}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/35 bg-amber-500/15 px-3 py-1 text-[11px] font-medium text-amber-100 hover:bg-amber-500/25"
+                    >
+                      <RefreshCw className="h-3 w-3" />
+                      Reintentar subconjunto
+                    </button>
+                  )}
+                </>
+              ) : (
+                <>
+                  <Loader2 className="h-5 w-5 animate-spin text-indigo-400" />
+                  <p className="text-xs text-zinc-300">
+                    Recalculando series temporales exactas para {visibleSanitationRepos.length}{' '}
+                    {visibleSanitationRepos.length === 1 ? 'repositorio' : 'repositorios'}...
+                  </p>
+                </>
+              )}
+            </div>
+          ) : (
+          <ResponsiveContainer key={`sanitation-chart-${chartView}`} width="100%" height="100%">
             {chartView === 'flow' ? (
               <ComposedChart data={series} margin={{ top: 14, right: 14, left: -8, bottom: 2 }}>
                 <CartesianGrid strokeDasharray="3 3" stroke="#27272a" vertical={false} />
@@ -1135,13 +1295,26 @@ export function BotBacklogSanitation({
                 />
                 <Bar
                   yAxisId="count"
-                  dataKey="resolved"
-                  name="Resueltos"
+                  dataKey="resolvedMerged"
+                  stackId="out"
+                  name={entity === 'issues' ? 'Issues cerrados' : 'Mergeados reales'}
                   fill="#10b981"
                   fillOpacity={0.88}
-                  radius={[3, 3, 0, 0]}
+                  radius={entity === 'issues' ? [3, 3, 0, 0] : [0, 0, 0, 0]}
                   maxBarSize={24}
                 />
+                {entity !== 'issues' && (
+                  <Bar
+                    yAxisId="count"
+                    dataKey="closedUnmergedPrs"
+                    stackId="out"
+                    name="Cerrados sin merge"
+                    fill="#64748b"
+                    fillOpacity={0.85}
+                    radius={[3, 3, 0, 0]}
+                    maxBarSize={24}
+                  />
+                )}
                 <Line
                   yAxisId="pct"
                   type="monotone"
@@ -1223,6 +1396,7 @@ export function BotBacklogSanitation({
                     stroke="#818cf8"
                     strokeWidth={2.2}
                     fill="url(#rpSanOpenPrs)"
+                    isAnimationActive={false}
                   />
                 )}
                 {(entity === 'issues' || entity === 'both') && (
@@ -1234,11 +1408,13 @@ export function BotBacklogSanitation({
                     stroke="#22d3ee"
                     strokeWidth={2.2}
                     fill="url(#rpSanOpenIss)"
+                    isAnimationActive={false}
                   />
                 )}
               </AreaChart>
             )}
           </ResponsiveContainer>
+          )}
         </div>
       </div>
 
@@ -1250,8 +1426,11 @@ export function BotBacklogSanitation({
               Matriz de saneamiento por repositorio ({evaluatedRepos.length})
             </h3>
             <p className="text-[11px] text-zinc-400">
-              Compara dónde el bot está drenando la cola, dónde sigue congestionada la revisión y
-              qué repositorios acumulan atasco sin cobertura.
+              Compara dónde se está drenando la cola ({entityShortLabel}) y qué repositorios siguen
+              sin cobertura · Clic en un repo: ocultar · Doble clic: aislar.
+              {!report.selectedRepos?.length && evaluatedRepos.length >= 12 && (
+                <span className="text-zinc-500"> (Mostrando top 12 de {report.scope})</span>
+              )}
             </p>
           </div>
 
@@ -1297,7 +1476,7 @@ export function BotBacklogSanitation({
               <tr className="border-b border-zinc-800/90 text-[11px] text-zinc-400">
                 <th className="px-3.5 py-2.5 font-medium">Repositorio</th>
                 <th className="px-3 py-2.5 font-medium">Backlog actual (PRs + Issues)</th>
-                <th className="px-3 py-2.5 font-medium">Evolución absorción y saldo</th>
+                <th className="px-3 py-2.5 font-medium">Evolución ({entityShortLabel})</th>
                 <th className="px-3 py-2.5 font-medium">Cobertura del bot</th>
                 <th className="px-3 py-2.5 font-medium">Diagnóstico</th>
                 <th className="px-3 py-2.5 text-right font-medium">Salud</th>

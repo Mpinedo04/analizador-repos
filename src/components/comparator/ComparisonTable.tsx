@@ -25,10 +25,16 @@ type SortKey =
   | 'globalScore'
   | 'openPrs'
   | 'openIssues'
-  | 'prDensity1k'
+  | 'prIssueRatio'
   | 'weightedPressure1k'
   | 'absorptionRate30d'
   | 'stalePercentage';
+
+function textToneClass(tone: 'emerald' | 'amber' | 'rose'): string {
+  if (tone === 'emerald') return 'text-emerald-300';
+  if (tone === 'amber') return 'text-amber-300';
+  return 'text-rose-300';
+}
 
 export function ComparisonTable({
   items,
@@ -48,9 +54,15 @@ export function ComparisonTable({
   };
 
   const sortedItems = useMemo(() => {
-    const copy = [...items];
-    copy.sort((a, b) => {
-      const factor = sortDir === 'asc' ? 1 : -1;
+    const completeRows = items.filter(
+      (item) => item.loadingPhase === 'complete' && item.health && item.metrics
+    );
+    const incompleteRows = items.filter(
+      (item) => !(item.loadingPhase === 'complete' && item.health && item.metrics)
+    );
+
+    const factor = sortDir === 'asc' ? 1 : -1;
+    completeRows.sort((a, b) => {
       if (sortKey === 'name') {
         return a.fullName.localeCompare(b.fullName) * factor;
       }
@@ -58,29 +70,31 @@ export function ComparisonTable({
       const getNum = (item: RepoAnalysis): number => {
         switch (sortKey) {
           case 'stars':
-            return item.metadata?.stars ?? -1;
+            return item.metadata?.stars ?? 0;
           case 'globalScore':
-            return item.health?.globalScore ?? -1;
+            return item.health?.globalScore ?? 0;
           case 'openPrs':
-            return item.metrics?.openPrs ?? -1;
+            return item.metrics?.openPrs ?? 0;
           case 'openIssues':
-            return item.metrics?.openIssues ?? -1;
-          case 'prDensity1k':
-            return item.health?.derived.prDensity1k ?? -1;
+            return item.metrics?.openIssues ?? 0;
+          case 'prIssueRatio':
+            return item.health?.derived.prIssueRatio ?? 0;
           case 'weightedPressure1k':
-            return item.health?.derived.weightedPressure1k ?? -1;
+            return item.health?.derived.weightedPressure1k ?? 0;
           case 'absorptionRate30d':
-            return item.health?.derived.absorptionRate30d ?? -1;
+            return item.health?.derived.absorptionRate30d ?? 0;
           case 'stalePercentage':
-            return item.health?.derived.stalePercentage ?? -1;
+            return item.health?.derived.stalePercentage ?? 0;
           default:
-            return -1;
+            return 0;
         }
       };
 
       return (getNum(a) - getNum(b)) * factor;
     });
-    return copy;
+
+    // Always keep pending/loading/error rows cleanly pinned at the bottom regardless of sortDir
+    return [...completeRows, ...incompleteRows];
   }, [items, sortKey, sortDir]);
 
   if (items.length === 0) return null;
@@ -161,34 +175,61 @@ export function ComparisonTable({
                 <div className="inline-flex items-center gap-1">
                   <button
                     type="button"
+                    onClick={() => toggleSort('prIssueRatio')}
+                    className="inline-flex items-center gap-1 hover:text-zinc-200"
+                  >
+                    Ratio {renderSortIcon('prIssueRatio')}
+                  </button>
+                  <InfoTooltip
+                    text="Ratio PRs / Issues abiertos. ≤0.5x óptimo, ≤0.93x verde; >1.2x con >50 PRs alerta de cuello de botella."
+                    align="right"
+                  />
+                </div>
+              </th>
+              <th className="px-3 py-3 text-right">
+                <div className="inline-flex items-center gap-1">
+                  <button
+                    type="button"
                     onClick={() => toggleSort('weightedPressure1k')}
                     className="inline-flex items-center gap-1 hover:text-zinc-200"
                   >
                     Presión {renderSortIcon('weightedPressure1k')}
                   </button>
                   <InfoTooltip
-                    text="(PRs × 2 + Issues) / baseEstrellas × 1000. Mide la carga técnica relativa a la popularidad."
+                    text="(PRs × 2 + Issues) / baseEstrellas × 1000. ≤60 verde, 61–150 ámbar, >150 rojo."
                     align="right"
                   />
                 </div>
               </th>
               <th className="px-3 py-3 text-right">
-                <button
-                  type="button"
-                  onClick={() => toggleSort('absorptionRate30d')}
-                  className="inline-flex items-center gap-1 hover:text-zinc-200"
-                >
-                  Absorción {renderSortIcon('absorptionRate30d')}
-                </button>
+                <div className="inline-flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => toggleSort('absorptionRate30d')}
+                    className="inline-flex items-center gap-1 hover:text-zinc-200"
+                  >
+                    Absorción {renderSortIcon('absorptionRate30d')}
+                  </button>
+                  <InfoTooltip
+                    text="Cierres / entradas de los últimos 30 días. ≥100% drena la cola; ≥70% verde, 40–69% ámbar, <40% rojo."
+                    align="right"
+                  />
+                </div>
               </th>
               <th className="px-3 py-3 text-right">
-                <button
-                  type="button"
-                  onClick={() => toggleSort('stalePercentage')}
-                  className="inline-flex items-center gap-1 hover:text-zinc-200"
-                >
-                  +60d {renderSortIcon('stalePercentage')}
-                </button>
+                <div className="inline-flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => toggleSort('stalePercentage')}
+                    className="inline-flex items-center gap-1 hover:text-zinc-200"
+                  >
+                    +60d {renderSortIcon('stalePercentage')}
+                  </button>
+                  <InfoTooltip
+                    text="% de la cola abierta sin actividad en +60 días. ≤30% verde, 31–60% ámbar, >60% rojo."
+                    align="right"
+                  />
+                </div>
               </th>
               <th className="px-4 py-3 text-right">Acciones</th>
             </tr>
@@ -250,7 +291,7 @@ export function ComparisonTable({
                   </td>
 
                   {isBusy ? (
-                    <td colSpan={7} className="px-3 py-3 text-zinc-400">
+                    <td colSpan={8} className="px-3 py-3 text-zinc-400">
                       <span className="inline-flex items-center gap-2 text-xs">
                         <Loader2 className="h-3.5 w-3.5 animate-spin text-indigo-400" />
                         {item.loadingPhase === 'metadata'
@@ -259,7 +300,7 @@ export function ComparisonTable({
                       </span>
                     </td>
                   ) : item.loadingPhase === 'error' ? (
-                    <td colSpan={7} className="px-3 py-3 text-rose-300">
+                    <td colSpan={8} className="px-3 py-3 text-rose-300">
                       <span className="inline-flex items-center gap-1.5 text-xs">
                         <AlertCircle className="h-3.5 w-3.5 shrink-0" />
                         <span className="truncate max-w-md">{item.error}</span>
@@ -282,23 +323,50 @@ export function ComparisonTable({
                         </span>
                       </td>
                       <td className="px-3 py-3 text-right font-mono tabular-nums text-zinc-200">
-                        {item.metrics.openPrs}
+                        {formatCompactNumber(item.metrics.openPrs)}
                       </td>
                       <td className="px-3 py-3 text-right font-mono tabular-nums text-zinc-200">
-                        {item.metrics.openIssues}
+                        {formatCompactNumber(item.metrics.openIssues)}
                       </td>
-                      <td className="px-3 py-3 text-right font-mono tabular-nums text-zinc-300">
+                      <td
+                        className={`px-3 py-3 text-right font-mono tabular-nums ${
+                          item.health.derived.prIssueRatio > 1.2 && item.metrics.openPrs > 50
+                            ? 'text-rose-300'
+                            : textToneClass(
+                                getScoreTone(Math.round(item.health.pillars.scoreEquilibrio))
+                              )
+                        }`}
+                      >
+                        {formatDecimal(item.health.derived.prIssueRatio, 2)}x
+                      </td>
+                      <td
+                        className={`px-3 py-3 text-right font-mono tabular-nums ${
+                          item.health.derived.weightedPressure1k <= 60
+                            ? 'text-emerald-300'
+                            : item.health.derived.weightedPressure1k <= 150
+                              ? 'text-amber-300'
+                              : 'text-rose-300'
+                        }`}
+                      >
                         {formatDecimal(item.health.derived.weightedPressure1k, 1)}
                       </td>
-                      <td className="px-3 py-3 text-right font-mono tabular-nums text-zinc-200">
+                      <td
+                        className={`px-3 py-3 text-right font-mono tabular-nums ${textToneClass(
+                          getScoreTone(Math.round(item.health.pillars.scoreAbsorcion))
+                        )}`}
+                      >
                         {Math.round(item.health.derived.absorptionRate30d)}%
                       </td>
-                      <td className="px-3 py-3 text-right font-mono tabular-nums text-zinc-400">
+                      <td
+                        className={`px-3 py-3 text-right font-mono tabular-nums ${textToneClass(
+                          getScoreTone(Math.round(item.health.pillars.scoreFrescura))
+                        )}`}
+                      >
                         {Math.round(item.health.derived.stalePercentage)}%
                       </td>
                     </>
                   ) : (
-                    <td colSpan={7} className="px-3 py-3 text-zinc-500">
+                    <td colSpan={8} className="px-3 py-3 text-zinc-500">
                       En cola...
                     </td>
                   )}

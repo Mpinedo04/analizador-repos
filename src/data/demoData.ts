@@ -77,7 +77,7 @@ const DEMO_SEEDS: DemoRepoSeed[] = [
         top2Pct: 68,
         top3Pct: 82,
         totalSampled: 50,
-        uniqueAuthors: 9,
+        uniqueAuthors: 8,
         source: 'recent_commits',
         topContributors: [
           { login: 'elena-core', commits: 22, percentage: 44 },

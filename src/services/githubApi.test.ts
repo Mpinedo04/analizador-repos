@@ -31,4 +31,16 @@ describe('computeBusFactorFromGraphQLCommits', () => {
     expect(bf.top1Pct).toBe(0);
     expect(bf.topContributors).toEqual([]);
   });
+
+  it('merges same author logins regardless of letter casing', () => {
+    const bf = computeBusFactorFromGraphQLCommits([
+      { author: { name: 'Alice', user: { login: 'AliceDev', avatarUrl: 'https://img/a' } } },
+      { author: { name: 'alice', user: { login: 'alicedev', avatarUrl: null } } },
+      { author: { name: 'Bob', user: { login: 'bob', avatarUrl: null } } },
+    ]);
+    expect(bf.uniqueAuthors).toBe(2);
+    expect(bf.topContributors[0].login).toBe('AliceDev');
+    expect(bf.topContributors[0].commits).toBe(2);
+    expect(bf.top1Pct).toBeCloseTo(66.7, 1);
+  });
 });

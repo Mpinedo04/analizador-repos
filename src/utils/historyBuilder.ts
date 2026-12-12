@@ -34,10 +34,32 @@ export function formatAdaptivePointLabel(ts: number, spanMs: number): string {
     const hour = d.toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' });
     return `${day} ${hour}`;
   }
-  if (spanDays <= 120) {
+  if (spanDays <= 365) {
     return d.toLocaleDateString('es-ES', { day: '2-digit', month: 'short' });
   }
   return d.toLocaleDateString('es-ES', { month: 'short', year: '2-digit' });
+}
+
+function disambiguatePointLabels(points: HealthHistoryPoint[], spanMs: number): HealthHistoryPoint[] {
+  const counts = new Map<string, number>();
+  for (const p of points) {
+    counts.set(p.label, (counts.get(p.label) ?? 0) + 1);
+  }
+  const hasCollisions = Array.from(counts.values()).some((c) => c > 1);
+  if (!hasCollisions) return points;
+
+  return points.map((p) => {
+    if ((counts.get(p.label) ?? 0) <= 1) return p;
+    const d = new Date(p.timestamp);
+    if (spanMs <= 2 * DAY_MS) {
+      const day = d.toLocaleDateString('es-ES', { day: '2-digit', month: 'short' });
+      return { ...p, label: `${day} ${p.label}` };
+    }
+    return {
+      ...p,
+      label: d.toLocaleDateString('es-ES', { day: '2-digit', month: 'short', year: '2-digit' }),
+    };
+  });
 }
 
 function formatFullDateLabel(ts: number, spanMs: number): string {
@@ -267,7 +289,8 @@ export function buildHealthTimeline(params: {
 
   points[finalIdx] = {
     timestamp: now,
-    label: spanMs > 2 * DAY_MS ? 'Hoy' : formatAdaptivePointLabel(now, spanMs),
+    pointKey: `p-${finalIdx}-${now}`,
+    label: spanMs > 2 * DAY_MS ? 'Hoy' : 'Ahora',
     fullDateLabel: formatFullDateLabel(now, spanMs),
     globalScore: exactNowHealth.globalScore,
     scoreAbsorcion: exactNowHealth.pillars.scoreAbsorcion,
@@ -293,7 +316,8 @@ export function buildHealthTimeline(params: {
 
   for (let index = finalIdx - 1; index >= 0; index -= 1) {
     const t = timestamps[index];
-    const prevT = index > 0 ? timestamps[index - 1] : t - (timestamps[1] - timestamps[0]);
+    const prevT =
+      index > 0 ? timestamps[index - 1] : Math.max(repoCreatedMs, t - (timestamps[1] - timestamps[0]));
     const isOutsideCoverage = Boolean(reliableSinceMs > 0 && t < reliableSinceMs);
 
     const rawBucketCreated = isOutsideCoverage
@@ -400,7 +424,7 @@ export function buildHealthTimeline(params: {
 
     const lifeProgress = clamp((t - repoCreatedMs) / repoSpanMs, 0, 1);
     const starsAtT =
-      range === 'all'
+      range === 'all' && spanMs > 45 * DAY_MS
         ? Math.max(1, Math.round(metadata.stars * Math.pow(Math.max(0.05, lifeProgress), 1.1)))
         : metadata.stars;
 
@@ -416,6 +440,7 @@ export function buildHealthTimeline(params: {
 
     points[index] = {
       timestamp: t,
+      pointKey: `p-${index}-${t}`,
       label: formatAdaptivePointLabel(t, spanMs),
       fullDateLabel: formatFullDateLabel(t, spanMs),
       globalScore: healthAtT.globalScore,
@@ -436,7 +461,7 @@ export function buildHealthTimeline(params: {
     };
   }
 
-  return points;
+  return disambiguatePointLabels(points, spanMs);
 }
 
 /**
@@ -495,14 +520,18 @@ export function buildTimelineFromAggregatedBuckets(params: {
     metrics.staleOpen60d / Math.max(1, metrics.openPrs + metrics.openIssues);
   const repoAgeNowDays = Math.max(1, (now - repoCreatedMs) / DAY_MS);
 
-  return buckets.map((b, i) => {
+  const shouldScaleStars =
+    (bundle.scaleStarsByAge ?? bundle.range === 'all') && spanMs > 45 * DAY_MS;
+
+  const builtPoints: HealthHistoryPoint[] = buckets.map((b, i) => {
     const isFinal = i === buckets.length - 1;
     const t = b.endMs;
 
     if (isFinal) {
       return {
         timestamp: t,
-        label: spanMs > 2 * DAY_MS ? 'Hoy' : formatAdaptivePointLabel(t, spanMs),
+        pointKey: `g-${i}-${t}`,
+        label: spanMs > 2 * DAY_MS ? 'Hoy' : 'Ahora',
         fullDateLabel: formatFullDateLabel(t, spanMs),
         globalScore: exactNowHealth.globalScore,
         scoreAbsorcion: exactNowHealth.pillars.scoreAbsorcion,
@@ -522,8 +551,8 @@ export function buildTimelineFromAggregatedBuckets(params: {
       };
     }
 
-    // Rolling absorption over up to 3 trailing buckets (smooths bucket-level variance while
-    // reflecting genuine trend shifts; for short 24h/3d spans blends gently with 30d baseline)
+    // Rolling absorption over trailing buckets smoothly blended toward 30d baseline by real window
+    // coverage so the final "Hoy" anchor never produces an artificial step discontinuity.
     const lookbackStart = Math.max(0, i - 2);
     let winCreated = 0;
     let winClosed = 0;
@@ -532,7 +561,7 @@ export function buildTimelineFromAggregatedBuckets(params: {
       winClosed += buckets[j].closed;
     }
 
-    const winDurationMs = b.endMs - buckets[lookbackStart].startMs;
+    const winDurationMs = Math.max(HOUR_MS, b.endMs - buckets[lookbackStart].startMs);
     const rawRate =
       winCreated > 0
         ? (winClosed / winCreated) * 100
@@ -540,12 +569,16 @@ export function buildTimelineFromAggregatedBuckets(params: {
           ? 100
           : baselineAbsorption;
 
-    const spanConfidence = clamp(winDurationMs / (4 * DAY_MS), 0.25, 1);
     const volConfidence = clamp((winCreated + winClosed) / 10, 0, 1);
-    const weight =
-      bundle.range === '24h' || bundle.range === '3d'
-        ? spanConfidence * volConfidence * 0.55
-        : volConfidence;
+    const durationWeight =
+      bundle.range === 'all' && spanMs > 45 * DAY_MS
+        ? 1
+        : clamp(winDurationMs / THIRTY_DAYS_MS, 0.2, 0.78);
+    // Gentle progress pull near the final bucket so the curve transitions smoothly into exact 30d "Hoy"
+    const distanceFromEnd = buckets.length - 1 - i;
+    const endSmoothing =
+      bundle.range !== 'all' && distanceFromEnd === 1 ? 0.65 : 1;
+    const weight = durationWeight * volConfidence * endSmoothing;
 
     const absorptionAtT = rawRate * weight + baselineAbsorption * (1 - weight);
 
@@ -556,23 +589,27 @@ export function buildTimelineFromAggregatedBuckets(params: {
     const ageAtTDays = (t - repoCreatedMs) / DAY_MS;
     let staleOpenAtT = 0;
     if (ageAtTDays >= 60 && metrics.staleOpen60d > 0) {
-      // Scale smoothly from 0 at day 60 toward the real observed stale proportion at `now`
-      const maturityOver60 =
-        repoAgeNowDays > 60
-          ? clamp((ageAtTDays - 60) / Math.max(1, repoAgeNowDays - 60), 0.1, 1)
-          : 1;
-      staleOpenAtT = clamp(
-        Math.round(totalOpenAtT * currentStaleRatio * maturityOver60),
-        0,
-        totalOpenAtT
-      );
+      if (spanMs <= 45 * DAY_MS) {
+        // Short window (<=45d): keep absolute stale count anchored to observed `staleOpen60d`
+        // rather than multiplying by `totalOpenAtT` (avoids self-cancelling Frescura line)
+        staleOpenAtT = clamp(metrics.staleOpen60d, 0, totalOpenAtT);
+      } else {
+        const maturityOver60 =
+          repoAgeNowDays > 60
+            ? clamp((ageAtTDays - 60) / Math.max(1, repoAgeNowDays - 60), 0.1, 1)
+            : 1;
+        staleOpenAtT = clamp(
+          Math.round(totalOpenAtT * currentStaleRatio * maturityOver60),
+          0,
+          totalOpenAtT
+        );
+      }
     }
 
     const lifeProgress = clamp((t - repoCreatedMs) / repoSpanMs, 0, 1);
-    const starsAtT =
-      bundle.range === 'all'
-        ? Math.max(1, Math.round(metadata.stars * Math.pow(Math.max(0.05, lifeProgress), 1.1)))
-        : metadata.stars;
+    const starsAtT = shouldScaleStars
+      ? Math.max(1, Math.round(metadata.stars * Math.pow(Math.max(0.05, lifeProgress), 1.1)))
+      : metadata.stars;
 
     const healthAtT = calculateHealthScore({
       stars: starsAtT,
@@ -586,6 +623,7 @@ export function buildTimelineFromAggregatedBuckets(params: {
 
     return {
       timestamp: t,
+      pointKey: `g-${i}-${t}`,
       label: formatAdaptivePointLabel(t, spanMs),
       fullDateLabel: formatFullDateLabel(t, spanMs),
       globalScore: healthAtT.globalScore,
@@ -605,4 +643,6 @@ export function buildTimelineFromAggregatedBuckets(params: {
       isOutsideCoverage: false,
     };
   });
+
+  return disambiguatePointLabels(builtPoints, spanMs);
 }

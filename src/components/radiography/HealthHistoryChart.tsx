@@ -128,7 +128,7 @@ const VOLUME_SERIES: SeriesDefinition[] = [
   {
     key: 'createdInBucket',
     label: 'Entradas (tramo)',
-    color: '#f59e0b',
+    color: '#818cf8',
     strokeWidth: 1.8,
     unit: '',
   },
@@ -302,6 +302,14 @@ export function HealthHistoryChart({
     }
 
     const controller = new AbortController();
+    // Immediately clear stale repo data so switching Repo A -> Repo B never mixes histories
+    const targetLower = metadata.fullName.toLowerCase();
+    setGqlHistory((prev) =>
+      prev && prev.fullName.toLowerCase() === targetLower && prev.range === range ? prev : null
+    );
+    setHistory((prev) =>
+      prev && prev.fullName.toLowerCase() === targetLower ? prev : null
+    );
     setLoadingHistory(true);
     setHistoryNote(null);
 
@@ -374,21 +382,31 @@ export function HealthHistoryChart({
     }
   };
 
+  const repoFullLower = metadata.fullName.toLowerCase();
+  const matchedGqlHistory =
+    gqlHistory &&
+    gqlHistory.fullName.toLowerCase() === repoFullLower &&
+    gqlHistory.range === range
+      ? gqlHistory
+      : null;
+  const matchedRestHistory =
+    history && history.fullName.toLowerCase() === repoFullLower ? history : null;
+
   const timeline = useMemo(() => {
-    if (gqlHistory && gqlHistory.range === range) {
+    if (matchedGqlHistory) {
       return buildTimelineFromAggregatedBuckets({
         metadata,
         metrics,
-        bundle: gqlHistory,
+        bundle: matchedGqlHistory,
       });
     }
     return buildHealthTimeline({
       metadata,
       metrics,
-      history,
+      history: matchedRestHistory,
       range,
     });
-  }, [metadata, metrics, gqlHistory, history, range]);
+  }, [metadata, metrics, matchedGqlHistory, matchedRestHistory, range]);
 
   const currentSeriesList = seriesMode === 'scores' ? SCORE_SERIES : VOLUME_SERIES;
   const activeSet = seriesMode === 'scores' ? activeScoreKeys : activeVolumeKeys;
@@ -435,7 +453,11 @@ export function HealthHistoryChart({
     }
     if (outOfCoverageSpan) {
       notes.push(
-        'La zona sombreada a la izquierda queda antes de la muestra cargada y mantiene el último valor verificado sin caer a 0.'
+        seriesMode === 'flow'
+          ? 'La zona sombreada a la izquierda queda antes de la muestra cargada: sus barras aparecen en 0 al no haber eventos cargados para ese tramo.'
+          : seriesMode === 'volumes'
+            ? 'La zona sombreada a la izquierda queda antes de la muestra cargada: las colas abiertas mantienen su último valor verificado y las entradas/salidas por tramo aparecen en 0.'
+            : 'La zona sombreada a la izquierda queda antes de la muestra cargada y mantiene el último valor verificado sin caer a 0.'
       );
     }
     return notes;
@@ -498,7 +520,13 @@ export function HealthHistoryChart({
               Evolución de la salud en el tiempo
             </h2>
             <InfoTooltip
-              text="Combina dos consultas balanceadas de GitHub (creaciones y cierres recientes) para reconstruir la evolución real sin sesgo de muestreo. Pulsa cada chip para activar o desactivar líneas."
+              text={
+                isDemo
+                  ? 'Evolución histórica simulada y anclada a las métricas actuales del repositorio demo.'
+                  : matchedGqlHistory
+                    ? 'Tramos exactos vía GitHub GraphQL (100% de cobertura por fecha) reconstruyendo la cola abierta hacia atrás desde el estado real de hoy.'
+                    : 'Combina dos consultas balanceadas de GitHub REST (creaciones y cierres recientes) para reconstruir la evolución real sin sesgo de muestreo.'
+              }
               align="left"
             />
             {scoreDelta !== 0 && !loadingHistory && (
@@ -811,6 +839,17 @@ export function HealthHistoryChart({
           ) : (
             <BarChart data={timeline} margin={{ top: 10, right: 12, left: -16, bottom: 4 }}>
               <CartesianGrid strokeDasharray="3 3" stroke="#27272a" vertical={false} />
+              {outOfCoverageSpan && (
+                <ReferenceArea
+                  x1={outOfCoverageSpan.x1}
+                  x2={outOfCoverageSpan.x2}
+                  fill="#f59e0b"
+                  fillOpacity={0.06}
+                  stroke="#f59e0b"
+                  strokeOpacity={0.22}
+                  strokeDasharray="3 3"
+                />
+              )}
               <XAxis
                 dataKey="label"
                 tick={{ fill: '#a1a1aa', fontSize: 11 }}

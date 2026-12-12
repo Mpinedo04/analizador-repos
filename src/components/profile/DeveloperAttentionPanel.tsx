@@ -162,7 +162,12 @@ export function DeveloperAttentionPanel({
 
   const showAllRepos = useCallback(() => {
     setVisibleRepos(new Set(fullSummary.entries.map((e) => e.fullName.toLowerCase())));
-  }, [fullSummary.entries]);
+    if (timelineSubsetOnly) {
+      setTimelineSubsetOnly(false);
+      setTimeline(null);
+      setTimelineError(null);
+    }
+  }, [fullSummary.entries, timelineSubsetOnly]);
 
   // Recalculate attention shares, totals & verdict strictly over visible repos while preserving stable repo colors
   const stableColorByFullName = useMemo(
@@ -357,7 +362,7 @@ export function DeveloperAttentionPanel({
 
   return (
     <section className="rounded-2xl border border-zinc-800/90 bg-[#111114] p-5 sm:p-6">
-      {/* Header + Executive Verdict */}
+      {/* Header */}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
         <div>
           <div className="flex items-center gap-2">
@@ -373,32 +378,6 @@ export function DeveloperAttentionPanel({
           <p className="mt-0.5 text-xs text-zinc-400">
             Visualiza dónde concentran el esfuerzo los desarrolladores y qué apps se están quedando desatendidas.
           </p>
-        </div>
-
-        {/* Share metric toggle */}
-        <div className="inline-flex w-fit items-center rounded-lg border border-zinc-800 bg-zinc-950/80 p-0.5 text-[11px]">
-          <button
-            type="button"
-            onClick={() => setShareMetric('attention')}
-            className={`rounded-md px-2.5 py-1 font-medium transition-colors ${
-              shareMetric === 'attention'
-                ? 'bg-zinc-800 text-zinc-100'
-                : 'text-zinc-400 hover:text-zinc-200'
-            }`}
-          >
-            Atención real (cierres)
-          </button>
-          <button
-            type="button"
-            onClick={() => setShareMetric('demand')}
-            className={`rounded-md px-2.5 py-1 font-medium transition-colors ${
-              shareMetric === 'demand'
-                ? 'bg-zinc-800 text-zinc-100'
-                : 'text-zinc-400 hover:text-zinc-200'
-            }`}
-          >
-            Demanda (entradas)
-          </button>
         </div>
       </div>
 
@@ -432,9 +411,36 @@ export function DeveloperAttentionPanel({
               </button>
             )}
           </div>
-          <span className="text-zinc-500">
-            Clic en el nombre: quitar/mostrar del radar · Doble clic: aislar · ↗ radiografía
-          </span>
+          <div className="flex flex-wrap items-center gap-2">
+            {/* Share metric toggle scoped directly to this 100% ribbon */}
+            <div className="inline-flex w-fit items-center rounded-lg border border-zinc-800 bg-zinc-950/80 p-0.5 text-[11px]">
+              <button
+                type="button"
+                onClick={() => setShareMetric('attention')}
+                className={`rounded-md px-2 py-0.5 font-medium transition-colors ${
+                  shareMetric === 'attention'
+                    ? 'bg-zinc-800 text-zinc-100'
+                    : 'text-zinc-400 hover:text-zinc-200'
+                }`}
+              >
+                Atención real (cierres)
+              </button>
+              <button
+                type="button"
+                onClick={() => setShareMetric('demand')}
+                className={`rounded-md px-2 py-0.5 font-medium transition-colors ${
+                  shareMetric === 'demand'
+                    ? 'bg-zinc-800 text-zinc-100'
+                    : 'text-zinc-400 hover:text-zinc-200'
+                }`}
+              >
+                Demanda (entradas)
+              </button>
+            </div>
+            <span className="hidden text-zinc-500 xl:inline">
+              Clic: quitar/mostrar · Doble clic: aislar · ↗ radiografía
+            </span>
+          </div>
         </div>
 
         <div className="flex h-4 w-full overflow-hidden rounded-full bg-zinc-900 ring-1 ring-inset ring-zinc-800">
@@ -545,12 +551,12 @@ export function DeveloperAttentionPanel({
                       <span className="font-mono text-[10px] text-zinc-500">
                         ({formatCompactNumber(shareMetric === 'attention' ? entry.closed30d : entry.created30d)})
                       </span>
-                      {showUnderserved && (
+                      {showUnderserved && activeEntry && (
                         <span
-                          title={`Recibe ${activeEntry?.demandSharePct.toFixed(0)}% de demanda pero solo ${activeEntry?.attentionSharePct.toFixed(0)}% de cierres`}
-                          className="rounded bg-rose-500/15 px-1.5 py-0.5 text-[9px] font-medium text-rose-300"
+                          title={`Recibe ${activeEntry.demandSharePct.toFixed(0)}% de la demanda entrante pero solo ${activeEntry.attentionSharePct.toFixed(0)}% de los cierres (brecha de ${activeEntry.attentionGapPct.toFixed(0)}pp)`}
+                          className="rounded bg-rose-500/15 px-1.5 py-0.5 font-mono text-[9px] font-medium text-rose-300"
                         >
-                          desatendido
+                          déficit {Math.round(activeEntry.attentionGapPct)}pp
                         </span>
                       )}
                     </>
@@ -694,9 +700,20 @@ export function DeveloperAttentionPanel({
             <div className="space-y-2.5">
               {/* Row 1: Static Header (never shifts height on hover) */}
               <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-zinc-500">
-                <span>
-                  Evolución semanal de hacia qué repos se fueron los cierres ({visibleFlowRepos.length} de {timeline.repos.length} visibles)
-                </span>
+                <div className="flex flex-wrap items-center gap-2">
+                  <span>
+                    Evolución semanal de hacia qué repos se fueron los cierres ({visibleFlowRepos.length} de {activeSummary.entries.length} repos visibles)
+                  </span>
+                  {visibleFlowRepos.length < Math.min(6, activeSummary.entries.length) && (
+                    <button
+                      type="button"
+                      onClick={reloadTimelineForVisible}
+                      className="rounded-md border border-indigo-500/40 bg-indigo-500/15 px-2 py-0.5 text-[10px] font-medium text-indigo-200 transition-colors hover:bg-indigo-500/25"
+                    >
+                      Cargar flujo para repos visibles
+                    </button>
+                  )}
+                </div>
                 {!timeline.isDemo && (
                   <span className="inline-flex items-center gap-1 font-mono text-emerald-400">
                     <Zap className="h-3 w-3" />

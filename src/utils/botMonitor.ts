@@ -368,12 +368,21 @@ export function computeBotRepoSummaries(
     string,
     Omit<BotRepoSummary, 'color' | 'sharePct'>
   >();
+  const seenPrDiffs = new Set<string>();
 
   for (const ev of events) {
     const key = ev.repoFullName.toLowerCase();
     const existing = byRepo.get(key);
-    const additions = ev.kind === 'pr_created' ? ev.additions ?? 0 : 0;
-    const deletions = ev.kind === 'pr_created' ? ev.deletions ?? 0 : 0;
+    let additions = 0;
+    let deletions = 0;
+    if (ev.kind === 'pr_created' || ev.kind === 'pr_merged') {
+      const diffKey = `${key}#${ev.number}`;
+      if (!seenPrDiffs.has(diffKey) && ((ev.additions ?? 0) > 0 || (ev.deletions ?? 0) > 0)) {
+        seenPrDiffs.add(diffKey);
+        additions = ev.additions ?? 0;
+        deletions = ev.deletions ?? 0;
+      }
+    }
 
     if (!existing) {
       byRepo.set(key, {
@@ -839,7 +848,7 @@ export interface BotAnimationSnapshot {
   activeRepoFullName: string | null;
   completedRepoCounts: Map<
     string,
-    { total: number; prs: number; solved: number; triage: number }
+    { total: number; prs: number; prsCreated: number; prsMerged: number; solved: number; triage: number }
   >;
   runningTotals: {
     total: number;
@@ -863,7 +872,7 @@ export function computeBotAnimationState(
 ): BotAnimationSnapshot {
   const emptyCounts = new Map<
     string,
-    { total: number; prs: number; solved: number; triage: number }
+    { total: number; prs: number; prsCreated: number; prsMerged: number; solved: number; triage: number }
   >();
 
   if (events.length === 0) {
@@ -901,8 +910,9 @@ export function computeBotAnimationState(
 
   const completedRepoCounts = new Map<
     string,
-    { total: number; prs: number; solved: number; triage: number }
+    { total: number; prs: number; prsCreated: number; prsMerged: number; solved: number; triage: number }
   >();
+  const seenPrByRepo = new Map<string, Set<number>>();
   const runningTotals = {
     total: 0,
     prsCreated: 0,
@@ -929,10 +939,26 @@ export function computeBotAnimationState(
     }
 
     const key = ev.repoFullName.toLowerCase();
-    const acc = completedRepoCounts.get(key) ?? { total: 0, prs: 0, solved: 0, triage: 0 };
+    const acc = completedRepoCounts.get(key) ?? {
+      total: 0,
+      prs: 0,
+      prsCreated: 0,
+      prsMerged: 0,
+      solved: 0,
+      triage: 0,
+    };
     acc.total += 1;
-    if (ev.kind === 'pr_created' || ev.kind === 'pr_merged') acc.prs += 1;
-    else if (ev.kind === 'issue_solved') acc.solved += 1;
+    if (ev.kind === 'pr_created' || ev.kind === 'pr_merged') {
+      if (ev.kind === 'pr_created') acc.prsCreated += 1;
+      else acc.prsMerged += 1;
+      let prSet = seenPrByRepo.get(key);
+      if (!prSet) {
+        prSet = new Set<number>();
+        seenPrByRepo.set(key, prSet);
+      }
+      prSet.add(ev.number);
+      acc.prs = prSet.size;
+    } else if (ev.kind === 'issue_solved') acc.solved += 1;
     else acc.triage += 1;
     completedRepoCounts.set(key, acc);
   }
@@ -1134,7 +1160,7 @@ export function buildDemoBotMonitorReport(
       changedFiles: 11,
       labels: [{ name: 'autocraft', color: '6366f1' }, { name: 'integration-batch', color: '10b981' }],
       linkedIssueNum: 398,
-      linkedIssueTitle: 'Desfase de perfil Display-P3 entre Photocraft y Figcraft',
+      linkedIssueTitle: 'Desfase de perfil Display-P3 entre Photocraft y Designcraft',
     },
     {
       frac: 0.22,
@@ -1148,14 +1174,14 @@ export function buildDemoBotMonitorReport(
       changedFiles: 11,
       labels: [{ name: 'autocraft', color: '6366f1' }, { name: 'integration-batch', color: '10b981' }],
       linkedIssueNum: 398,
-      linkedIssueTitle: 'Desfase de perfil Display-P3 entre Photocraft y Figcraft',
+      linkedIssueTitle: 'Desfase de perfil Display-P3 entre Photocraft y Designcraft',
     },
     {
       frac: 0.23,
       repo: 'craft-libs',
       kind: 'issue_solved',
       number: 398,
-      title: 'Desfase de perfil Display-P3 entre Photocraft y Figcraft',
+      title: 'Desfase de perfil Display-P3 entre Photocraft y Designcraft',
       state: 'CLOSED',
       labels: [{ name: 'color', color: 'f59e0b' }],
       detail: 'Solucionado automáticamente al mergear PR #412',
@@ -1220,7 +1246,7 @@ export function buildDemoBotMonitorReport(
     },
     {
       frac: 0.46,
-      repo: 'figcraft',
+      repo: 'designcraft',
       kind: 'pr_created',
       number: 615,
       title: 'fix(vector): prevent Bezier handle snap jitter at zoom > 800%',
@@ -1234,7 +1260,7 @@ export function buildDemoBotMonitorReport(
     },
     {
       frac: 0.50,
-      repo: 'figcraft',
+      repo: 'designcraft',
       kind: 'pr_merged',
       number: 615,
       title: 'fix(vector): prevent Bezier handle snap jitter at zoom > 800%',
@@ -1248,7 +1274,7 @@ export function buildDemoBotMonitorReport(
     },
     {
       frac: 0.51,
-      repo: 'figcraft',
+      repo: 'designcraft',
       kind: 'issue_solved',
       number: 589,
       title: 'Vibración de manejadores Bézier con zoom alto',
@@ -1343,46 +1369,74 @@ export function buildDemoBotMonitorReport(
       detail: 'Solucionado automáticamente al mergear PR #1861',
     },
     {
-      frac: 0.82,
-      repo: 'canvas-engine',
+      frac: 0.81,
+      repo: 'filmcraft',
       kind: 'pr_created',
       number: 319,
-      title: 'fix(webgl): release stale framebuffer attachments on viewport resize',
+      title: 'fix(timeline): release stale GPU framebuffers when scrubbing 4K ProRes clips',
       state: 'MERGED',
       additions: 114,
       deletions: 27,
       changedFiles: 3,
       labels: [{ name: 'autocraft', color: '6366f1' }, { name: 'memory', color: 'f97316' }],
       linkedIssueNum: 311,
-      linkedIssueTitle: 'Fuga de VRAM tras redimensionar lienzo repetidamente',
+      linkedIssueTitle: 'Fuga de VRAM tras hacer scrub repetido en clips 4K',
     },
     {
-      frac: 0.86,
-      repo: 'canvas-engine',
+      frac: 0.84,
+      repo: 'filmcraft',
       kind: 'pr_merged',
       number: 319,
-      title: 'fix(webgl): release stale framebuffer attachments on viewport resize',
+      title: 'fix(timeline): release stale GPU framebuffers when scrubbing 4K ProRes clips',
       state: 'MERGED',
       additions: 114,
       deletions: 27,
       changedFiles: 3,
       labels: [{ name: 'autocraft', color: '6366f1' }],
       linkedIssueNum: 311,
-      linkedIssueTitle: 'Fuga de VRAM tras redimensionar lienzo repetidamente',
+      linkedIssueTitle: 'Fuga de VRAM tras hacer scrub repetido en clips 4K',
     },
     {
-      frac: 0.87,
-      repo: 'canvas-engine',
+      frac: 0.85,
+      repo: 'filmcraft',
       kind: 'issue_solved',
       number: 311,
-      title: 'Fuga de VRAM tras redimensionar lienzo repetidamente',
+      title: 'Fuga de VRAM tras hacer scrub repetido en clips 4K',
       state: 'CLOSED',
       labels: [{ name: 'memory', color: 'f97316' }],
       detail: 'Solucionado automáticamente al mergear PR #319',
     },
     {
+      frac: 0.88,
+      repo: 'vectorcraft',
+      kind: 'pr_created',
+      number: 404,
+      title: 'fix(paths): preserve miter join limits on boolean union of closed paths',
+      state: 'MERGED',
+      additions: 142,
+      deletions: 38,
+      changedFiles: 4,
+      labels: [{ name: 'autocraft', color: '6366f1' }, { name: 'geometry', color: '06b6d4' }],
+      linkedIssueNum: 389,
+      linkedIssueTitle: 'Unión booleana de trazados rompe esquinas en ángulo agudo',
+    },
+    {
+      frac: 0.895,
+      repo: 'vectorcraft',
+      kind: 'pr_merged',
+      number: 404,
+      title: 'fix(paths): preserve miter join limits on boolean union of closed paths',
+      state: 'MERGED',
+      additions: 142,
+      deletions: 38,
+      changedFiles: 4,
+      labels: [{ name: 'autocraft', color: '6366f1' }],
+      linkedIssueNum: 389,
+      linkedIssueTitle: 'Unión booleana de trazados rompe esquinas en ángulo agudo',
+    },
+    {
       frac: 0.91,
-      repo: 'figcraft',
+      repo: 'designcraft',
       kind: 'pr_created',
       number: 628,
       title: 'feat(export): SVG gradient transform matrix preservation for nested symbols',

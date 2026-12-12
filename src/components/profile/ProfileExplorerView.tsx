@@ -675,39 +675,91 @@ export function ProfileExplorerView({
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={() => onSelectActiveRepo(summary.best.fullName)}
-            className="rounded-2xl border border-emerald-500/20 bg-emerald-500/[0.04] p-4 text-left transition-colors hover:border-emerald-500/40"
-          >
-            <div className="flex items-center gap-1.5 text-xs text-emerald-300">
-              <Trophy className="h-3.5 w-3.5" />
-              <span>Más saludable</span>
-            </div>
-            <div className="mt-2 truncate font-mono text-sm font-semibold text-zinc-100">
-              {summary.best.metadata?.name ?? summary.best.fullName}
-            </div>
-            <div className="mt-0.5 font-mono text-xs text-emerald-400">
-              {summary.best.health?.globalScore}/100 · {summary.best.health?.diagnosis.label}
-            </div>
-          </button>
+          {(() => {
+            const bestTone =
+              summary.best.health?.diagnosis.severity === 'danger'
+                ? 'rose'
+                : getScoreTone(summary.best.health?.globalScore ?? 0);
+            const bestBox =
+              bestTone === 'emerald'
+                ? 'border-emerald-500/20 bg-emerald-500/[0.04] hover:border-emerald-500/40'
+                : bestTone === 'amber'
+                  ? 'border-amber-500/20 bg-amber-500/[0.04] hover:border-amber-500/40'
+                  : 'border-rose-500/20 bg-rose-500/[0.04] hover:border-rose-500/40';
+            const bestLabel =
+              bestTone === 'emerald'
+                ? 'text-emerald-300'
+                : bestTone === 'amber'
+                  ? 'text-amber-300'
+                  : 'text-rose-300';
+            const bestMeta =
+              bestTone === 'emerald'
+                ? 'text-emerald-400'
+                : bestTone === 'amber'
+                  ? 'text-amber-400'
+                  : 'text-rose-400';
 
-          <button
-            type="button"
-            onClick={() => onSelectActiveRepo(summary.worst.fullName)}
-            className="rounded-2xl border border-rose-500/20 bg-rose-500/[0.04] p-4 text-left transition-colors hover:border-rose-500/40"
-          >
-            <div className="flex items-center gap-1.5 text-xs text-rose-300">
-              <AlertTriangle className="h-3.5 w-3.5" />
-              <span>Mayor foco de atención</span>
-            </div>
-            <div className="mt-2 truncate font-mono text-sm font-semibold text-zinc-100">
-              {summary.worst.metadata?.name ?? summary.worst.fullName}
-            </div>
-            <div className="mt-0.5 font-mono text-xs text-rose-400">
-              {summary.worst.health?.globalScore}/100 · {summary.worst.health?.diagnosis.label}
-            </div>
-          </button>
+            const worstTone =
+              summary.worst.health?.diagnosis.severity === 'danger'
+                ? 'rose'
+                : getScoreTone(summary.worst.health?.globalScore ?? 0);
+            const worstBox =
+              worstTone === 'emerald'
+                ? 'border-emerald-500/20 bg-emerald-500/[0.04] hover:border-emerald-500/40'
+                : worstTone === 'amber'
+                  ? 'border-amber-500/20 bg-amber-500/[0.04] hover:border-amber-500/40'
+                  : 'border-rose-500/20 bg-rose-500/[0.04] hover:border-rose-500/40';
+            const worstLabel =
+              worstTone === 'emerald'
+                ? 'text-emerald-300'
+                : worstTone === 'amber'
+                  ? 'text-amber-300'
+                  : 'text-rose-300';
+            const worstMeta =
+              worstTone === 'emerald'
+                ? 'text-emerald-400'
+                : worstTone === 'amber'
+                  ? 'text-amber-400'
+                  : 'text-rose-400';
+
+            return (
+              <>
+                <button
+                  type="button"
+                  onClick={() => onSelectActiveRepo(summary.best.fullName)}
+                  className={`rounded-2xl border p-4 text-left transition-colors ${bestBox}`}
+                >
+                  <div className={`flex items-center gap-1.5 text-xs ${bestLabel}`}>
+                    <Trophy className="h-3.5 w-3.5" />
+                    <span>Más saludable</span>
+                  </div>
+                  <div className="mt-2 truncate font-mono text-sm font-semibold text-zinc-100">
+                    {summary.best.metadata?.name ?? summary.best.fullName}
+                  </div>
+                  <div className={`mt-0.5 font-mono text-xs ${bestMeta}`}>
+                    {summary.best.health?.globalScore}/100 · {summary.best.health?.diagnosis.label}
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => onSelectActiveRepo(summary.worst.fullName)}
+                  className={`rounded-2xl border p-4 text-left transition-colors ${worstBox}`}
+                >
+                  <div className={`flex items-center gap-1.5 text-xs ${worstLabel}`}>
+                    <AlertTriangle className="h-3.5 w-3.5" />
+                    <span>Requiere más atención</span>
+                  </div>
+                  <div className="mt-2 truncate font-mono text-sm font-semibold text-zinc-100">
+                    {summary.worst.metadata?.name ?? summary.worst.fullName}
+                  </div>
+                  <div className={`mt-0.5 font-mono text-xs ${worstMeta}`}>
+                    {summary.worst.health?.globalScore}/100 · {summary.worst.health?.diagnosis.label}
+                  </div>
+                </button>
+              </>
+            );
+          })()}
 
           <div className="rounded-2xl border border-zinc-800/80 bg-[#111114] p-4">
             <div className="flex items-center gap-1.5 text-xs text-zinc-400">
@@ -718,7 +770,7 @@ export function ProfileExplorerView({
               {formatCompactNumber(summary.totalPrs)}
             </div>
             <div className="mt-0.5 text-[11px] text-zinc-500">
-              En los repositorios seleccionados
+              En los repositorios analizados
             </div>
           </div>
         </section>
@@ -778,7 +830,15 @@ export function ProfileExplorerView({
                       <div className="truncate font-mono text-xs font-semibold text-zinc-100">
                         {item.metadata?.name ?? item.fullName}
                       </div>
-                      <div className="mt-0.5 text-[11px] text-zinc-400">
+                      <div
+                        className={`mt-0.5 text-[11px] ${
+                          item.health?.diagnosis.severity === 'healthy'
+                            ? 'text-emerald-400/90'
+                            : item.health?.diagnosis.severity === 'warning'
+                              ? 'text-amber-400/90'
+                              : 'text-rose-400/90'
+                        }`}
+                      >
                         {item.health?.diagnosis.label}
                       </div>
                     </div>

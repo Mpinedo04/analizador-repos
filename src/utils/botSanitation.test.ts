@@ -15,7 +15,9 @@ import {
   findMilestoneBucketLabel,
   matchesBatchPattern,
   parseBatchPatterns,
+  resolveSanitationSplitIndex,
 } from './botSanitation';
+import { buildDemoBotMonitorReport, getDemoBotOrgRepos } from './botMonitor';
 
 describe('botSanitation pure utilities', () => {
   it('parses configurable batch patterns and builds exact GitHub Search NOT in:title qualifiers', () => {
@@ -93,15 +95,21 @@ describe('botSanitation pure utilities', () => {
     // Final bucket anchored identically to current open counts
     expect(series[1].openPrsEnd).toBe(200);
     expect(series[1].openIssuesEnd).toBe(150);
-    expect(series[1].absorptionPct).toBe(110); // merged / created
+    expect(series[1].resolvedMerged).toBe(110);
     expect(series[1].closedUnmergedPrs).toBe(10);
+    expect(series[1].resolved).toBe(120); // merged + closed-unmerged = total queue exits
+    expect(series[1].absorptionPct).toBe(120); // queue absorption matches Vista B 1:1
+    expect(series[1].mergeRatePct).toBe(110); // separate pure merge rate
+    expect(series[1].netDelta).toBe(-20);
     expect(series[1].batchPrs).toBe(80); // tracked separately, never inflating openPrs
 
     // Previous bucket conserved backwards: open(end_0) = open(end_1) - created_1 + closed_1
     // PRs: 200 - 100 + 120 = 220; Issues: 150 - 30 + 50 = 170
     expect(series[0].openPrsEnd).toBe(220);
     expect(series[0].openIssuesEnd).toBe(170);
-    expect(series[0].absorptionPct).toBe(50);
+    expect(series[1].openPrsEnd - series[0].openPrsEnd).toBe(series[1].netDelta);
+    expect(series[0].absorptionPct).toBe(60); // 60 closed / 100 created
+    expect(series[0].mergeRatePct).toBe(50);
 
     // Clamp protects against negative open counts
     const tinySeries = computeSanitationSeries({
@@ -210,9 +218,14 @@ describe('botSanitation pure utilities', () => {
     expect(cmp.splitMode).toBe('bot_milestone');
     expect(cmp.beforeLabel).toBe('Antes del bot');
     expect(cmp.recentLabel).toBe('Con el bot');
-    expect(cmp.prAbsorption.beforePct).toBe(51);
-    expect(cmp.prAbsorption.recentPct).toBe(85);
-    expect(cmp.prAbsorption.deltaPp).toBe(34);
+    // Queue absorption uses total real exits (prsClosed = merged + closed-unmerged):
+    // Early: (110+112)/400 = 55.5%; Recent: (170+190)/400 = 90%
+    expect(cmp.prAbsorption.beforePct).toBe(55.5);
+    expect(cmp.prAbsorption.recentPct).toBe(90);
+    expect(cmp.prAbsorption.deltaPp).toBe(34.5);
+    // Pure merge rate tracked separately: (100+104)/400 = 51% -> (160+180)/400 = 85%
+    expect(cmp.prAbsorption.beforeMergePct).toBe(51);
+    expect(cmp.prAbsorption.recentMergePct).toBe(85);
     expect(cmp.mergesPerWeek.deltaPct).toBeGreaterThan(60);
     expect(cmp.verdictTone).toBe('slowing');
     expect(cmp.totalBatchPrs).toBe(210);
@@ -344,5 +357,138 @@ describe('botSanitation pure utilities', () => {
     const expectedOpenPrs = customDemo.repos.reduce((acc, r) => acc + r.openPrsReal, 0);
     expect(customDemo.openPrsRealNow).toBe(expectedOpenPrs);
     expect(customDemo.buckets.length).toBeGreaterThan(0);
+  });
+
+  it('maintains 1:1 conservation between Vista A exits and Vista B backlog in the filmcraft closed-unmerged scenario', () => {
+    const DAY = 24 * 60 * 60 * 1000;
+    const t0 = Date.UTC(2026, 11, 6);
+    const buckets: SanitationTimeBucket[] = [
+      {
+        startMs: t0,
+        endMs: t0 + 3 * DAY,
+        label: '6 dic',
+        fullRange: '6 dic – 9 dic',
+        prsCreated: 95,
+        prsMerged: 68,
+        prsClosed: 80,
+        issuesCreated: 40,
+        issuesClosed: 25,
+        batchPrs: 20,
+      },
+      {
+        startMs: t0 + 3 * DAY + 1000,
+        endMs: t0 + 6 * DAY,
+        label: '9 dic',
+        fullRange: '9 dic – 12 dic',
+        // Exact live filmcraft scenario: fewer merges than created, yet 128 closed-unmerged drops open backlog by -124!
+        prsCreated: 161,
+        prsMerged: 157,
+        prsClosed: 285,
+        issuesCreated: 50,
+        issuesClosed: 45,
+        batchPrs: 42,
+      },
+    ];
+
+    const series = computeSanitationSeries({
+      buckets,
+      openPrsRealNow: 975,
+      openIssuesNow: 1500,
+      entity: 'prs',
+    });
+
+    expect(series[1].resolvedMerged).toBe(157);
+    expect(series[1].closedUnmergedPrs).toBe(128);
+    expect(series[1].resolved).toBe(285);
+    expect(series[1].absorptionPct).toBeCloseTo(177.0, 1);
+    expect(series[1].mergeRatePct).toBeCloseTo(97.5, 1);
+    expect(series[1].netDelta).toBe(-124);
+    expect(series[1].openPrsEnd - series[0].openPrsEnd).toBe(-124);
+
+    const cmp = computeSanitationComparison({
+      buckets,
+      entity: 'prs',
+      botStartMs: t0 + 3 * DAY + 2000,
+    });
+    expect(cmp.verdictTone).toBe('draining');
+    expect(cmp.netBacklogPerWeek.recent).toBeLessThan(0);
+
+    // Split index helper matches comparison splitIndex 1:1
+    const split = resolveSanitationSplitIndex(buckets, t0 + 3 * DAY + 2000);
+    expect(split.splitIndex).toBe(cmp.splitIndex);
+  });
+
+  it('diagnoses Issues mode and partial-coverage repos accurately without false review_bottleneck badges', () => {
+    // Issues mode draining with 0 PR merges
+    expect(
+      classifyRepoSanitationDiagnosis({
+        openPrsReal: 0,
+        openTotal: 80,
+        earlyAbsorptionPct: 60,
+        recentAbsorptionPct: 105,
+        earlyNetWeekly: 10,
+        recentNetWeekly: 0,
+        recentMergesPerWeek: 0,
+        recentResolvedPerWeek: 35,
+        coverageTier: 'partial',
+        botBatches: 0,
+        entity: 'issues',
+      })
+    ).toBe('draining');
+
+    // Partial coverage repo with 0 PRs / 0 batches should fall back to 'expanding', NOT 'review_bottleneck'
+    expect(
+      classifyRepoSanitationDiagnosis({
+        openPrsReal: 0,
+        openTotal: 90,
+        earlyAbsorptionPct: 50,
+        recentAbsorptionPct: 45,
+        earlyNetWeekly: 12,
+        recentNetWeekly: 18,
+        recentMergesPerWeek: 0,
+        recentResolvedPerWeek: 10,
+        coverageTier: 'partial',
+        botBatches: 0,
+        entity: 'issues',
+      })
+    ).toBe('expanding');
+  });
+
+  it('keeps Demo botMonitor, Demo repo picker, and Demo sanitation catalogs consistent', () => {
+    const toMs = Date.UTC(2026, 11, 12, 12, 0, 0);
+    const fromMs = toMs - 30 * 24 * 60 * 60 * 1000;
+    const orgCatalogNames = new Set(getDemoBotOrgRepos('storytold').map((r) => r.name.toLowerCase()));
+    const botDemo = buildDemoBotMonitorReport(fromMs, toMs, 'storytold', 'autocraft-bot[bot]');
+    const sanDemo = buildDemoBacklogSanitationReport({
+      fromMs,
+      toMs,
+      scope: 'storytold',
+      botHandle: 'autocraft-bot[bot]',
+    });
+
+    // Every repo in Demo botMonitor must exist in the Demo org catalog
+    for (const ev of botDemo.events) {
+      expect(orgCatalogNames.has(ev.repoShortName.toLowerCase())).toBe(true);
+    }
+
+    // Every default sanitation repo with bot coverage must have matching events in Demo botMonitor
+    const botRepos = new Set(botDemo.events.map((e) => e.repoShortName.toLowerCase()));
+    for (const r of sanDemo.repos) {
+      expect(orgCatalogNames.has(r.repoShortName.toLowerCase())).toBe(true);
+      if (r.botBatches + r.botRealPrs + r.botTriage > 0) {
+        expect(botRepos.has(r.repoShortName.toLowerCase())).toBe(true);
+      }
+    }
+
+    // Selecting ONLY no-bot repos clears bot milestones cleanly
+    const noBotDemo = buildDemoBacklogSanitationReport({
+      fromMs,
+      toMs,
+      scope: 'storytold',
+      botHandle: 'autocraft-bot[bot]',
+      selectedRepos: ['storytold/pdfcraft', 'storytold/gridcraft'],
+    });
+    expect(noBotDemo.botStartMs).toBeNull();
+    expect(noBotDemo.mergeTrainStartMs).toBeNull();
   });
 });

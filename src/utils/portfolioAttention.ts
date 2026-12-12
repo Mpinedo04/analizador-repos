@@ -77,11 +77,11 @@ export const PORTFOLIO_COLORS = [
   '#fb923c', // orange
 ];
 
-const QUADRANT_LABELS: Record<AttentionQuadrant, string> = {
+export const QUADRANT_LABELS: Record<AttentionQuadrant, string> = {
   foco_sano: 'Foco sano',
   foco_saturado: 'Foco saturado',
-  piloto_automatico: 'Estable / Piloto automático',
-  abandonado: 'Desatendido / En riesgo',
+  piloto_automatico: 'Piloto automático',
+  abandonado: 'Desatendido',
 };
 
 function round1(v: number): number {
@@ -206,19 +206,35 @@ export function computePortfolioAttention(
   const topRepo = entries[0] ?? null;
   const abandonedEntries = entries.filter((e) => e.quadrant === 'abandonado');
   const abandonedCount = abandonedEntries.length;
+  const saturatedEntries = entries.filter((e) => e.quadrant === 'foco_saturado');
+  const saturatedCount = saturatedEntries.length;
+  const healthyCount = entries.filter(
+    (e) => e.quadrant === 'foco_sano' || e.quadrant === 'piloto_automatico'
+  ).length;
+  const avgScore =
+    entries.reduce((acc, e) => acc + e.score, 0) / Math.max(1, entries.length);
 
   let verdictTitle = 'Atención equilibrada en el ecosistema';
   let verdictDescription =
-    'El equipo reparte los cierres entre varios repositorios sin dejar ninguno claramente olvidado.';
+    'El equipo reparte los cierres entre varios repositorios manteniendo buena salud general.';
   let verdictTone: 'emerald' | 'amber' | 'rose' | 'indigo' = 'emerald';
 
-  if (topRepo && topRepo.attentionSharePct >= 65 && entries.length >= 2) {
+  if (totalClosed30d === 0) {
+    verdictTitle = 'Sin cierres registrados en los últimos 30 días';
+    verdictDescription =
+      totalCreated30d > 0
+        ? `Entraron ${totalCreated30d} tickets en el último mes sin cierres registrados en los repositorios visibles.`
+        : 'Ninguno de los repositorios visibles registró actividad de cierres en los últimos 30 días.';
+    verdictTone = totalCreated30d > 0 || abandonedCount > 0 ? 'rose' : 'amber';
+  } else if (topRepo && topRepo.attentionSharePct >= 65 && entries.length >= 2) {
     verdictTitle = `Foco concentrado en ${topRepo.shortName} (${topRepo.attentionSharePct.toFixed(0)}%)`;
     verdictDescription =
       abandonedCount > 0
         ? `Un solo repositorio absorbe casi toda la capacidad mensual mientras ${abandonedCount} ${abandonedCount === 1 ? 'repo queda' : 'repos quedan'} desatendidos o estancados.`
-        : `La gran mayoría de los cierres del último mes van a ${topRepo.shortName}; el resto se mantiene en piloto automático.`;
-    verdictTone = abandonedCount > 0 ? 'amber' : 'indigo';
+        : saturatedCount > 0
+          ? `La gran mayoría de los cierres van a ${topRepo.shortName}, pero ${saturatedCount} ${saturatedCount === 1 ? 'repo sigue' : 'repos siguen'} congestionados (<70).`
+          : `La gran mayoría de los cierres del último mes van a ${topRepo.shortName}; el resto se mantiene en piloto automático.`;
+    verdictTone = abandonedCount > 0 || saturatedCount > 0 ? 'amber' : 'indigo';
   } else if (abandonedCount >= Math.ceil(entries.length / 2)) {
     verdictTitle = `${abandonedCount} de ${entries.length} repos con baja atención y salud débil`;
     verdictDescription =
@@ -227,6 +243,14 @@ export function computePortfolioAttention(
   } else if (abandonedCount > 0) {
     verdictTitle = `Foco principal en ${topRepo?.shortName ?? '—'}, con ${abandonedCount} ${abandonedCount === 1 ? 'repo rezagado' : 'repos rezagados'}`;
     verdictDescription = `Revisa ${abandonedEntries.map((e) => e.shortName).slice(0, 2).join(', ')}: reciben poca atención mensual y su nota está por debajo de 70.`;
+    verdictTone = 'amber';
+  } else if (saturatedCount > 0 && healthyCount === 0) {
+    verdictTitle = 'Equipo repartido, pero bajo saturación';
+    verdictDescription = `Los cierres se reparten entre ${entries.length} repositorios, pero todos siguen por debajo de 70 en salud.`;
+    verdictTone = avgScore < 40 ? 'rose' : 'amber';
+  } else if (saturatedCount > 0) {
+    verdictTitle = `Atención repartida con ${saturatedCount} ${saturatedCount === 1 ? 'foco congestionado' : 'focos congestionados'}`;
+    verdictDescription = `${saturatedEntries.map((e) => e.shortName).slice(0, 2).join(', ')} absorbe esfuerzo mensual pero mantiene una salud inferior a 70.`;
     verdictTone = 'amber';
   }
 
@@ -370,6 +394,17 @@ export function computeDynamicMotionThreshold(values: number[]): number {
 }
 
 /**
+ * Converts a trajectory frame's bucket closure count into an equivalent 30-day pace
+ * so 7d, 30d, 90d, and all-time animations share the same intuitive scale as the static 30d view.
+ */
+export function getMotionFrameX(frame: MotionFramePoint): number {
+  if (frame.bucketDays && frame.bucketDays > 0) {
+    return (frame.closedInBucket * 30) / frame.bucketDays;
+  }
+  return frame.closedInBucket;
+}
+
+/**
  * Generates realistic 6-frame 2D trajectories for Demo Mode so users can immediately
  * watch bubbles glide across quadrants (e.g., photocraft rising into green, craft-anything
  * getting congested, legacy-exporter drifting into the abandoned red zone).
@@ -383,7 +418,8 @@ export function buildDemoMotionBundle(
   const spanDays =
     range === '7d' ? 7 : range === '30d' ? 30 : range === '90d' ? 90 : 180;
   const FRAME_COUNT = 6;
-  const bucketFraction = (spanDays / FRAME_COUNT) / 30;
+  const bucketDays = spanDays / FRAME_COUNT;
+  const bucketFraction = bucketDays / 30;
 
   const fmtLabel = (ms: number, isLast: boolean) => {
     if (isLast) return 'Hoy';
@@ -407,32 +443,41 @@ export function buildDemoMotionBundle(
   );
 
   const trajectories: RepoMotionTrajectory[] = entries.map((entry, idx) => {
-    const endClosed = Math.max(1, Math.round(entry.closed30d * bucketFraction));
-    const endCreated = Math.max(1, Math.round(entry.created30d * bucketFraction));
+    const endClosed =
+      entry.closed30d <= 0 ? 0 : Math.max(1, Math.round(entry.closed30d * bucketFraction));
+    const endCreated =
+      entry.created30d <= 0 ? 0 : Math.max(1, Math.round(entry.created30d * bucketFraction));
     const endScore = entry.score;
 
-    // Give each demo repo a distinct realistic arc ending at its exact current coordinates
+    // Give each demo repo a distinct realistic arc ending at its exact current coordinates,
+    // with open backlog size changing coherently with its health direction.
     let startScoreOffset = 0;
     let startClosedMult = 1;
+    let startOpenMult = 1;
     if (entry.shortName === 'photocraft' || idx === 0) {
-      // Rose from amber/reddish into strong green high-attention focus
+      // Rose from amber/reddish into strong green high-attention focus (queue shrank!)
       startScoreOffset = -34;
       startClosedMult = 0.42;
+      startOpenMult = 1.7;
     } else if (entry.shortName === 'craft-anything' || idx === 1) {
-      // Started healthy, got flooded with PRs and dipped into saturated amber
+      // Started healthy, got flooded with PRs and dipped into saturated amber (queue swelled!)
       startScoreOffset = 22;
       startClosedMult = 0.72;
+      startOpenMult = 0.42;
     } else if (entry.shortName === 'legacy-exporter') {
-      // Started moderately active & healthy, gradually abandoned into red quadrant!
+      // Started moderately active & healthy, gradually abandoned into red quadrant (queue swelled!)
       startScoreOffset = 34;
       startClosedMult = 4.2;
+      startOpenMult = 0.45;
     } else if (entry.shortName === 'canvas-engine') {
-      // Climbed steadily from congested into healthy green
+      // Climbed steadily from congested into healthy green (queue shrank!)
       startScoreOffset = -18;
       startClosedMult = 0.85;
+      startOpenMult = 1.4;
     } else {
       startScoreOffset = -6;
       startClosedMult = 1.15;
+      startOpenMult = 0.92;
     }
 
     const frames: MotionFramePoint[] = timestamps.map((ts, fIdx) => {
@@ -460,7 +505,9 @@ export function buildDemoMotionBundle(
 
       const openTotal = isLast
         ? entry.openTotal
-        : Math.max(5, Math.round(entry.openTotal * (0.7 + 0.3 * p)));
+        : entry.openTotal <= 0
+          ? 0
+          : Math.max(2, Math.round(entry.openTotal * (startOpenMult + (1 - startOpenMult) * p)));
 
       return {
         timestamp: ts,
@@ -468,6 +515,7 @@ export function buildDemoMotionBundle(
         fullDateLabel: fmtFull(ts),
         closedInBucket,
         createdInBucket,
+        bucketDays,
         score,
         openTotal,
       };
@@ -497,16 +545,18 @@ export interface InterpolatedMotionBubble {
   fullName: string;
   shortName: string;
   color: string;
-  x: number; // interpolated closedInBucket
+  x: number; // interpolated normalized 30d-equivalent closures (or raw closedInBucket when bucketDays unset)
+  rawClosedInBucket: number; // interpolated raw closures inside the bucket
   y: number; // interpolated score (0-100)
   openTotal: number;
   createdInBucket: number;
+  isPreCreation: boolean;
   quadrant: AttentionQuadrant;
   startQuadrant: AttentionQuadrant;
   endQuadrant: AttentionQuadrant;
   changedQuadrant: boolean;
   scoreDelta: number;
-  /** Exact trail coordinates from frame 0 up to current interpolated point (x, y) */
+  /** Exact trail coordinates from first active frame up to current interpolated point (x, y) */
   trail: Array<{ x: number; y: number; label: string }>;
 }
 
@@ -531,52 +581,66 @@ export function interpolateMotionFrame(
       const f0 = traj.frames[idx0];
       const f1 = traj.frames[idx1];
 
-      const x = f0.closedInBucket + (f1.closedInBucket - f0.closedInBucket) * frac;
+      const x0 = getMotionFrameX(f0);
+      const x1 = getMotionFrameX(f1);
+      const x = x0 + (x1 - x0) * frac;
+      const rawClosedInBucket = Math.round(
+        f0.closedInBucket + (f1.closedInBucket - f0.closedInBucket) * frac
+      );
       const y = f0.score + (f1.score - f0.score) * frac;
       const openTotal = Math.round(f0.openTotal + (f1.openTotal - f0.openTotal) * frac);
       const createdInBucket = Math.round(
         f0.createdInBucket + (f1.createdInBucket - f0.createdInBucket) * frac
       );
+      const isPreCreation = Boolean(f0.isPreCreation && (frac < 0.5 || f1.isPreCreation));
+
+      const firstActiveIdxRaw = traj.frames.findIndex((f) => !f.isPreCreation);
+      const firstActiveIdx = firstActiveIdxRaw >= 0 ? firstActiveIdxRaw : 0;
 
       const trail: Array<{ x: number; y: number; label: string }> = [];
-      for (let i = 0; i <= idx0; i += 1) {
-        trail.push({
-          x: traj.frames[i].closedInBucket,
-          y: traj.frames[i].score,
-          label: traj.frames[i].label,
-        });
+      for (let i = firstActiveIdx; i <= idx0; i += 1) {
+        if (!traj.frames[i].isPreCreation) {
+          trail.push({
+            x: getMotionFrameX(traj.frames[i]),
+            y: traj.frames[i].score,
+            label: traj.frames[i].label,
+          });
+        }
       }
-      if (frac > 0.001) {
+      if (frac > 0.001 && !isPreCreation) {
         trail.push({ x, y, label: f1.label });
       }
 
-      const firstFrame = traj.frames[0];
+      const firstFrame = traj.frames[firstActiveIdx];
       const lastFrame = traj.frames[maxIdx];
       const startQuadrant = classifyAttentionQuadrant(
-        firstFrame.closedInBucket,
+        getMotionFrameX(firstFrame),
         firstFrame.score,
         thresholdX
       );
       const endQuadrant = classifyAttentionQuadrant(
-        lastFrame.closedInBucket,
+        getMotionFrameX(lastFrame),
         lastFrame.score,
         thresholdX
       );
       const quadrant = classifyAttentionQuadrant(x, y, thresholdX);
+      const effectiveDelta = lastFrame.score - firstFrame.score;
 
       return {
         fullName: traj.fullName,
         shortName: traj.shortName,
         color: traj.color,
         x,
+        rawClosedInBucket,
         y,
         openTotal,
         createdInBucket,
+        isPreCreation,
         quadrant,
         startQuadrant,
         endQuadrant,
         changedQuadrant: startQuadrant !== endQuadrant,
-        scoreDelta: traj.scoreDelta,
+        scoreDelta: effectiveDelta,
         trail,
       };
     });
@@ -612,28 +676,46 @@ export function buildDemoDevelopersBundle(
     all: 11.5,
   };
 
+  const windowDaysByRange: Record<DeveloperRangeKey, number> = {
+    '24h': 1,
+    '7d': 7,
+    '30d': 30,
+    '90d': 90,
+    all: Infinity,
+  };
+  const windowDays = windowDaysByRange[range];
   const mult = multiplierByRange[range];
 
   const repos: RepoContributorWindowData[] = entries.map((entry) => {
-    const baseContribs = entry.analysis.metrics?.busFactor.topContributors ?? [];
+    const baseBusFactor = entry.analysis.metrics?.busFactor;
+    const baseContribs = baseBusFactor?.topContributors ?? [];
     const short = entry.shortName.toLowerCase();
 
-    // Realistic narrative: legacy-exporter is quiet in 24h/7d, active historically; photocraft dominates short windows
+    // Respect last push recency: if a repo has had no push within the selected window
+    // (e.g., legacy-exporter pushed 76d ago), it legitimately has 0 commits in 24h/7d/30d.
+    if (range !== 'all' && entry.daysSincePush > windowDays) {
+      return {
+        fullName: entry.fullName,
+        shortName: entry.shortName,
+        totalCommitsInRange: 0,
+        sampledCommits: 0,
+        truncated: false,
+        contributors: [],
+      };
+    }
+
+    // Realistic narrative: photocraft dominates short windows, legacy-exporter was active historically
     const repoFactor =
       range === '24h'
-        ? short.includes('legacy')
-          ? 0
-          : short.includes('design')
-            ? 0.45
-            : short.includes('photo')
-              ? 1.5
-              : 0.9
+        ? short.includes('design')
+          ? 0.45
+          : short.includes('photo')
+            ? 1.5
+            : 0.9
         : range === '7d'
-          ? short.includes('legacy')
-            ? 0.25
-            : short.includes('photo')
-              ? 1.35
-              : 0.95
+          ? short.includes('photo')
+            ? 1.35
+            : 0.95
           : range === 'all'
             ? short.includes('legacy')
               ? 2.2
@@ -669,18 +751,23 @@ export function buildDemoDevelopersBundle(
       .filter((c) => c.commits > 0);
 
     const total = scaled.reduce((sum, c) => sum + c.commits, 0);
+    // Align 30d percentages with Radiography Bus Factor `totalSampled` (avoids inflating top-4 share to 100%)
+    const denom =
+      range === '30d' && baseBusFactor && baseBusFactor.totalSampled > total
+        ? baseBusFactor.totalSampled
+        : total;
     const contributors = scaled
       .sort((a, b) => b.commits - a.commits)
       .map((c) => ({
         ...c,
-        percentage: total > 0 ? round1((c.commits / total) * 100) : 0,
+        percentage: denom > 0 ? round1((c.commits / denom) * 100) : 0,
       }));
 
     return {
       fullName: entry.fullName,
       shortName: entry.shortName,
-      totalCommitsInRange: total,
-      sampledCommits: total,
+      totalCommitsInRange: denom,
+      sampledCommits: denom,
       truncated: false,
       contributors,
     };

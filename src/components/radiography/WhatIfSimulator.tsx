@@ -34,14 +34,16 @@ export function WhatIfSimulator({
   const [simIssues, setSimIssues] = useState(0);
   const [simAbsorption, setSimAbsorption] = useState(0);
   const [simStalePct, setSimStalePct] = useState(0);
+  const [isPristine, setIsPristine] = useState(true);
   const [activePresetLabel, setActivePresetLabel] = useState<string | null>(null);
 
   useEffect(() => {
     if (metrics && health) {
       setSimPrs(metrics.openPrs);
       setSimIssues(metrics.openIssues);
-      setSimAbsorption(Math.min(150, Math.round(health.derived.absorptionRate30d)));
+      setSimAbsorption(Math.round(health.derived.absorptionRate30d));
       setSimStalePct(Math.round(health.derived.stalePercentage));
+      setIsPristine(true);
       setActivePresetLabel(null);
     }
   }, [metrics, health]);
@@ -51,8 +53,9 @@ export function WhatIfSimulator({
     setExpanded(true);
     setSimPrs(externalPreset.openPrs);
     setSimIssues(externalPreset.openIssues);
-    setSimAbsorption(Math.min(150, Math.round(externalPreset.absorptionRate30d)));
+    setSimAbsorption(Math.round(externalPreset.absorptionRate30d));
     setSimStalePct(Math.round(externalPreset.stalePercentage));
+    setIsPristine(false);
     setActivePresetLabel(externalPreset.reason);
 
     setTimeout(() => {
@@ -62,6 +65,8 @@ export function WhatIfSimulator({
 
   const simulated = useMemo(() => {
     if (!metadata || !health) return null;
+    // Guarantee exact identity (zero rounding phantom delta) before the user moves any control
+    if (isPristine) return health;
     return simulateHealthScore({
       stars: metadata.stars,
       openPrs: simPrs,
@@ -69,12 +74,14 @@ export function WhatIfSimulator({
       absorptionRate30d: simAbsorption,
       stalePercentage: simStalePct,
     });
-  }, [metadata, health, simPrs, simIssues, simAbsorption, simStalePct]);
+  }, [metadata, health, isPristine, simPrs, simIssues, simAbsorption, simStalePct]);
 
   if (!metadata || !metrics || !health || !simulated) return null;
 
   const maxPrSlider = Math.max(50, Math.ceil(metrics.openPrs * 2));
   const maxIssueSlider = Math.max(100, Math.ceil(metrics.openIssues * 2));
+  const maxAbsorptionSlider = Math.max(150, Math.ceil(health.derived.absorptionRate30d), simAbsorption);
+  const noOpenTickets = simPrs + simIssues === 0;
   const delta = simulated.globalScore - health.globalScore;
 
   const simTone = getScoreTone(simulated.globalScore);
@@ -88,31 +95,52 @@ export function WhatIfSimulator({
   const handleReset = () => {
     setSimPrs(metrics.openPrs);
     setSimIssues(metrics.openIssues);
-    setSimAbsorption(Math.min(150, Math.round(health.derived.absorptionRate30d)));
+    setSimAbsorption(Math.round(health.derived.absorptionRate30d));
     setSimStalePct(Math.round(health.derived.stalePercentage));
+    setIsPristine(true);
     setActivePresetLabel(null);
   };
+
+  const baseAbsorption = Math.round(health.derived.absorptionRate30d);
+  const baseStalePct = Math.round(health.derived.stalePercentage);
 
   const quickScenarios = [
     {
       label: 'Reducir PRs al 50%',
       apply: () => {
         setSimPrs(Math.floor(metrics.openPrs * 0.5));
+        setSimIssues(metrics.openIssues);
+        setSimAbsorption(baseAbsorption);
+        setSimStalePct(baseStalePct);
+        setIsPristine(false);
         setActivePresetLabel('Escenario rápido: reducir PRs abiertos a la mitad');
       },
     },
     {
       label: 'Absorción al 100%',
       apply: () => {
-        setSimAbsorption(100);
-        setActivePresetLabel('Escenario rápido: cerrar el 100% de lo que entra al mes');
+        setSimPrs(metrics.openPrs);
+        setSimIssues(metrics.openIssues);
+        setSimAbsorption(Math.max(100, baseAbsorption));
+        setSimStalePct(baseStalePct);
+        setIsPristine(false);
+        setActivePresetLabel('Escenario rápido: cerrar al menos el 100% de lo que entra al mes');
       },
     },
     {
       label: 'Limpiar cola +60d',
       apply: () => {
-        setSimStalePct(10);
-        setActivePresetLabel('Escenario rápido: reducir estancamiento +60d al 10%');
+        const nextStale = Math.min(10, baseStalePct);
+        setSimPrs(metrics.openPrs);
+        setSimIssues(metrics.openIssues);
+        setSimAbsorption(baseAbsorption);
+        setSimStalePct(nextStale);
+        setIsPristine(nextStale === baseStalePct);
+        setActivePresetLabel(
+          nextStale === baseStalePct
+            ? `Escenario rápido: la cola +60d ya está limpia (${baseStalePct}%)`
+            : `Escenario rápido: reducir estancamiento +60d al ${nextStale}%`
+        );
       },
     },
   ];
@@ -221,6 +249,7 @@ export function WhatIfSimulator({
                   value={simPrs}
                   onChange={(e) => {
                     setSimPrs(Number(e.target.value));
+                    setIsPristine(false);
                     setActivePresetLabel(null);
                   }}
                   className="rp-slider w-full"
@@ -245,6 +274,7 @@ export function WhatIfSimulator({
                   value={simIssues}
                   onChange={(e) => {
                     setSimIssues(Number(e.target.value));
+                    setIsPristine(false);
                     setActivePresetLabel(null);
                   }}
                   className="rp-slider w-full"
@@ -267,26 +297,29 @@ export function WhatIfSimulator({
                   id="whatif-absorption"
                   type="range"
                   min={0}
-                  max={150}
+                  max={maxAbsorptionSlider}
                   value={simAbsorption}
                   onChange={(e) => {
                     setSimAbsorption(Number(e.target.value));
+                    setIsPristine(false);
                     setActivePresetLabel(null);
                   }}
                   className="rp-slider w-full"
                 />
               </div>
 
-              <div>
+              <div className={noOpenTickets ? 'opacity-50' : ''}>
                 <div className="mb-2 flex items-center justify-between text-xs">
                   <label htmlFor="whatif-stale" className="font-medium text-zinc-300">
                     Cola estancada (+60d)
                   </label>
                   <span className="font-mono tabular-nums text-zinc-200">
-                    {simStalePct}%{' '}
-                    <span className="text-zinc-500">
-                      (actual: {Math.round(health.derived.stalePercentage)}%)
-                    </span>
+                    {noOpenTickets ? '0% (sin tickets abiertos)' : `${simStalePct}%`}{' '}
+                    {!noOpenTickets && (
+                      <span className="text-zinc-500">
+                        (actual: {Math.round(health.derived.stalePercentage)}%)
+                      </span>
+                    )}
                   </span>
                 </div>
                 <input
@@ -294,12 +327,14 @@ export function WhatIfSimulator({
                   type="range"
                   min={0}
                   max={100}
-                  value={simStalePct}
+                  disabled={noOpenTickets}
+                  value={noOpenTickets ? 0 : simStalePct}
                   onChange={(e) => {
                     setSimStalePct(Number(e.target.value));
+                    setIsPristine(false);
                     setActivePresetLabel(null);
                   }}
-                  className="rp-slider w-full"
+                  className="rp-slider w-full disabled:cursor-not-allowed"
                 />
               </div>
 

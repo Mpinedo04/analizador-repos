@@ -69,6 +69,7 @@ export function SharedDevelopersPanel({
   >({});
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [retryTick, setRetryTick] = useState(0);
 
   const entriesSignature = useMemo(
     () => entries.map((e) => e.fullName.toLowerCase()).join('|'),
@@ -79,6 +80,7 @@ export function SharedDevelopersPanel({
   useEffect(() => {
     setBundlesByRange({});
     setError(null);
+    setLoading(false);
     setTargetRepoFullName(null);
     setShowAllDevs(false);
   }, [entriesSignature, isDemo, hasToken]);
@@ -94,7 +96,12 @@ export function SharedDevelopersPanel({
 
   // Fetch time-aligned contributor activity for the chosen range
   useEffect(() => {
-    if (entries.length === 0 || activeBundle) return;
+    if (entries.length === 0) return;
+    if (activeBundle) {
+      setError(null);
+      setLoading(false);
+      return;
+    }
 
     if (isDemo) {
       const demoBundle = buildDemoDevelopersBundle(entries, range);
@@ -134,7 +141,7 @@ export function SharedDevelopersPanel({
     return () => {
       controller.abort();
     };
-  }, [entries, range, activeBundle, isDemo]);
+  }, [entries, range, activeBundle, isDemo, retryTick]);
 
   const colorByFullName = useMemo(
     () => new Map(entries.map((e) => [e.fullName.toLowerCase(), e.color])),
@@ -169,7 +176,13 @@ export function SharedDevelopersPanel({
 
   const visibleRepoStats = useMemo(() => {
     if (!activeBundle) {
-      return { totalCommits: 0, sharedCount: 0, totalDevs: 0, truncatedRepos: [] as string[] };
+      return {
+        totalCommits: 0,
+        sharedCount: 0,
+        totalDevs: 0,
+        loadedVisibleCount: 0,
+        truncatedRepos: [] as string[],
+      };
     }
     const visibleData = activeBundle.repos.filter((r) =>
       visibleRepos.has(r.fullName.toLowerCase())
@@ -198,12 +211,15 @@ export function SharedDevelopersPanel({
       totalCommits,
       totalDevs: allDevs.length,
       sharedCount: allDevs.filter((d) => d.repos.length >= 2).length,
+      loadedVisibleCount: visibleData.length,
       truncatedRepos,
     };
   }, [activeBundle, visibleRepos, colorByFullName, range]);
 
   const activeRangeMeta = DEV_RANGES.find((r) => r.key === range) ?? DEV_RANGES[2];
   const hoveredKey = hoveredRepoName ? hoveredRepoName.toLowerCase() : null;
+  // Only dim cards/bars when the hovered repo is actually visible in the Radar
+  const activeHoveredKey = hoveredKey && visibleRepos.has(hoveredKey) ? hoveredKey : null;
   const targetShortName = targetRepoFullName
     ? visibleEntries.find(
         (e) => e.fullName.toLowerCase() === targetRepoFullName.toLowerCase()
@@ -231,6 +247,7 @@ export function SharedDevelopersPanel({
                 type="button"
                 onClick={() => {
                   setRange(r.key);
+                  setError(null);
                   setShowAllDevs(false);
                 }}
                 className={`rounded-lg border px-2.5 py-1 text-[11px] font-medium transition-colors ${
@@ -328,7 +345,9 @@ export function SharedDevelopersPanel({
             <>
               <span className="text-zinc-600">·</span>
               <span>
-                {visibleEntries.length} {visibleEntries.length === 1 ? 'repo visible' : 'repos visibles'}
+                {visibleRepoStats.loadedVisibleCount < visibleEntries.length
+                  ? `${visibleRepoStats.loadedVisibleCount} de ${visibleEntries.length} repos visibles cargados`
+                  : `${visibleEntries.length} ${visibleEntries.length === 1 ? 'repo visible' : 'repos visibles'}`}
               </span>
               <span className="text-zinc-600">·</span>
               <span>
@@ -389,16 +408,28 @@ export function SharedDevelopersPanel({
             <AlertTriangle className="h-4 w-4 shrink-0" />
             <span>{error}</span>
           </div>
-          {!hasToken && (
+          <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              onClick={onOpenTokenModal}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-500 px-3 py-1.5 text-xs font-medium text-white hover:bg-indigo-400"
+              onClick={() => {
+                setError(null);
+                setRetryTick((t) => t + 1);
+              }}
+              className="rounded-lg border border-rose-500/40 bg-rose-500/15 px-3 py-1.5 text-xs font-medium text-rose-100 hover:bg-rose-500/25"
             >
-              <KeyRound className="h-3.5 w-3.5" />
-              Conectar GitHub Token
+              Reintentar
             </button>
-          )}
+            {!hasToken && (
+              <button
+                type="button"
+                onClick={onOpenTokenModal}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-500 px-3 py-1.5 text-xs font-medium text-white hover:bg-indigo-400"
+              >
+                <KeyRound className="h-3.5 w-3.5" />
+                Conectar GitHub Token
+              </button>
+            )}
+          </div>
         </div>
       ) : displayedDevelopers.length === 0 ? (
         <div className="rounded-xl border border-zinc-800/80 bg-zinc-950/60 p-6 text-center text-xs text-zinc-400">
@@ -417,6 +448,9 @@ export function SharedDevelopersPanel({
         </div>
       ) : (
         <>
+          <div className="text-[10px] text-zinc-500">
+            Barra superior: reparto del propio desarrollador entre repos · Píldoras (%): peso de sus commits en cada repositorio.
+          </div>
           <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
             {displayedDevelopers.map((dev) => {
               const isMutedByTarget =
@@ -501,8 +535,8 @@ export function SharedDevelopersPanel({
                     <div className="mt-2 flex h-1.5 w-full overflow-hidden rounded-full bg-zinc-900">
                       {dev.repos.map((r) => {
                         const devSharePct = (r.commits / dev.totalCommits) * 100;
-                        const isHovered = hoveredKey === r.fullName.toLowerCase();
-                        const isDimmed = hoveredKey !== null && !isHovered;
+                        const isHovered = activeHoveredKey === r.fullName.toLowerCase();
+                        const isDimmed = activeHoveredKey !== null && !isHovered;
                         return (
                           <div
                             key={`bar-${dev.login}-${r.fullName}`}
@@ -523,8 +557,8 @@ export function SharedDevelopersPanel({
                   <div className="mt-2.5 flex flex-wrap gap-1.5">
                     {dev.repos.map((r) => {
                       const rKey = r.fullName.toLowerCase();
-                      const isHovered = hoveredKey === rKey;
-                      const isDimmed = hoveredKey !== null && !isHovered;
+                      const isHovered = activeHoveredKey === rKey;
+                      const isDimmed = activeHoveredKey !== null && !isHovered;
                       const isTargetHighlight =
                         sortBy === 'repoPct' &&
                         Boolean(targetRepoFullName) &&

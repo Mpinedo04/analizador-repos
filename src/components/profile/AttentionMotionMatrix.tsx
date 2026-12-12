@@ -20,10 +20,12 @@ import { formatCompactNumber } from '../../utils/format';
 import {
   type AttentionQuadrant,
   type InterpolatedMotionBubble,
+  QUADRANT_LABELS,
   type RepoAttentionEntry,
   buildDemoMotionBundle,
   classifyAttentionQuadrant,
   computeDynamicMotionThreshold,
+  getMotionFrameX,
   interpolateMotionFrame,
 } from '../../utils/portfolioAttention';
 
@@ -55,25 +57,25 @@ const QUADRANT_INFO: Record<
   { label: string; color: string; pill: string; desc: string }
 > = {
   foco_sano: {
-    label: 'Foco sano',
+    label: QUADRANT_LABELS.foco_sano,
     color: '#10b981',
     pill: 'border-emerald-500/30 bg-emerald-500/15 text-emerald-300',
     desc: 'Alta atención y buena salud (≥70)',
   },
   foco_saturado: {
-    label: 'Foco saturado',
+    label: QUADRANT_LABELS.foco_saturado,
     color: '#f59e0b',
     pill: 'border-amber-500/30 bg-amber-500/15 text-amber-300',
     desc: 'Absorbe equipo pero sigue congestionado (<70)',
   },
   piloto_automatico: {
-    label: 'Piloto automático',
+    label: QUADRANT_LABELS.piloto_automatico,
     color: '#38bdf8',
     pill: 'border-sky-500/30 bg-sky-500/15 text-sky-300',
     desc: 'Poca atención pero sano y estable (≥70)',
   },
   abandonado: {
-    label: 'Desatendido',
+    label: QUADRANT_LABELS.abandonado,
     color: '#f43f5e',
     pill: 'border-rose-500/30 bg-rose-500/15 text-rose-300',
     desc: 'Baja atención y salud débil (<70)',
@@ -133,6 +135,15 @@ export function AttentionMotionMatrix({
   const rafRef = useRef<number | null>(null);
   const lastTickRef = useRef<number | null>(null);
   const abortRef = useRef<AbortController | null>(null);
+  const prevVisibleSizeRef = useRef<number>(visibleRepos.size);
+
+  // Reset smartFilter automatically when user restores all repos from parent ribbon
+  useEffect(() => {
+    if (prevVisibleSizeRef.current < entries.length && visibleRepos.size >= entries.length) {
+      setSmartFilter('all');
+    }
+    prevVisibleSizeRef.current = visibleRepos.size;
+  }, [visibleRepos.size, entries.length]);
 
   const entriesSignature = useMemo(
     () => entries.map((e) => e.fullName.toLowerCase()).join('|'),
@@ -290,11 +301,19 @@ export function AttentionMotionMatrix({
       return;
     }
 
-    // Check if we already have motion trajectories covering the currently visible repos & range
+    // Check if we already have motion trajectories covering all currently visible repos (up to 10) & range
+    const targetVisibleKeys = entries
+      .filter((e) => visibleRepos.has(e.fullName.toLowerCase()))
+      .slice(0, 10)
+      .map((e) => e.fullName.toLowerCase());
+    const loadedKeys = new Set(
+      (motionBundle?.trajectories ?? []).map((t) => t.fullName.toLowerCase())
+    );
     const hasLoadedForRange =
-      motionBundle &&
-      motionBundle.range === range &&
-      motionBundle.trajectories.length > 0;
+      Boolean(motionBundle) &&
+      motionBundle!.range === range &&
+      motionBundle!.trajectories.length > 0 &&
+      targetVisibleKeys.every((k) => loadedKeys.has(k));
 
     if (!hasLoadedForRange) {
       void loadLiveMotion(range, true);
@@ -313,7 +332,7 @@ export function AttentionMotionMatrix({
   };
 
   // Build visible bubbles (either animated interpolated bubbles OR crisp static entries)
-  const { bubbles, xDomainMax, splitX, activeDateLabel, allTrajectoryMap } = useMemo(() => {
+  const { bubbles, xDomainMax, splitX, maxOpen, activeDateLabel, allTrajectoryMap } = useMemo(() => {
     const hasMotion = Boolean(motionBundle && motionBundle.trajectories.length > 0);
 
     if (hasMotion && motionBundle) {
@@ -321,13 +340,28 @@ export function AttentionMotionMatrix({
         visibleRepos.has(t.fullName.toLowerCase())
       );
 
-      // Dynamic X-axis rescale over ONLY visible trajectories (hiding photocraft zooms into the rest!)
+      // Normalized 30d-equivalent pace across frames; preserve portfolio splitX when soloing 1 repo
       const allVisibleX = visibleTrajs.flatMap((t) =>
-        t.frames.map((f) => f.closedInBucket)
+        t.frames.filter((f) => !f.isPreCreation).map((f) => getMotionFrameX(f))
       );
+      const thresholdSourceX =
+        visibleTrajs.length <= 1
+          ? motionBundle.trajectories.flatMap((t) =>
+              t.frames.filter((f) => !f.isPreCreation).map((f) => getMotionFrameX(f))
+            )
+          : allVisibleX;
+      const threshold = computeDynamicMotionThreshold(thresholdSourceX);
       const maxClosed = Math.max(4, ...allVisibleX);
-      const xMax = Math.ceil(maxClosed * 1.15);
-      const threshold = computeDynamicMotionThreshold(allVisibleX);
+      const xMax =
+        visibleTrajs.length <= 1
+          ? Math.max(Math.ceil(maxClosed * 1.15), Math.ceil(threshold * 1.35))
+          : Math.ceil(maxClosed * 1.15);
+
+      // Compute maxOpen across ALL frames of visible trajectories so bubbles visually grow/shrink over time
+      const globalMaxOpen = Math.max(
+        10,
+        ...visibleTrajs.flatMap((t) => t.frames.map((f) => f.openTotal))
+      );
 
       const interpolatedAll = interpolateMotionFrame(
         motionBundle.trajectories,
@@ -340,6 +374,7 @@ export function AttentionMotionMatrix({
 
       const filtered = interpolateMotionFrame(visibleTrajs, frameProgress, threshold).filter(
         (b) => {
+          if (b.isPreCreation) return false;
           if (smartFilter === 'improving') return b.scoreDelta > 2;
           if (smartFilter === 'declining') return b.scoreDelta < -2;
           if (smartFilter === 'crossed') return b.changedQuadrant;
@@ -356,6 +391,7 @@ export function AttentionMotionMatrix({
         bubbles: filtered,
         xDomainMax: xMax,
         splitX: threshold,
+        maxOpen: globalMaxOpen,
         activeDateLabel: motionBundle.frameFullDates[labelIdx] ?? 'Hoy',
         allTrajectoryMap: trajMap,
       };
@@ -366,9 +402,16 @@ export function AttentionMotionMatrix({
       visibleRepos.has(e.fullName.toLowerCase())
     );
     const values = visibleEntries.map((e) => e.closed30d);
+    // Preserve full portfolio threshold when soloing 1 repo so a Desatendido repo never turns amber
+    const thresholdSource =
+      visibleEntries.length <= 1 ? entries.map((e) => e.closed30d) : values;
+    const threshold = computeDynamicMotionThreshold(thresholdSource);
     const maxClosed = Math.max(10, ...values);
-    const xMax = Math.ceil(maxClosed * 1.15);
-    const threshold = computeDynamicMotionThreshold(values);
+    const xMax =
+      visibleEntries.length <= 1
+        ? Math.max(Math.ceil(maxClosed * 1.15), Math.ceil(threshold * 1.35))
+        : Math.ceil(maxClosed * 1.15);
+    const staticMaxOpen = Math.max(10, ...visibleEntries.map((e) => e.openTotal));
 
     const staticBubbles: InterpolatedMotionBubble[] = visibleEntries.map((e) => {
       const q = classifyAttentionQuadrant(e.closed30d, e.score, threshold);
@@ -377,9 +420,11 @@ export function AttentionMotionMatrix({
         shortName: e.shortName,
         color: e.color,
         x: e.closed30d,
+        rawClosedInBucket: e.closed30d,
         y: e.score,
         openTotal: e.openTotal,
         createdInBucket: e.created30d,
+        isPreCreation: false,
         quadrant: q,
         startQuadrant: q,
         endQuadrant: q,
@@ -393,6 +438,7 @@ export function AttentionMotionMatrix({
       bubbles: staticBubbles,
       xDomainMax: xMax,
       splitX: threshold,
+      maxOpen: staticMaxOpen,
       activeDateLabel: 'Últimos 30 días (foto actual)',
       allTrajectoryMap: new Map<string, InterpolatedMotionBubble>(),
     };
@@ -404,7 +450,6 @@ export function AttentionMotionMatrix({
   const scaleY = (y: number) =>
     PAD.top + ((100 - Math.min(100, Math.max(0, y))) / 100) * PLOT_H;
 
-  const maxOpen = Math.max(10, ...bubbles.map((b) => b.openTotal));
   const bubbleRadius = (openTotal: number) => {
     const norm = Math.sqrt(Math.max(1, openTotal) / maxOpen);
     return Math.round(7 + norm * 10); // 7px..17px
@@ -1117,9 +1162,13 @@ export function AttentionMotionMatrix({
           )}
         </svg>
 
-        {/* Rich Dark Hover Card */}
+        {/* Rich Dark Hover Card (auto-flips to right when hovered bubble is in the left half) */}
         {hoveredBubble && (
-          <div className="pointer-events-none absolute bottom-3 left-3 z-20 min-w-[235px] rounded-xl border border-zinc-700/90 bg-[#18181c]/95 px-3.5 py-2.5 text-xs shadow-2xl backdrop-blur-md">
+          <div
+            className={`pointer-events-none absolute bottom-3 z-20 min-w-[245px] rounded-xl border border-zinc-700/90 bg-[#18181c]/95 px-3.5 py-2.5 text-xs shadow-2xl backdrop-blur-md ${
+              scaleX(hoveredBubble.x) < SVG_W / 2 ? 'right-3' : 'left-3'
+            }`}
+          >
             <div className="flex items-center justify-between gap-3 border-b border-zinc-800 pb-1.5">
               <span className="font-mono font-semibold text-zinc-100">
                 {hoveredBubble.shortName}
@@ -1139,10 +1188,15 @@ export function AttentionMotionMatrix({
               </div>
               <div className="flex justify-between gap-4">
                 <span className="text-zinc-400">
-                  {hasLoadedMotion ? 'Cierres en el tramo' : 'Cierres últimos 30d'}
+                  {hasLoadedMotion ? 'Ritmo equiv. 30d' : 'Cierres últimos 30d'}
                 </span>
                 <span className="font-mono font-semibold text-indigo-300">
                   {formatCompactNumber(Math.round(hoveredBubble.x))}
+                  {hasLoadedMotion && (
+                    <span className="ml-1 font-normal text-zinc-500">
+                      ({formatCompactNumber(hoveredBubble.rawClosedInBucket)} en tramo)
+                    </span>
+                  )}
                 </span>
               </div>
               <div className="flex justify-between gap-4">
@@ -1154,7 +1208,7 @@ export function AttentionMotionMatrix({
               {hasLoadedMotion && (
                 <div className="mt-1.5 border-t border-zinc-800 pt-1.5 text-[10px]">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-zinc-400">Evolución total</span>
+                    <span className="text-zinc-400">Evolución del periodo (inicio → hoy)</span>
                     <span
                       className={`font-mono font-semibold ${
                         hoveredBubble.scoreDelta > 0
@@ -1187,7 +1241,7 @@ export function AttentionMotionMatrix({
         <span>
           Eje X:{' '}
           <strong className="text-zinc-300">
-            {hasLoadedMotion ? 'Cierres por tramo' : 'Cierres en 30 días'}
+            {hasLoadedMotion ? 'Ritmo equiv. 30d (cierres)' : 'Cierres en 30 días'}
           </strong>{' '}
           (corte dinámico en{' '}
           <span className="font-mono text-zinc-300">{formatCompactNumber(splitX)}</span>) · Eje Y:{' '}

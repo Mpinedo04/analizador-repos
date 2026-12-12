@@ -21,15 +21,18 @@ const WEEK_MS = 7 * DAY_MS;
 
 export const DEFAULT_BATCH_PATTERN = 'Integration batch';
 
+export const MAX_BATCH_PATTERNS = 3;
+
 /**
  * Splits a user-configured batch exclusion input (single phrase or comma-separated phrases)
- * into clean, quote-safe tokens.
+ * into clean, quote-safe tokens (capped safely to avoid GitHub Search's 5-operator limit).
  */
 export function parseBatchPatterns(rawPattern: string): string[] {
   return rawPattern
     .split(',')
     .map((part) => part.replace(/["\\]/g, '').trim())
-    .filter(Boolean);
+    .filter(Boolean)
+    .slice(0, MAX_BATCH_PATTERNS);
 }
 
 /**
@@ -81,9 +84,23 @@ export function buildSanitationBucketGrid(
   const safeTo = Math.max(toMs, safeFrom + 60_000);
   const spanMs = safeTo - safeFrom;
 
-  // Short spans (<= 16 days): reuse exact calendar-day / hourly grid
+  // Short spans (<= 16 days): reuse exact calendar-day / hourly grid, ensuring unique labels
   if (spanMs <= 16 * DAY_MS) {
-    return buildBotBucketGrid(safeFrom, safeTo);
+    const grid = buildBotBucketGrid(safeFrom, safeTo);
+    const labelCounts = new Map<string, number>();
+    grid.specs.forEach((s) => labelCounts.set(s.label, (labelCounts.get(s.label) ?? 0) + 1));
+    const hasDuplicates = Array.from(labelCounts.values()).some((c) => c > 1);
+    if (!hasDuplicates) return grid;
+    return {
+      granularityLabel: grid.granularityLabel,
+      specs: grid.specs.map((s) => ({
+        ...s,
+        label:
+          (labelCounts.get(s.label) ?? 0) > 1
+            ? `${formatShortDay(s.startMs)} ${s.label}`
+            : s.label,
+      })),
+    };
   }
 
   let bucketCount: number;
@@ -145,6 +162,26 @@ export function findMilestoneBucketLabel(
   return null;
 }
 
+/**
+ * Single source of truth for splitting time buckets into Early/Before vs Recent/With-Bot phases.
+ * Shared across GraphQL Step 3 (`phaseSplitMs`), global KPI comparison, and per-repo Demo recalculation.
+ */
+export function resolveSanitationSplitIndex(
+  buckets: Array<{ startMs: number; endMs: number }>,
+  botStartMs: number | null
+): { splitIndex: number; splitMode: 'bot_milestone' | 'half_split' } {
+  if (buckets.length < 2) {
+    return { splitIndex: 0, splitMode: 'half_split' };
+  }
+  if (botStartMs !== null && Number.isFinite(botStartMs)) {
+    const milestoneIdx = buckets.findIndex((b) => b.endMs >= botStartMs);
+    if (milestoneIdx >= 1 && milestoneIdx <= buckets.length - 1) {
+      return { splitIndex: milestoneIdx, splitMode: 'bot_milestone' };
+    }
+  }
+  return { splitIndex: Math.floor(buckets.length / 2), splitMode: 'half_split' };
+}
+
 export function computeAbsorptionPct(resolved: number, incoming: number): number {
   if (incoming <= 0) {
     return resolved > 0 ? 100 : 0;
@@ -158,25 +195,34 @@ function selectEntityFlow(
     'prsCreated' | 'prsMerged' | 'prsClosed' | 'issuesCreated' | 'issuesClosed'
   >,
   entity: SanitationEntityFilter
-): { incoming: number; resolved: number; closedForQueue: number } {
+): {
+  incoming: number;
+  resolvedMerged: number;
+  closedUnmergedPrs: number;
+  closedForQueue: number;
+} {
   const safePrsClosed = Math.max(bucket.prsClosed, bucket.prsMerged);
+  const closedUnmergedPrs = Math.max(0, safePrsClosed - bucket.prsMerged);
   if (entity === 'prs') {
     return {
       incoming: bucket.prsCreated,
-      resolved: bucket.prsMerged,
+      resolvedMerged: bucket.prsMerged,
+      closedUnmergedPrs,
       closedForQueue: safePrsClosed,
     };
   }
   if (entity === 'issues') {
     return {
       incoming: bucket.issuesCreated,
-      resolved: bucket.issuesClosed,
+      resolvedMerged: bucket.issuesClosed,
+      closedUnmergedPrs: 0,
       closedForQueue: bucket.issuesClosed,
     };
   }
   return {
     incoming: bucket.prsCreated + bucket.issuesCreated,
-    resolved: bucket.prsMerged + bucket.issuesClosed,
+    resolvedMerged: bucket.prsMerged + bucket.issuesClosed,
+    closedUnmergedPrs,
     closedForQueue: safePrsClosed + bucket.issuesClosed,
   };
 }
@@ -187,12 +233,21 @@ export interface SanitationSeriesPoint {
   label: string;
   fullRange: string;
   incoming: number;
+  /** Total queue exits (merged + closed-unmerged for PRs; closed for issues) — matches Vista B 1:1 */
   resolved: number;
+  /** Bottom green stacked bar segment (real PR merges / closed issues) */
+  resolvedMerged: number;
+  /** Top slate stacked bar segment (real PRs closed without merge; 0 for Issues-only mode) */
   closedUnmergedPrs: number;
   batchPrs: number;
+  hasIncoming: boolean;
+  /** Total queue absorption % = resolved / incoming (crosses 100% exactly when backlog drops) */
   absorptionPct: number;
+  /** Pure PR merge rate % = prsMerged / prsCreated (null in Issues-only mode) */
+  mergeRatePct: number | null;
   /** Capped at 200% for crisp chart readability while tooltip displays exact `absorptionPct` */
   absorptionChartPct: number;
+  /** Exact queue net delta = incoming - resolved (matches openSelectedEnd[i] - openSelectedEnd[i-1]) */
   netDelta: number;
   openPrsEnd: number;
   openIssuesEnd: number;
@@ -201,7 +256,7 @@ export interface SanitationSeriesPoint {
 }
 
 /**
- * Computes both Vista A (Incoming vs Resolved + Absorption %) and Vista B (Backward-conserved
+ * Computes both Vista A (Incoming vs Stacked Exits + Queue Absorption %) and Vista B (Backward-conserved
  * open backlog curve anchored to current exact open counts, matching `historyBuilder.ts`).
  */
 export function computeSanitationSeries(params: {
@@ -233,7 +288,9 @@ export function computeSanitationSeries(params: {
 
   return buckets.map((b, i) => {
     const flow = selectEntityFlow(b, entity);
-    const absorptionPct = computeAbsorptionPct(flow.resolved, flow.incoming);
+    const absorptionPct = computeAbsorptionPct(flow.closedForQueue, flow.incoming);
+    const mergeRatePct =
+      entity === 'issues' ? null : computeAbsorptionPct(b.prsMerged, b.prsCreated);
     const openPrsEnd = openPrsAtEnd[i];
     const openIssuesEnd = openIssuesAtEnd[i];
     const openTotalEnd = openPrsEnd + openIssuesEnd;
@@ -246,12 +303,15 @@ export function computeSanitationSeries(params: {
       label: b.label,
       fullRange: b.fullRange,
       incoming: flow.incoming,
-      resolved: flow.resolved,
-      closedUnmergedPrs: Math.max(0, b.prsClosed - b.prsMerged),
+      resolved: flow.closedForQueue,
+      resolvedMerged: flow.resolvedMerged,
+      closedUnmergedPrs: flow.closedUnmergedPrs,
       batchPrs: b.batchPrs,
+      hasIncoming: flow.incoming > 0,
       absorptionPct,
+      mergeRatePct,
       absorptionChartPct: Math.min(200, absorptionPct),
-      netDelta: flow.incoming - flow.resolved,
+      netDelta: flow.incoming - flow.closedForQueue,
       openPrsEnd,
       openIssuesEnd,
       openTotalEnd,
@@ -269,6 +329,8 @@ export interface SanitationComparisonSummary {
     beforePct: number;
     recentPct: number;
     deltaPp: number;
+    beforeMergePct: number;
+    recentMergePct: number;
   };
   issueAbsorption: {
     beforePct: number;
@@ -278,7 +340,8 @@ export interface SanitationComparisonSummary {
   mergesPerWeek: {
     before: number;
     recent: number;
-    deltaPct: number;
+    /** Null when before === 0 and recent > 0 (rendered as "Nuevo" instead of fake +100%) */
+    deltaPct: number | null;
   };
   netBacklogPerWeek: {
     before: number;
@@ -324,15 +387,15 @@ function sumBucketPhases(list: SanitationTimeBucket[]): {
   }
 
   const spanMs =
-    list.length > 0 ? Math.max(DAY_MS, list[list.length - 1].endMs - list[0].startMs) : WEEK_MS;
-  const weeks = Math.max(1 / 7, spanMs / WEEK_MS);
+    list.length > 0 ? Math.max(HOUR_MS, list[list.length - 1].endMs - list[0].startMs) : WEEK_MS;
+  const weeks = Math.max(1 / 168, spanMs / WEEK_MS);
 
   return { prsCreated, prsMerged, prsClosed, issuesCreated, issuesClosed, batchPrs, weeks };
 }
 
 /**
  * Classifies the global sanitation verdict from Before vs Recent weekly net backlog balance
- * and absorption shift.
+ * and total queue absorption shift (1:1 coherent with Vista A and Vista B).
  */
 export function classifySanitationVerdict(params: {
   beforeNetPerWeek: number;
@@ -340,24 +403,55 @@ export function classifySanitationVerdict(params: {
   beforeAbsorptionPct: number;
   recentAbsorptionPct: number;
   entity: SanitationEntityFilter;
+  splitMode?: 'bot_milestone' | 'half_split';
+  hasBotActivity?: boolean;
+  recentIncoming?: number;
 }): {
   tone: SanitationVerdictTone;
   badge: string;
   title: string;
   description: string;
 } {
-  const { beforeNetPerWeek, recentNetPerWeek, beforeAbsorptionPct, recentAbsorptionPct, entity } =
-    params;
+  const {
+    beforeNetPerWeek,
+    recentNetPerWeek,
+    beforeAbsorptionPct,
+    recentAbsorptionPct,
+    entity,
+    splitMode = 'bot_milestone',
+    hasBotActivity = true,
+    recentIncoming,
+  } = params;
   const entityWord =
     entity === 'prs' ? 'PRs reales' : entity === 'issues' ? 'issues' : 'PRs reales e issues';
   const absDelta = Math.round((recentAbsorptionPct - beforeAbsorptionPct) * 10) / 10;
+  const actorPhrase =
+    splitMode === 'bot_milestone' && hasBotActivity ? 'El bot ha recortado' : 'En el tramo reciente se recortó';
+
+  if (recentIncoming === 0 && recentNetPerWeek === 0) {
+    return {
+      tone: 'draining',
+      badge: 'Sin entradas recientes',
+      title: `Sin actividad nueva de ${entityWord} en el tramo reciente`,
+      description: `No han entrado ${entityWord} nuevos en la parte reciente de la ventana; la cola abierta permanece sin crecimiento.`,
+    };
+  }
 
   if (recentNetPerWeek < 0) {
     return {
       tone: 'draining',
       badge: 'Drenando cola',
       title: `Saneamiento activo: la cola de ${entityWord} se está reduciendo`,
-      description: `En el tramo reciente se resuelven más ${entityWord} de los que entran (${Math.round(recentNetPerWeek)}/sem netos, absorción ${recentAbsorptionPct.toFixed(0)}%). El backlog acumulado está bajando.`,
+      description: `En el tramo reciente salen más ${entityWord} de los que entran (${Math.round(recentNetPerWeek)}/sem netos, absorción ${recentAbsorptionPct.toFixed(0)}%). El backlog acumulado está bajando.`,
+    };
+  }
+
+  if (recentNetPerWeek === 0 && recentAbsorptionPct >= 100) {
+    return {
+      tone: 'draining',
+      badge: 'Cola equilibrada',
+      title: `Equilibrio alcanzado (100%): la cola de ${entityWord} ha dejado de crecer`,
+      description: `En el tramo reciente las salidas igualan a las entradas (0/sem netos, absorción ${recentAbsorptionPct.toFixed(0)}%). Con un poco más de empuje empezará a drenar el backlog acumulado.`,
     };
   }
 
@@ -366,7 +460,7 @@ export function classifySanitationVerdict(params: {
       tone: 'slowing',
       badge: 'Frenando acumulación',
       title: `Mejora real de absorción (${beforeAbsorptionPct.toFixed(0)}% → ${recentAbsorptionPct.toFixed(0)}%), pero aún entra más de lo que sale`,
-      description: `El bot ha recortado el crecimiento neto de ${entityWord} de +${Math.round(beforeNetPerWeek)}/sem a +${Math.round(recentNetPerWeek)}/sem. Todavía no alcanza el 100% para drenar la montaña acumulada.`,
+      description: `${actorPhrase} el crecimiento neto de ${entityWord} de +${Math.round(beforeNetPerWeek)}/sem a +${Math.round(recentNetPerWeek)}/sem. Todavía no alcanza el 100% para drenar la montaña acumulada.`,
     };
   }
 
@@ -385,29 +479,40 @@ export function computeSanitationComparison(params: {
   buckets: SanitationTimeBucket[];
   entity: SanitationEntityFilter;
   botStartMs: number | null;
+  hasBotActivity?: boolean;
 }): SanitationComparisonSummary {
-  const { buckets, entity, botStartMs } = params;
+  const { buckets, entity, botStartMs, hasBotActivity = true } = params;
 
   if (buckets.length < 2) {
     const all = sumBucketPhases(buckets);
-    const prAbs = computeAbsorptionPct(all.prsMerged, all.prsCreated);
+    const prAbs = computeAbsorptionPct(all.prsClosed, all.prsCreated);
+    const prMerge = computeAbsorptionPct(all.prsMerged, all.prsCreated);
     const issAbs = computeAbsorptionPct(all.issuesClosed, all.issuesCreated);
     const sel = selectEntityFlow(all, entity);
-    const selAbs = computeAbsorptionPct(sel.resolved, sel.incoming);
-    const netPerWeek = Math.round(((sel.incoming - sel.resolved) / all.weeks) * 10) / 10;
+    const selAbs = computeAbsorptionPct(sel.closedForQueue, sel.incoming);
+    const netPerWeek = Math.round(((sel.incoming - sel.closedForQueue) / all.weeks) * 10) / 10;
     const verdict = classifySanitationVerdict({
       beforeNetPerWeek: netPerWeek,
       recentNetPerWeek: netPerWeek,
       beforeAbsorptionPct: selAbs,
       recentAbsorptionPct: selAbs,
       entity,
+      splitMode: 'half_split',
+      hasBotActivity,
+      recentIncoming: sel.incoming,
     });
     return {
       splitMode: 'half_split',
       beforeLabel: 'Tramo inicial',
       recentLabel: 'Tramo reciente',
       splitIndex: 0,
-      prAbsorption: { beforePct: prAbs, recentPct: prAbs, deltaPp: 0 },
+      prAbsorption: {
+        beforePct: prAbs,
+        recentPct: prAbs,
+        deltaPp: 0,
+        beforeMergePct: prMerge,
+        recentMergePct: prMerge,
+      },
       issueAbsorption: { beforePct: issAbs, recentPct: issAbs, deltaPp: 0 },
       mergesPerWeek: {
         before: Math.round(all.prsMerged / all.weeks),
@@ -425,42 +530,38 @@ export function computeSanitationComparison(params: {
     };
   }
 
-  let splitIndex = Math.floor(buckets.length / 2);
-  let splitMode: 'bot_milestone' | 'half_split' = 'half_split';
-
-  if (botStartMs !== null && Number.isFinite(botStartMs)) {
-    const milestoneIdx = buckets.findIndex((b) => b.endMs >= botStartMs);
-    if (milestoneIdx >= 1 && milestoneIdx <= buckets.length - 1) {
-      splitIndex = milestoneIdx;
-      splitMode = 'bot_milestone';
-    }
-  }
+  const effectiveBotMs = hasBotActivity ? botStartMs : null;
+  const { splitIndex, splitMode } = resolveSanitationSplitIndex(buckets, effectiveBotMs);
 
   const before = sumBucketPhases(buckets.slice(0, splitIndex));
   const recent = sumBucketPhases(buckets.slice(splitIndex));
 
-  const prBefore = computeAbsorptionPct(before.prsMerged, before.prsCreated);
-  const prRecent = computeAbsorptionPct(recent.prsMerged, recent.prsCreated);
+  const prBefore = computeAbsorptionPct(before.prsClosed, before.prsCreated);
+  const prRecent = computeAbsorptionPct(recent.prsClosed, recent.prsCreated);
+  const prMergeBefore = computeAbsorptionPct(before.prsMerged, before.prsCreated);
+  const prMergeRecent = computeAbsorptionPct(recent.prsMerged, recent.prsCreated);
 
   const issBefore = computeAbsorptionPct(before.issuesClosed, before.issuesCreated);
   const issRecent = computeAbsorptionPct(recent.issuesClosed, recent.issuesCreated);
 
-  const mergesBeforeWk = Math.round(before.prsMerged / before.weeks);
-  const mergesRecentWk = Math.round(recent.prsMerged / recent.weeks);
+  const mergesBeforeFloat = before.prsMerged / before.weeks;
+  const mergesRecentFloat = recent.prsMerged / recent.weeks;
+  const mergesBeforeWk = Math.round(mergesBeforeFloat);
+  const mergesRecentWk = Math.round(mergesRecentFloat);
   const mergesDeltaPct =
-    mergesBeforeWk > 0
-      ? Math.round(((mergesRecentWk - mergesBeforeWk) / mergesBeforeWk) * 100)
-      : mergesRecentWk > 0
-        ? 100
+    mergesBeforeFloat > 0
+      ? Math.round(((mergesRecentFloat - mergesBeforeFloat) / mergesBeforeFloat) * 100)
+      : mergesRecentFloat > 0
+        ? null
         : 0;
 
   const selBefore = selectEntityFlow(before, entity);
   const selRecent = selectEntityFlow(recent, entity);
-  const selBeforeAbs = computeAbsorptionPct(selBefore.resolved, selBefore.incoming);
-  const selRecentAbs = computeAbsorptionPct(selRecent.resolved, selRecent.incoming);
+  const selBeforeAbs = computeAbsorptionPct(selBefore.closedForQueue, selBefore.incoming);
+  const selRecentAbs = computeAbsorptionPct(selRecent.closedForQueue, selRecent.incoming);
 
-  const netBeforeWk = Math.round((selBefore.incoming - selBefore.resolved) / before.weeks);
-  const netRecentWk = Math.round((selRecent.incoming - selRecent.resolved) / recent.weeks);
+  const netBeforeWk = Math.round((selBefore.incoming - selBefore.closedForQueue) / before.weeks);
+  const netRecentWk = Math.round((selRecent.incoming - selRecent.closedForQueue) / recent.weeks);
 
   const verdict = classifySanitationVerdict({
     beforeNetPerWeek: netBeforeWk,
@@ -468,6 +569,9 @@ export function computeSanitationComparison(params: {
     beforeAbsorptionPct: selBeforeAbs,
     recentAbsorptionPct: selRecentAbs,
     entity,
+    splitMode,
+    hasBotActivity,
+    recentIncoming: selRecent.incoming,
   });
 
   return {
@@ -479,6 +583,8 @@ export function computeSanitationComparison(params: {
       beforePct: prBefore,
       recentPct: prRecent,
       deltaPp: Math.round((prRecent - prBefore) * 10) / 10,
+      beforeMergePct: prMergeBefore,
+      recentMergePct: prMergeRecent,
     },
     issueAbsorption: {
       beforePct: issBefore,
@@ -522,7 +628,9 @@ export function computeSanitationComparisonFromRepos(params: {
   entity: SanitationEntityFilter;
 }): SanitationComparisonSummary {
   const { repos, fromMs, toMs, phaseSplitMs, botStartMs, entity } = params;
-  const safeSplit = Math.min(toMs - DAY_MS, Math.max(fromMs + DAY_MS, phaseSplitMs));
+  const spanMs = Math.max(HOUR_MS, toMs - fromMs);
+  const edgeMargin = Math.min(DAY_MS, Math.round(spanMs * 0.1));
+  const safeSplit = Math.min(toMs - edgeMargin, Math.max(fromMs + edgeMargin, phaseSplitMs));
   const earlyBucket: SanitationTimeBucket = {
     startMs: fromMs,
     endMs: safeSplit,
@@ -536,7 +644,7 @@ export function computeSanitationComparisonFromRepos(params: {
     batchPrs: 0,
   };
   const recentBucket: SanitationTimeBucket = {
-    startMs: safeSplit + 1000,
+    startMs: Math.min(toMs, safeSplit + 1000),
     endMs: toMs,
     label: 'Reciente',
     fullRange: 'Reciente',
@@ -548,6 +656,7 @@ export function computeSanitationComparisonFromRepos(params: {
     batchPrs: 0,
   };
 
+  let totalBotActions = 0;
   for (const r of repos) {
     earlyBucket.prsCreated += r.early.prsCreated;
     earlyBucket.prsMerged += r.early.prsMerged;
@@ -561,12 +670,17 @@ export function computeSanitationComparisonFromRepos(params: {
     recentBucket.issuesCreated += r.recent.issuesCreated;
     recentBucket.issuesClosed += r.recent.issuesClosed;
     recentBucket.batchPrs += r.botBatches;
+    totalBotActions += r.botRealPrs + r.botBatches + r.botTriage;
   }
 
   return computeSanitationComparison({
     buckets: [earlyBucket, recentBucket],
     entity,
-    botStartMs: botStartMs !== null && botStartMs >= fromMs && botStartMs <= toMs ? safeSplit + 1000 : null,
+    botStartMs:
+      totalBotActions > 0 && botStartMs !== null && botStartMs >= fromMs && botStartMs <= toMs
+        ? recentBucket.startMs
+        : null,
+    hasBotActivity: totalBotActions > 0,
   });
 }
 
@@ -669,6 +783,11 @@ export const DIAGNOSIS_META: Record<
     badgeClass: 'border-rose-500/35 bg-rose-500/15 text-rose-300',
     description: 'Acumula backlog sin cobertura activa del bot en esta ventana.',
   },
+  expanding: {
+    label: 'Cola en expansión',
+    badgeClass: 'border-rose-500/35 bg-rose-500/15 text-rose-300',
+    description: 'Entran más tickets de los que se resuelven sin mejora clara respecto al tramo inicial.',
+  },
   stable: {
     label: 'Estable',
     badgeClass: 'border-sky-500/35 bg-sky-500/15 text-sky-300',
@@ -702,8 +821,10 @@ export function classifyRepoSanitationDiagnosis(params: {
   earlyNetWeekly: number;
   recentNetWeekly: number;
   recentMergesPerWeek: number;
+  recentResolvedPerWeek?: number;
   coverageTier: RepoBotCoverageTier;
   botBatches: number;
+  entity?: SanitationEntityFilter;
 }): RepoSanitationDiagnosis {
   const {
     openPrsReal,
@@ -713,13 +834,16 @@ export function classifyRepoSanitationDiagnosis(params: {
     earlyNetWeekly,
     recentNetWeekly,
     recentMergesPerWeek,
+    recentResolvedPerWeek,
     coverageTier,
     botBatches,
+    entity = 'prs',
   } = params;
   const absorptionDeltaPp = recentAbsorptionPct - earlyAbsorptionPct;
+  const activeResolutionRate = recentResolvedPerWeek ?? recentMergesPerWeek;
 
   // Draining: genuinely reducing open backlog (or absorbing >= 100% with active flow)
-  if (recentNetWeekly < 0 || (recentAbsorptionPct >= 100 && recentMergesPerWeek > 0)) {
+  if (recentNetWeekly < 0 || (recentAbsorptionPct >= 100 && activeResolutionRate > 0)) {
     return 'draining';
   }
 
@@ -733,10 +857,11 @@ export function classifyRepoSanitationDiagnosis(params: {
     return 'stuck_no_bot';
   }
 
-  // Review bottleneck: bot/merge-train active with heavy merge volume, yet real open PRs stay high and net queue still grows rapidly
+  // Review bottleneck: applies to PR/combined flows with heavy merge/batch activity yet high open real PRs
   if (
+    entity !== 'issues' &&
     coverageTier !== 'none' &&
-    openPrsReal >= 45 &&
+    openPrsReal >= 30 &&
     (botBatches >= 5 || recentMergesPerWeek >= 20) &&
     recentNetWeekly > 0 &&
     absorptionDeltaPp < 8
@@ -749,7 +874,7 @@ export function classifyRepoSanitationDiagnosis(params: {
     return 'slowing';
   }
 
-  return coverageTier === 'none' ? 'stuck_no_bot' : 'review_bottleneck';
+  return coverageTier === 'none' ? 'stuck_no_bot' : 'expanding';
 }
 
 export function evaluateSanitationRepos(params: {
@@ -757,27 +882,76 @@ export function evaluateSanitationRepos(params: {
   fromMs: number;
   toMs: number;
   phaseSplitMs: number;
+  effectiveBotStartMs?: number | null;
   entity: SanitationEntityFilter;
   sortBy: RepoSanitationSortBy;
   sortDir: 'asc' | 'desc';
   colorMap?: Map<string, string>;
 }): SanitationEvaluatedRepo[] {
-  const { repos, fromMs, toMs, phaseSplitMs, entity, sortBy, sortDir, colorMap } = params;
-  const safeSplit = Math.min(toMs - DAY_MS, Math.max(fromMs + DAY_MS, phaseSplitMs));
-  const earlyWeeks = Math.max(1 / 7, (safeSplit - fromMs) / WEEK_MS);
-  const recentWeeks = Math.max(1 / 7, (toMs - safeSplit) / WEEK_MS);
+  const {
+    repos,
+    fromMs,
+    toMs,
+    phaseSplitMs,
+    effectiveBotStartMs,
+    entity,
+    sortBy,
+    sortDir,
+    colorMap,
+  } = params;
+  const spanMs = Math.max(HOUR_MS, toMs - fromMs);
+  const edgeMargin = Math.min(DAY_MS, Math.round(spanMs * 0.1));
+  const safeSplit = Math.min(toMs - edgeMargin, Math.max(fromMs + edgeMargin, phaseSplitMs));
+  const defaultEarlyWeeks = Math.max(1 / 168, (safeSplit - fromMs) / WEEK_MS);
+  const defaultRecentWeeks = Math.max(1 / 168, (toMs - safeSplit) / WEEK_MS);
 
   const evaluated: SanitationEvaluatedRepo[] = repos.map((repo, idx) => {
-    const earlyFlow = selectEntityFlow(repo.early, entity);
-    const recentFlow = selectEntityFlow(repo.recent, entity);
+    let earlyMetrics = repo.early;
+    let recentMetrics = repo.recent;
+    let earlyWeeks = defaultEarlyWeeks;
+    let recentWeeks = defaultRecentWeeks;
 
-    const earlyAbsorptionPct = computeAbsorptionPct(earlyFlow.resolved, earlyFlow.incoming);
-    const recentAbsorptionPct = computeAbsorptionPct(recentFlow.resolved, recentFlow.incoming);
+    // When per-bucket series are available (Demo mode), recompute early/recent dynamically with the active milestone
+    if (repo.perBucket && repo.perBucket.length >= 2) {
+      const hasRepoBot = repo.botRealPrs + repo.botBatches + repo.botTriage > 0;
+      const splitMsForRepo =
+        effectiveBotStartMs !== undefined
+          ? hasRepoBot
+            ? effectiveBotStartMs
+            : null
+          : phaseSplitMs;
+      const { splitIndex } = resolveSanitationSplitIndex(repo.perBucket, splitMsForRepo);
+      const earlySlice = sumBucketPhases(repo.perBucket.slice(0, splitIndex));
+      const recentSlice = sumBucketPhases(repo.perBucket.slice(splitIndex));
+      earlyMetrics = {
+        prsCreated: earlySlice.prsCreated,
+        prsMerged: earlySlice.prsMerged,
+        prsClosed: earlySlice.prsClosed,
+        issuesCreated: earlySlice.issuesCreated,
+        issuesClosed: earlySlice.issuesClosed,
+      };
+      recentMetrics = {
+        prsCreated: recentSlice.prsCreated,
+        prsMerged: recentSlice.prsMerged,
+        prsClosed: recentSlice.prsClosed,
+        issuesCreated: recentSlice.issuesCreated,
+        issuesClosed: recentSlice.issuesClosed,
+      };
+      earlyWeeks = earlySlice.weeks;
+      recentWeeks = recentSlice.weeks;
+    }
+
+    const earlyFlow = selectEntityFlow(earlyMetrics, entity);
+    const recentFlow = selectEntityFlow(recentMetrics, entity);
+
+    const earlyAbsorptionPct = computeAbsorptionPct(earlyFlow.closedForQueue, earlyFlow.incoming);
+    const recentAbsorptionPct = computeAbsorptionPct(recentFlow.closedForQueue, recentFlow.incoming);
     const absorptionDeltaPp = Math.round((recentAbsorptionPct - earlyAbsorptionPct) * 10) / 10;
 
-    const earlyNetWeekly = Math.round((earlyFlow.incoming - earlyFlow.resolved) / earlyWeeks);
-    const recentNetWeekly = Math.round((recentFlow.incoming - recentFlow.resolved) / recentWeeks);
-    const recentMergesPerWeek = Math.round(repo.recent.prsMerged / recentWeeks);
+    const earlyNetWeekly = Math.round((earlyFlow.incoming - earlyFlow.closedForQueue) / earlyWeeks);
+    const recentNetWeekly = Math.round((recentFlow.incoming - recentFlow.closedForQueue) / recentWeeks);
+    const recentMergesPerWeek = Math.round(recentMetrics.prsMerged / recentWeeks);
+    const recentResolvedPerWeek = Math.round(recentFlow.closedForQueue / recentWeeks);
 
     const openTotal = repo.openPrsReal + repo.openIssues;
     const coverageTier: RepoBotCoverageTier =
@@ -800,17 +974,19 @@ export function evaluateSanitationRepos(params: {
       earlyNetWeekly,
       recentNetWeekly,
       recentMergesPerWeek,
+      recentResolvedPerWeek,
       coverageTier,
       botBatches: repo.botBatches,
+      entity,
     });
 
     const sparkline =
       repo.perBucket && repo.perBucket.length >= 2
         ? repo.perBucket.map((b) => {
             const f = selectEntityFlow(b, entity);
-            return Math.min(150, computeAbsorptionPct(f.resolved, f.incoming));
+            return Math.min(220, computeAbsorptionPct(f.closedForQueue, f.incoming));
           })
-        : [Math.min(150, earlyAbsorptionPct), Math.min(150, recentAbsorptionPct)];
+        : [Math.min(220, earlyAbsorptionPct), Math.min(220, recentAbsorptionPct)];
 
     return {
       repoFullName: repo.repoFullName,
@@ -1216,6 +1392,7 @@ export function buildDemoBacklogSanitationReport(params: {
   const aggregated = aggregateSubsetFromPerRepoBuckets(repos);
   const buckets = aggregated?.buckets ?? [];
   const totalBatchPrsInRange = buckets.reduce((acc, b) => acc + b.batchPrs, 0);
+  const hasAnyBotRepo = finalBlueprints.some((bp) => bp.hasBot);
 
   return {
     botHandle: params.botHandle || 'autocraft-bot[bot]',
@@ -1230,8 +1407,8 @@ export function buildDemoBacklogSanitationReport(params: {
     graphqlCost: 0,
     isDemo: true,
     granularityLabel,
-    botStartMs,
-    mergeTrainStartMs,
+    botStartMs: hasAnyBotRepo ? botStartMs : null,
+    mergeTrainStartMs: hasAnyBotRepo ? mergeTrainStartMs : null,
     phaseSplitMs,
     openPrsRealNow: aggregated?.openPrsRealNow ?? 0,
     openIssuesNow: aggregated?.openIssuesNow ?? 0,

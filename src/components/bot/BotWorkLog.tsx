@@ -19,6 +19,7 @@ import { formatRelativeDate } from '../../utils/format';
 interface BotWorkLogProps {
   events: BotActivityEvent[];
   repoSummaries: BotRepoSummary[];
+  samplingStrategy?: 'complete' | 'stratified' | 'recent_only';
   hoveredRepoFullName: string | null;
   onHoverRepo: (repoFullName: string | null) => void;
 }
@@ -36,6 +37,7 @@ function ActionIcon({ kind }: { kind: BotActionKind }) {
 export function BotWorkLog({
   events,
   repoSummaries,
+  samplingStrategy,
   hoveredRepoFullName,
   onHoverRepo,
 }: BotWorkLogProps) {
@@ -48,28 +50,39 @@ export function BotWorkLog({
     [repoSummaries]
   );
 
+  // Deduplicated open tickets (newest event per repo#number) for "En curso (abiertos)"
+  const openUniqueEvents = useMemo(() => {
+    const seen = new Set<string>();
+    const out: BotActivityEvent[] = [];
+    for (let i = events.length - 1; i >= 0; i -= 1) {
+      const ev = events[i];
+      if (ev.state !== 'OPEN') continue;
+      const ticketKey = `${ev.repoFullName.toLowerCase()}#${ev.number}`;
+      if (seen.has(ticketKey)) continue;
+      seen.add(ticketKey);
+      out.push(ev);
+    }
+    return out;
+  }, [events]);
+
   // Newest first for reading "what is the bot working on"
   const filteredEvents = useMemo(() => {
     const q = searchText.trim().toLowerCase();
-    return [...events]
-      .reverse()
-      .filter((ev) => {
-        if (filterKind === 'open_only') {
-          if (ev.state !== 'OPEN') return false;
-        } else if (filterKind !== 'all' && ev.kind !== filterKind) {
-          return false;
-        }
-
-        if (!q) return true;
-        return (
-          ev.title.toLowerCase().includes(q) ||
-          ev.repoFullName.toLowerCase().includes(q) ||
-          `#${ev.number}`.includes(q) ||
-          ev.labels.some((l) => l.name.toLowerCase().includes(q)) ||
-          (ev.detail ?? '').toLowerCase().includes(q)
-        );
-      });
-  }, [events, filterKind, searchText]);
+    const baseList =
+      filterKind === 'open_only'
+        ? openUniqueEvents
+        : [...events].reverse().filter((ev) => filterKind === 'all' || ev.kind === filterKind);
+    return baseList.filter((ev) => {
+      if (!q) return true;
+      return (
+        ev.title.toLowerCase().includes(q) ||
+        ev.repoFullName.toLowerCase().includes(q) ||
+        `#${ev.number}`.includes(q) ||
+        ev.labels.some((l) => l.name.toLowerCase().includes(q)) ||
+        (ev.detail ?? '').toLowerCase().includes(q)
+      );
+    });
+  }, [events, openUniqueEvents, filterKind, searchText]);
 
   const visibleEvents = filteredEvents.slice(0, limit);
 
@@ -79,7 +92,7 @@ export function BotWorkLog({
       {
         key: 'open_only',
         label: 'En curso (abiertos)',
-        count: events.filter((e) => e.state === 'OPEN').length,
+        count: openUniqueEvents.length,
       },
       {
         key: 'pr_created',
@@ -107,10 +120,15 @@ export function BotWorkLog({
         count: events.filter((e) => e.kind === 'triage_comment').length,
       },
     ];
-  }, [events]);
+  }, [events, openUniqueEvents.length]);
 
   return (
     <div className="mt-4 space-y-3">
+      {samplingStrategy === 'stratified' && (
+        <div className="rounded-lg border border-indigo-500/25 bg-indigo-500/[0.06] px-3 py-2 text-[11px] text-indigo-200">
+          Ventana de alto volumen: este registro muestra la <strong>muestra estratificada ({events.length} eventos representativos)</strong> de todo el rango. Los totales exactos están en los KPIs y la cinta superior.
+        </div>
+      )}
       {/* Filter Pills + Search */}
       <div className="flex flex-col gap-2.5 lg:flex-row lg:items-center lg:justify-between">
         <div className="flex flex-wrap items-center gap-1.5">

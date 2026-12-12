@@ -284,4 +284,113 @@ describe('buildHealthTimeline', () => {
     expect(points[points.length - 1].openPrs).toBe(2000);
     expect(points[0].openPrs).toBe(2000 - 9 * 50);
   });
+
+  it('keeps "Hoy" transition smooth on 30d GraphQL timelines even when the penultimate bucket dips', () => {
+    const bundle = {
+      fullName: 'acme/smooth-transition',
+      range: '30d' as const,
+      fetchedAt: NOW,
+      graphqlCost: 2,
+      buckets: Array.from({ length: 10 }, (_, i) => ({
+        startMs: NOW - (10 - i) * 3 * DAY_MS,
+        endMs: NOW - (9 - i) * 3 * DAY_MS,
+        created: 100,
+        // Penultimate buckets dip sharply to 20% while 30d baseline is 90%
+        closed: i === 8 ? 20 : 90,
+        prsCreated: 30,
+        prsClosed: 25,
+      })),
+    };
+
+    const points = buildTimelineFromAggregatedBuckets({
+      metadata: SAMPLE_META,
+      metrics: { ...SAMPLE_METRICS, created30d: 1000, closed30d: 900 },
+      bundle,
+      now: NOW,
+    });
+
+    const penultimate = points[points.length - 2];
+    const last = points[points.length - 1];
+    // End smoothing pulls the penultimate point gently toward 90% instead of crashing to 20%
+    expect(Math.abs(last.absorptionRate - penultimate.absorptionRate)).toBeLessThan(20);
+  });
+
+  it('does not deflate stars on 90d or young <30d "all" bundles', () => {
+    const youngMeta: RepoMetadata = {
+      ...SAMPLE_META,
+      stars: 1000,
+      createdAt: new Date(NOW - 20 * DAY_MS).toISOString(),
+    };
+    const buckets = Array.from({ length: 6 }, (_, i) => ({
+      startMs: NOW - (6 - i) * 3 * DAY_MS,
+      endMs: NOW - (5 - i) * 3 * DAY_MS,
+      created: 20,
+      closed: 18,
+      prsCreated: 6,
+      prsClosed: 5,
+    }));
+
+    const pts30 = buildTimelineFromAggregatedBuckets({
+      metadata: youngMeta,
+      metrics: SAMPLE_METRICS,
+      bundle: { fullName: youngMeta.fullName, range: '30d', fetchedAt: NOW, graphqlCost: 2, buckets },
+      now: NOW,
+    });
+    const ptsAllYoung = buildTimelineFromAggregatedBuckets({
+      metadata: youngMeta,
+      metrics: SAMPLE_METRICS,
+      bundle: { fullName: youngMeta.fullName, range: 'all', fetchedAt: NOW, graphqlCost: 2, buckets },
+      now: NOW,
+    });
+    // For a 20-day-old repo (span <= 45d), 'all' must not artificially scale stars down
+    expect(ptsAllYoung[0].scorePRs).toBe(pts30[0].scorePRs);
+
+    // For a 90d bundle with scaleStarsByAge: false, star count remains constant across all 6 frames
+    const buckets90d = Array.from({ length: 6 }, (_, i) => ({
+      startMs: NOW - (6 - i) * 15 * DAY_MS,
+      endMs: NOW - (5 - i) * 15 * DAY_MS,
+      created: 20,
+      closed: 20,
+      prsCreated: 5,
+      prsClosed: 5,
+    }));
+    const pts90d = buildTimelineFromAggregatedBuckets({
+      metadata: SAMPLE_META,
+      metrics: SAMPLE_METRICS,
+      bundle: {
+        fullName: SAMPLE_META.fullName,
+        range: 'all',
+        scaleStarsByAge: false,
+        fetchedAt: NOW,
+        graphqlCost: 2,
+        buckets: buckets90d,
+      },
+      now: NOW,
+    });
+    // Zero net PR change + constant stars -> scorePRs stays constant across the 90d span
+    expect(pts90d[0].scorePRs).toBe(pts90d[pts90d.length - 1].scorePRs);
+  });
+
+  it('produces unique pointKeys and disambiguated labels for 24h and 10-month "all" timelines', () => {
+    const pts24h = buildHealthTimeline({
+      metadata: SAMPLE_META,
+      metrics: SAMPLE_METRICS,
+      history: null,
+      range: '24h',
+      now: NOW,
+    });
+    expect(pts24h[pts24h.length - 1].label).toBe('Ahora');
+    expect(new Set(pts24h.map((p) => p.pointKey)).size).toBe(pts24h.length);
+    expect(new Set(pts24h.map((p) => p.label)).size).toBe(pts24h.length);
+
+    const pts10m = buildHealthTimeline({
+      metadata: SAMPLE_META, // 300 days old (~10 months)
+      metrics: SAMPLE_METRICS,
+      history: null,
+      range: 'all',
+      now: NOW,
+    });
+    expect(new Set(pts10m.map((p) => p.pointKey)).size).toBe(pts10m.length);
+    expect(new Set(pts10m.map((p) => p.label)).size).toBe(pts10m.length);
+  });
 });

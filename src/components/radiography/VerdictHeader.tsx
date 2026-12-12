@@ -151,6 +151,19 @@ export function VerdictHeader({
                 <span className="text-xs text-zinc-500">Diagnóstico automático</span>
               </div>
               <p className="mt-1.5 text-sm text-zinc-200">{health.diagnosis.description}</p>
+              {health.diagnosis.isStructuralOverride && (
+                <p className="mt-1.5 text-[11px] text-rose-300/85">
+                  Alerta estructural prioritaria: aunque el índice ponderado es{' '}
+                  <span className="font-mono font-semibold">{score}/100</span>, esta señal prevalece
+                  sobre la nota base por el riesgo directo en la cola.
+                </p>
+              )}
+              {metadata.archived && (
+                <p className="mt-1.5 text-[11px] text-zinc-400">
+                  Repositorio archivado en solo lectura: las métricas de flujo de 30 días no
+                  reflejan desarrollo activo.
+                </p>
+              )}
             </div>
           ) : null}
 

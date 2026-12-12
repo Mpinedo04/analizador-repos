@@ -72,7 +72,7 @@ interface BotMonitorViewProps {
   hasToken: boolean;
   initialScope?: string;
   initialBotHandle?: string;
-  onOpenRepoRadiography: (fullName: string) => void;
+  onOpenRepoRadiography: (fullName: string, fromDemo?: boolean) => void;
   onOpenTokenModal: () => void;
 }
 
@@ -122,8 +122,13 @@ export function BotMonitorView({
   const [sanitationReport, setSanitationReport] = useState<BotBacklogSanitationReport | null>(null);
   const [loadingSanitation, setLoadingSanitation] = useState(false);
   const [sanitationError, setSanitationError] = useState<string | null>(null);
-  const [subsetBuckets, setSubsetBuckets] = useState<SanitationSubsetBuckets | null>(null);
+  const [subsetState, setSubsetState] = useState<{
+    sig: string;
+    data: SanitationSubsetBuckets;
+  } | null>(null);
   const [loadingSubset, setLoadingSubset] = useState(false);
+  const [subsetError, setSubsetError] = useState<string | null>(null);
+  const [subsetRetryTick, setSubsetRetryTick] = useState(0);
 
   // Manual pre-analysis repository selector state (for organization/owner scopes)
   const [orgCatalog, setOrgCatalog] = useState<ProfileRepoItem[]>([]);
@@ -220,7 +225,8 @@ export function BotMonitorView({
       setError(null);
       setSanitationError(null);
       setSanitationReport(null);
-      setSubsetBuckets(null);
+      setSubsetState(null);
+      setSubsetError(null);
       lastSanitationKeyRef.current = '';
       pendingForceSanitationRef.current = forceRefresh;
       abortRef.current?.abort();
@@ -283,7 +289,8 @@ export function BotMonitorView({
       setSanitationError(null);
       setOrgCatalogError(null);
       setValidationError(null);
-      setSubsetBuckets(null);
+      setSubsetState(null);
+      setSubsetError(null);
       const nextBot = botOverride ?? 'autocraft-bot[bot]';
       const nextScope = scopeOverride ?? 'storytold';
       const nextPattern = patternOverride ?? batchPattern;
@@ -322,11 +329,17 @@ export function BotMonitorView({
     [batchPattern, manualSelectedRepos]
   );
 
+  const isSameDemoOrg = Boolean(
+    report?.isDemo &&
+      parsedScopeInput.kind === 'org' &&
+      parsedScopeInput.displayScope.toLowerCase() === (report.scope || 'storytold').toLowerCase()
+  );
+
   const handleOpenRepoPicker = useCallback(async () => {
     if (parsedScopeInput.kind !== 'org' || !parsedScopeInput.displayScope) return;
     const orgName = parsedScopeInput.displayScope;
 
-    if (report?.isDemo) {
+    if (isSameDemoOrg) {
       setOrgCatalog(getDemoBotOrgRepos(orgName));
       setOrgCatalogMode('demo');
       setOrgCatalogError(null);
@@ -359,7 +372,7 @@ export function BotMonitorView({
         setLoadingOrgCatalog(false);
       }
     }
-  }, [parsedScopeInput, report?.isDemo]);
+  }, [parsedScopeInput, isSameDemoOrg]);
 
   const handleToggleManualRepo = useCallback((fullName: string) => {
     setManualSelectedRepos((prev) => {
@@ -391,12 +404,12 @@ export function BotMonitorView({
             ? { fromMs: report.fromMs, toMs: report.toMs }
             : getPresetWindowMs('30d');
 
-      if (report?.isDemo) {
+      if (isSameDemoOrg) {
         loadDemoForRange(
           win.fromMs,
           win.toMs,
-          scopeInput || report.scope || 'storytold',
-          botInput || report.botHandle,
+          scopeInput || report?.scope || 'storytold',
+          botInput || report?.botHandle,
           batchPattern,
           nextSelected
         );
@@ -408,6 +421,7 @@ export function BotMonitorView({
       manualSelectedRepos,
       parsedRangeMs,
       report,
+      isSameDemoOrg,
       scopeInput,
       botInput,
       batchPattern,
@@ -436,25 +450,14 @@ export function BotMonitorView({
     setToValue(toDateTimeLocalValue(win.toMs));
     setValidationError(null);
 
-    if (report?.isDemo) {
-      setReport(
-        buildDemoBotMonitorReport(
-          win.fromMs,
-          win.toMs,
-          report.scope,
-          report.botHandle,
-          report.selectedRepos
-        )
-      );
-      setSanitationReport(
-        buildDemoBacklogSanitationReport({
-          fromMs: win.fromMs,
-          toMs: win.toMs,
-          scope: report.scope,
-          botHandle: report.botHandle,
-          batchPattern,
-          selectedRepos: report.selectedRepos,
-        })
+    if (isSameDemoOrg && report) {
+      loadDemoForRange(
+        win.fromMs,
+        win.toMs,
+        scopeInput || report.scope,
+        botInput || report.botHandle,
+        batchPattern,
+        manualSelectedRepos
       );
     } else if (report) {
       void executeLiveMonitor(
@@ -607,7 +610,8 @@ export function BotMonitorView({
 
       setLoadingSanitation(true);
       setSanitationError(null);
-      setSubsetBuckets(null);
+      setSubsetState(null);
+      setSubsetError(null);
 
       try {
         const res = await fetchBotBacklogSanitation({
@@ -694,7 +698,8 @@ export function BotMonitorView({
     }
     setVisibleRepos(initialKeys);
     setHoveredRepoFullName(null);
-    setSubsetBuckets(null);
+    setSubsetState(null);
+    setSubsetError(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [reportSig]);
 
@@ -715,11 +720,18 @@ export function BotMonitorView({
 
   const subsetSig = useMemo(
     () =>
-      `${visibleSanitationNames.join(',').toLowerCase()}|${hiddenSanitationNames.join(',').toLowerCase()}`,
-    [visibleSanitationNames, hiddenSanitationNames]
+      `${reportSig}|${sanitationReport?.batchPattern ?? ''}|${visibleSanitationNames.join(',').toLowerCase()}|${hiddenSanitationNames.join(',').toLowerCase()}`,
+    [reportSig, sanitationReport?.batchPattern, visibleSanitationNames, hiddenSanitationNames]
   );
 
+  const activeSubsetBuckets =
+    subsetState && subsetState.sig === subsetSig ? subsetState.data : null;
+
   useEffect(() => {
+    subsetAbortRef.current?.abort();
+    setSubsetState((prev) => (prev && prev.sig === subsetSig ? prev : null));
+    setSubsetError(null);
+
     if (
       !sanitationReport ||
       sanitationReport.isDemo ||
@@ -727,17 +739,16 @@ export function BotMonitorView({
       hiddenSanitationNames.length === 0 ||
       visibleSanitationNames.length === 0
     ) {
-      subsetAbortRef.current?.abort();
-      setSubsetBuckets(null);
       setLoadingSubset(false);
       return;
     }
 
+    setLoadingSubset(true);
+    const reqSig = subsetSig;
     const timer = setTimeout(() => {
       subsetAbortRef.current?.abort();
       const controller = new AbortController();
       subsetAbortRef.current = controller;
-      setLoadingSubset(true);
 
       fetchSanitationSubsetBuckets({
         scope: sanitationReport.scope,
@@ -747,15 +758,22 @@ export function BotMonitorView({
         fromMs: sanitationReport.fromMs,
         toMs: sanitationReport.toMs,
         batchPattern: sanitationReport.batchPattern,
+        forceRefresh: subsetRetryTick > 0,
         signal: controller.signal,
       })
         .then((res) => {
           if (!controller.signal.aborted) {
-            setSubsetBuckets(res);
+            setSubsetState({ sig: reqSig, data: res });
+            setSubsetError(null);
           }
         })
-        .catch(() => {
-          // Keep KPIs recalculated locally from per-repo metrics even if subset curve fails
+        .catch((err) => {
+          if ((err as Error)?.name === 'AbortError' || controller.signal.aborted) return;
+          setSubsetError(
+            err instanceof GitHubApiError
+              ? err.message
+              : 'No se pudieron recalcular las curvas del subconjunto filtrado.'
+          );
         })
         .finally(() => {
           if (!controller.signal.aborted) {
@@ -771,22 +789,44 @@ export function BotMonitorView({
     sanitationReport,
     hasToken,
     subsetSig,
+    subsetRetryTick,
     visibleSanitationNames,
     hiddenSanitationNames,
   ]);
 
-  const toggleRepoVisibility = useCallback((repoFullName: string) => {
-    const key = repoFullName.toLowerCase();
-    setVisibleRepos((prev) => {
-      const next = new Set(prev);
-      if (next.has(key)) {
-        if (next.size > 1) next.delete(key);
-      } else {
-        next.add(key);
-      }
-      return next;
-    });
-  }, []);
+  const botRepoKeys = useMemo(
+    () => new Set(fullRepoSummaries.map((r) => r.repoFullName.toLowerCase())),
+    [fullRepoSummaries]
+  );
+  const sanitationRepoKeys = useMemo(
+    () => new Set((sanitationReport?.repos ?? []).map((r) => r.repoFullName.toLowerCase())),
+    [sanitationReport]
+  );
+
+  const toggleRepoVisibility = useCallback(
+    (repoFullName: string) => {
+      const key = repoFullName.toLowerCase();
+      setVisibleRepos((prev) => {
+        const next = new Set(prev);
+        if (next.has(key)) {
+          if (next.size <= 1) return prev;
+          next.delete(key);
+          // Prevent leaving the currently active tab completely empty when toggling a repo
+          if (activeTab === 'sanitation' && sanitationRepoKeys.size > 0) {
+            const anySanitationLeft = Array.from(next).some((k) => sanitationRepoKeys.has(k));
+            if (!anySanitationLeft) return prev;
+          } else if (activeTab !== 'sanitation' && botRepoKeys.size > 0) {
+            const anyBotLeft = Array.from(next).some((k) => botRepoKeys.has(k));
+            if (!anyBotLeft) return prev;
+          }
+        } else {
+          next.add(key);
+        }
+        return next;
+      });
+    },
+    [activeTab, botRepoKeys, sanitationRepoKeys]
+  );
 
   const soloRepo = useCallback((repoFullName: string) => {
     setVisibleRepos(new Set([repoFullName.toLowerCase()]));
@@ -820,18 +860,17 @@ export function BotMonitorView({
     [activeRepoSummaries]
   );
 
+  const hiddenRepoCount = Math.max(0, fullRepoSummaries.length - activeRepoSummaries.length);
+
   const visibleActiveOpenPrs = useMemo(() => {
     if (!report) return [];
     if (visibleRepos.size === 0 || fullRepoSummaries.length === 0) return report.activeOpenPrs;
-    // Keep active open PRs whose repo is visible (or not yet in historical events list)
-    const knownRepos = new Set(fullRepoSummaries.map((r) => r.repoFullName.toLowerCase()));
-    return report.activeOpenPrs.filter((pr) => {
-      const key = pr.repoFullName.toLowerCase();
-      return !knownRepos.has(key) || visibleRepos.has(key);
-    });
-  }, [report, visibleRepos, fullRepoSummaries]);
-
-  const hiddenRepoCount = Math.max(0, fullRepoSummaries.length - activeRepoSummaries.length);
+    // When user actively filtered/isolated repos, strictly show open PRs from visible repos only
+    if (hiddenRepoCount > 0) {
+      return report.activeOpenPrs.filter((pr) => visibleRepos.has(pr.repoFullName.toLowerCase()));
+    }
+    return report.activeOpenPrs;
+  }, [report, visibleRepos, fullRepoSummaries, hiddenRepoCount]);
 
   // Recalculate KPI metrics over filtered repos when user hides repos, or use exact report totals when all visible
   const displayTotals = useMemo(() => {
@@ -1004,7 +1043,7 @@ export function BotMonitorView({
               loading={loadingOrgCatalog}
               error={orgCatalogError}
               expanded={pickerExpanded}
-              isDemoMode={Boolean(report?.isDemo)}
+              isDemoMode={isSameDemoOrg}
               selectedRepos={manualSelectedRepos}
               hasPendingSelection={hasPendingManualSelection}
               onOpenPicker={() => {
@@ -1305,8 +1344,20 @@ export function BotMonitorView({
             </div>
           </div>
 
-          {/* 6 KPI Summary Cards */}
-          <section className="grid grid-cols-2 gap-3 md:grid-cols-3 lg:grid-cols-6">
+          {/* 6 KPI Summary Cards (direct bot activity, includes merge train) */}
+          <section className="space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2 px-0.5 text-[11px] text-zinc-500">
+              <span>
+                Actividad directa de <span className="font-mono text-zinc-300">{report.botHandle}</span>{' '}
+                (incluye merge train / batches)
+              </span>
+              {report.samplingStrategy === 'stratified' && (
+                <span className="font-mono text-[10px] text-cyan-300/80">
+                  PRs/Issues exactos · saltos y código sobre muestra estratificada
+                </span>
+              )}
+            </div>
+            <div className="grid grid-cols-2 gap-3 md:grid-cols-3 lg:grid-cols-6">
             <div className="rounded-xl border border-zinc-800/90 bg-[#111114] p-3.5">
               <div className="flex items-center justify-between text-[11px] text-zinc-400">
                 <span>PRs creados</span>
@@ -1317,6 +1368,7 @@ export function BotMonitorView({
               </div>
               <div className="mt-0.5 font-mono text-[10px] text-zinc-500">
                 {displayTotals.prsOpenInRange} abiertos del rango
+                {report.samplingStrategy === 'stratified' && hiddenRepoCount > 0 ? ' (muestra)' : ''}
               </div>
             </div>
 
@@ -1330,7 +1382,7 @@ export function BotMonitorView({
               </div>
               <div className="mt-0.5 font-mono text-[10px] text-zinc-500">
                 {displayTotals.prsCreated > 0
-                  ? `${Math.min(100, Math.round((displayTotals.prsMerged / displayTotals.prsCreated) * 100))}% tasa merge`
+                  ? `${Math.round((displayTotals.prsMerged / displayTotals.prsCreated) * 100)}% merge / creados`
                   : 'Sin PRs creados'}
               </div>
             </div>
@@ -1344,7 +1396,9 @@ export function BotMonitorView({
                 {formatCompactNumber(displayTotals.issuesSolved)}
               </div>
               <div className="mt-0.5 font-mono text-[10px] text-zinc-500">
-                vía PRs y cierres del bot
+                {report.samplingStrategy === 'stratified'
+                  ? 'cerrados con participación bot'
+                  : 'vía PRs y cierres del bot'}
               </div>
             </div>
 
@@ -1371,7 +1425,8 @@ export function BotMonitorView({
               </div>
               <div className="mt-0.5 font-mono text-[10px] text-zinc-500">
                 {displayTotals.repoSwitches}{' '}
-                {displayTotals.repoSwitches === 1 ? 'salto entre repos' : 'saltos entre repos'}
+                {displayTotals.repoSwitches === 1 ? 'salto' : 'saltos'}
+                {report.samplingStrategy === 'stratified' ? ' (muestra)' : ' entre repos'}
               </div>
             </div>
 
@@ -1392,13 +1447,14 @@ export function BotMonitorView({
               ) : (
                 <>
                   <div className="mt-1.5 font-mono text-2xl font-bold tabular-nums text-zinc-100">
-                    {formatCompactNumber(visibleEvents.length)}
+                    {formatCompactNumber(ribbonTotalActions)}
                   </div>
                   <div className="mt-0.5 font-mono text-[10px] text-zinc-500">
-                    eventos en ventana
+                    acciones en ventana
                   </div>
                 </>
               )}
+            </div>
             </div>
           </section>
 
@@ -1413,6 +1469,11 @@ export function BotMonitorView({
                 <h2 className="text-sm font-semibold text-zinc-100">
                   ¿En qué está trabajando ahora mismo?
                 </h2>
+                {visibleActiveOpenPrs.length > 6 && (
+                  <span className="rounded-full border border-zinc-800 bg-zinc-900 px-2 py-0.5 font-mono text-[10px] text-zinc-400">
+                    Mostrando 6 de {visibleActiveOpenPrs.length}
+                  </span>
+                )}
               </div>
 
               {latestEvent && (
@@ -1648,7 +1709,7 @@ export function BotMonitorView({
                         </button>
                         <button
                           type="button"
-                          onClick={() => onOpenRepoRadiography(repo.repoFullName)}
+                          onClick={() => onOpenRepoRadiography(repo.repoFullName, report.isDemo)}
                           title={`Abrir radiografía completa de ${repo.repoFullName}`}
                           aria-label={`Abrir radiografía de ${repo.repoShortName}`}
                           className="flex items-center self-stretch border-l border-zinc-800/80 px-1.5 text-zinc-500 transition-colors hover:text-indigo-300"
@@ -1736,13 +1797,15 @@ export function BotMonitorView({
                   visibleRepos={visibleRepos}
                   hoveredRepoFullName={hoveredRepoFullName}
                   colorMap={stableColorMap}
-                  subsetBuckets={subsetBuckets}
+                  subsetBuckets={activeSubsetBuckets}
                   loadingSubset={loadingSubset}
+                  subsetError={subsetError}
+                  onRetrySubset={() => setSubsetRetryTick((t) => t + 1)}
                   onHoverRepo={setHoveredRepoFullName}
                   onToggleRepo={toggleRepoVisibility}
                   onSoloRepo={soloRepo}
                   onShowAllRepos={showAllRepos}
-                  onOpenRepoRadiography={onOpenRepoRadiography}
+                  onOpenRepoRadiography={(full) => onOpenRepoRadiography(full, report.isDemo)}
                 />
               )}
 
@@ -1770,7 +1833,7 @@ export function BotMonitorView({
                   hasHiddenRepos={hiddenRepoCount > 0}
                   hoveredRepoFullName={hoveredRepoFullName}
                   onHoverRepo={setHoveredRepoFullName}
-                  onOpenRepoRadiography={onOpenRepoRadiography}
+                  onOpenRepoRadiography={(full) => onOpenRepoRadiography(full, report.isDemo)}
                   onOpenTokenModal={onOpenTokenModal}
                 />
               )}
@@ -1779,6 +1842,7 @@ export function BotMonitorView({
                 <BotWorkLog
                   events={visibleEvents}
                   repoSummaries={activeRepoSummaries}
+                  samplingStrategy={report.samplingStrategy}
                   hoveredRepoFullName={hoveredRepoFullName}
                   onHoverRepo={setHoveredRepoFullName}
                 />

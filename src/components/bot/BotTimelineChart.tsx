@@ -143,6 +143,23 @@ export function BotTimelineChart({
 
   const useExactGraphQL = Boolean(exactTimeline && exactTimeline.buckets.length > 0);
 
+  const visibleExactTop = useMemo(
+    () =>
+      useExactGraphQL && exactTimeline
+        ? exactTimeline.topRepos.filter((shortName) => visibleShortSet.has(shortName))
+        : [],
+    [useExactGraphQL, exactTimeline, visibleShortSet]
+  );
+
+  // When filtering repos under high-volume exact GraphQL, exact `byKind` is org-wide and
+  // repos outside `topRepos` aren't broken out per bucket -> switch transparently to sampled events
+  const useSampledSubsetFallback = Boolean(
+    useExactGraphQL &&
+      hasHiddenRepos &&
+      (groupMode === 'kind' || (groupMode === 'repo' && visibleExactTop.length === 0 && events.length > 0))
+  );
+  const useExactForCurrentView = Boolean(useExactGraphQL && !useSampledSubsetFallback);
+
   const localTopRepoNames = useMemo(
     () => repoSummaries.slice(0, 8).map((r) => r.repoShortName),
     [repoSummaries]
@@ -150,23 +167,20 @@ export function BotTimelineChart({
 
   const localBucketed = useMemo(
     () =>
-      useExactGraphQL
+      useExactForCurrentView
         ? null
         : buildBotTimeBuckets(events, fromMs, toMs, localTopRepoNames),
-    [useExactGraphQL, events, fromMs, toMs, localTopRepoNames]
+    [useExactForCurrentView, events, fromMs, toMs, localTopRepoNames]
   );
 
-  const granularityLabel = useExactGraphQL
+  const granularityLabel = useExactForCurrentView
     ? exactTimeline!.granularityLabel
     : localBucketed?.granularityLabel ?? 'por tramo';
 
   // Active series keys (respects unified repo hiding/soloing cleanly!)
   const { chartData, seriesKeys } = useMemo(() => {
-    if (useExactGraphQL && exactTimeline) {
+    if (useExactForCurrentView && exactTimeline) {
       if (groupMode === 'repo') {
-        const visibleExactTop = exactTimeline.topRepos.filter((shortName) =>
-          visibleShortSet.has(shortName)
-        );
         const includeOthers = exactTimeline.hasOthers && !hasHiddenRepos;
         const keys = includeOthers ? [...visibleExactTop, 'Otros'] : visibleExactTop;
 
@@ -194,7 +208,7 @@ export function BotTimelineChart({
         return { chartData: rows, seriesKeys: keys };
       }
 
-      // Exact GraphQL by action kind
+      // Exact GraphQL by action kind (full unfiltered org/scope)
       const keys = [
         BOT_ACTION_META.pr_created.label,
         BOT_ACTION_META.pr_merged.label,
@@ -220,7 +234,7 @@ export function BotTimelineChart({
       return { chartData: rows, seriesKeys: keys };
     }
 
-    // Complete local/demo or REST bucketed path
+    // Complete local/demo, REST, or filtered-subset sampled bucketed path
     const buckets = localBucketed?.buckets ?? [];
     if (groupMode === 'repo') {
       const hasOthers = repoSummaries.length > localTopRepoNames.length;
@@ -265,10 +279,10 @@ export function BotTimelineChart({
     }));
     return { chartData: rows, seriesKeys: keys };
   }, [
-    useExactGraphQL,
+    useExactForCurrentView,
     exactTimeline,
     groupMode,
-    visibleShortSet,
+    visibleExactTop,
     hasHiddenRepos,
     localBucketed,
     repoSummaries.length,
@@ -326,18 +340,22 @@ export function BotTimelineChart({
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2 text-xs text-zinc-400">
           <span>
-            {useExactGraphQL && groupMode === 'repo'
+            {useExactForCurrentView && groupMode === 'repo'
               ? 'PRs + issues creados exactos por repositorio'
               : 'Distribución temporal adaptada al rango'}{' '}
             (<span className="font-mono text-zinc-200">{granularityLabel}</span>)
           </span>
 
-          {useExactGraphQL && (
+          {useExactForCurrentView ? (
             <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 font-mono text-[10px] text-emerald-300">
               <CheckCircle2 className="h-3 w-3" />
               Conteo exacto GraphQL (sin truncamiento)
             </span>
-          )}
+          ) : useSampledSubsetFallback ? (
+            <span className="inline-flex items-center gap-1 rounded-full border border-cyan-500/30 bg-cyan-500/10 px-2 py-0.5 font-mono text-[10px] text-cyan-200">
+              Subconjunto filtrado · muestra estratificada ({events.length} eventos)
+            </span>
+          ) : null}
         </div>
 
         <div className="inline-flex items-center rounded-lg border border-zinc-800 bg-zinc-950/80 p-0.5 text-[11px]">

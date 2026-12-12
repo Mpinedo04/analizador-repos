@@ -8,6 +8,7 @@ import { ProfileExplorerView } from './components/profile/ProfileExplorerView';
 import { RadiographyView } from './components/radiography/RadiographyView';
 import {
   getAllDemoAnalyses,
+  getDemoOrgAnalyses,
   getDemoProfileBundle,
   getDemoRepoAnalysis,
 } from './data/demoData';
@@ -23,7 +24,11 @@ import {
 } from './services/githubApi';
 import {
   addRecentRepo,
+  clearAttentionTimelineCache,
+  clearDegradedCachesOnTokenChange,
+  clearDevelopersCache,
   clearHistoryCache,
+  clearMotionCache,
   clearRepoCache,
   getCachedRepo,
   getRecentRepos,
@@ -118,7 +123,31 @@ export default function App() {
   const handleSaveToken = useCallback((token: string) => {
     setStoredToken(token);
     setStoredTokenState(token);
+    clearDegradedCachesOnTokenChange();
     void syncRateLimit();
+  }, []);
+
+  // Propagate any fresh completed RepoAnalysis across Radiography, Profile, and Comparator
+  const syncRepoAcrossModes = useCallback((completed: RepoAnalysis) => {
+    if (completed.loadingPhase !== 'complete' || completed.isDemo) return;
+    const key = completed.fullName.toLowerCase();
+
+    setRadiographyAnalysis((prev) =>
+      prev && !prev.isDemo && prev.fullName.toLowerCase() === key ? completed : prev
+    );
+    setProfileAnalyses((prev) => {
+      if (!prev[key] || prev[key].isDemo) return prev;
+      return { ...prev, [key]: completed };
+    });
+    setComparedRepos((prev) => {
+      const idx = prev.findIndex(
+        (item) => !item.isDemo && item.fullName.toLowerCase() === key
+      );
+      if (idx === -1) return prev;
+      const next = [...prev];
+      next[idx] = completed;
+      return next;
+    });
   }, []);
 
   // Mode 1: Analyze single repository
@@ -132,6 +161,9 @@ export default function App() {
       if (forceRefresh) {
         clearRepoCache(fullName);
         clearHistoryCache(fullName);
+        clearMotionCache(fullName);
+        clearDevelopersCache(fullName);
+        clearAttentionTimelineCache(fullName);
       }
 
       try {
@@ -146,6 +178,7 @@ export default function App() {
           },
         });
         if (!controller.signal.aborted) {
+          syncRepoAcrossModes(completed);
           setRecentRepos(addRecentRepo(completed.fullName));
           try {
             const url = new URL(window.location.href);
@@ -188,7 +221,7 @@ export default function App() {
         }
       }
     },
-    []
+    [syncRepoAcrossModes]
   );
 
   const handleLoadDemoSingle = useCallback((fullName?: string) => {
@@ -243,10 +276,11 @@ export default function App() {
       const hasToken = Boolean(getStoredToken());
 
       try {
-        await analyzeRepository(owner, repo, {
+        const completed = await analyzeRepository(owner, repo, {
           includeMergedPrs: hasToken,
           onProgress: (partial) => upsertComparedRepo(partial),
         });
+        syncRepoAcrossModes(completed);
       } catch (err) {
         if ((err as Error)?.name === 'AbortError') return;
         const message =
@@ -275,7 +309,7 @@ export default function App() {
         });
       }
     },
-    [upsertComparedRepo]
+    [upsertComparedRepo, syncRepoAcrossModes]
   );
 
   // Mode 2: Batch analyze a list of fullNames (used by Org Scanner and Watchlists)
@@ -328,6 +362,7 @@ export default function App() {
             onRepoComplete: (result) => {
               if (controller.signal.aborted) return;
               upsertComparedRepo(result);
+              syncRepoAcrossModes(result);
               completedCount += 1;
               setScanProgress({ completed: completedCount, total: repoNames.length, label });
             },
@@ -355,7 +390,7 @@ export default function App() {
         }
 
         try {
-          await analyzeRepository(parsed.owner, parsed.repo, {
+          const completed = await analyzeRepository(parsed.owner, parsed.repo, {
             includeMergedPrs: hasToken,
             signal: controller.signal,
             onProgress: (partial) => {
@@ -364,6 +399,9 @@ export default function App() {
               }
             },
           });
+          if (!controller.signal.aborted) {
+            syncRepoAcrossModes(completed);
+          }
         } catch (err) {
           if ((err as Error)?.name === 'AbortError') break;
 
@@ -415,7 +453,7 @@ export default function App() {
         setScanProgress(null);
       }
     },
-    [upsertComparedRepo]
+    [upsertComparedRepo, syncRepoAcrossModes]
   );
 
   const handleScanOrg = useCallback(
@@ -430,7 +468,7 @@ export default function App() {
 
       try {
         const hasToken = Boolean(getStoredToken());
-        const limit = hasToken ? 12 : 10;
+        const limit = hasToken ? 12 : 3;
         const orgRepos = await fetchOrgTopRepos(orgName, limit, controller.signal);
 
         if (orgRepos.length === 0) {
@@ -487,7 +525,9 @@ export default function App() {
 
   const handleSaveWatchlist = useCallback(
     (name: string) => {
-      const repos = comparedRepos.map((r) => r.fullName);
+      const repos = comparedRepos
+        .filter((r) => r.loadingPhase !== 'error')
+        .map((r) => r.fullName);
       if (repos.length === 0) return;
       const nextList: Watchlist = {
         id: `wl-${Date.now()}`,
@@ -523,7 +563,7 @@ export default function App() {
     setIsBatchScanning(false);
     setScanProgress(null);
     setBatchError(null);
-    setComparedRepos(getAllDemoAnalyses());
+    setComparedRepos(getDemoOrgAnalyses('storytold'));
   }, []);
 
   const handleOpenRadiographyFromComparator = useCallback((analysis: RepoAnalysis) => {
@@ -543,12 +583,12 @@ export default function App() {
       const alreadyPresent = comparedRepos.some(
         (r) => r.fullName.toLowerCase() === analysis.fullName.toLowerCase()
       );
+      // Always upsert so the comparator row gets the latest refreshed snapshot
+      upsertComparedRepo(analysis);
       if (alreadyPresent) {
         setMode('comparator');
         window.scrollTo({ top: 0, behavior: 'smooth' });
-        return;
       }
-      upsertComparedRepo(analysis);
     },
     [comparedRepos, upsertComparedRepo]
   );
@@ -631,7 +671,7 @@ export default function App() {
     setProfileData(demo.profile);
     setProfileRepos(demo.repos);
     setProfileAnalyses(demo.analyses);
-    setProfileSelected(new Set(demo.repos.slice(0, 3).map((r) => r.fullName.toLowerCase())));
+    setProfileSelected(new Set(demo.repos.map((r) => r.fullName.toLowerCase())));
     setProfileActiveRepo(demo.repos[0]?.fullName ?? null);
   }, []);
 
@@ -673,6 +713,7 @@ export default function App() {
         [result.fullName.toLowerCase()]: result,
       }));
       if (result.loadingPhase === 'complete') {
+        syncRepoAcrossModes(result);
         setProfileActiveRepo((prev) => prev ?? result.fullName);
       }
     };
@@ -742,7 +783,7 @@ export default function App() {
       setIsProfileAnalyzing(false);
       setProfileProgress(null);
     }
-  }, [profileRepos, profileSelected]);
+  }, [profileRepos, profileSelected, syncRepoAcrossModes]);
 
   const handleCancelProfileAnalysis = useCallback(() => {
     profileAbortRef.current?.abort();
@@ -750,31 +791,38 @@ export default function App() {
     setProfileProgress(null);
   }, []);
 
-  const handleRefreshProfileSingleRepo = useCallback(async (owner: string, repo: string) => {
-    const fullName = `${owner}/${repo}`;
-    clearRepoCache(fullName);
-    clearHistoryCache(fullName);
+  const handleRefreshProfileSingleRepo = useCallback(
+    async (owner: string, repo: string) => {
+      const fullName = `${owner}/${repo}`;
+      clearRepoCache(fullName);
+      clearHistoryCache(fullName);
+      clearMotionCache(fullName);
+      clearDevelopersCache(fullName);
+      clearAttentionTimelineCache(fullName);
 
-    try {
-      const res = await analyzeRepository(owner, repo, {
-        forceRefresh: true,
-        includeMergedPrs: true,
-      });
-      setProfileAnalyses((prev) => ({
-        ...prev,
-        [res.fullName.toLowerCase()]: res,
-      }));
-      setProfileActiveRepo(res.fullName);
-    } catch (err) {
-      if (err instanceof GitHubApiError) {
-        setProfileError({
-          message: err.message,
-          isRateLimit: err.type === 'rate_limit',
-          resetAt: err.resetAt,
+      try {
+        const res = await analyzeRepository(owner, repo, {
+          forceRefresh: true,
+          includeMergedPrs: true,
         });
+        setProfileAnalyses((prev) => ({
+          ...prev,
+          [res.fullName.toLowerCase()]: res,
+        }));
+        syncRepoAcrossModes(res);
+        setProfileActiveRepo(res.fullName);
+      } catch (err) {
+        if (err instanceof GitHubApiError) {
+          setProfileError({
+            message: err.message,
+            isRateLimit: err.type === 'rate_limit',
+            resetAt: err.resetAt,
+          });
+        }
       }
-    }
-  }, []);
+    },
+    [syncRepoAcrossModes]
+  );
 
   const handleSendProfileToComparator = useCallback((list: RepoAnalysis[]) => {
     setComparedRepos((prev) => {
@@ -796,10 +844,20 @@ export default function App() {
   }, []);
 
   const handleOpenRepoFromBotMonitor = useCallback(
-    (fullName: string) => {
-      const parsed = parseRepoInput(fullName);
+    (fullName: string, fromDemo?: boolean) => {
       setMode('radiography');
       window.scrollTo({ top: 0, behavior: 'smooth' });
+      if (fromDemo) {
+        const hasExactDemo = getAllDemoAnalyses().some(
+          (d) => d.fullName.toLowerCase() === fullName.toLowerCase()
+        );
+        if (hasExactDemo) {
+          radioAbortRef.current?.abort();
+          setRadiographyAnalysis(getDemoRepoAnalysis(fullName));
+          return;
+        }
+      }
+      const parsed = parseRepoInput(fullName);
       if (parsed) {
         void handleAnalyzeSingle(parsed.owner, parsed.repo);
       }

@@ -73,12 +73,18 @@ export function ComparatorView({
       completed.reduce((acc, i) => acc + (i.health?.globalScore ?? 0), 0) /
         completed.length
     );
-    const best = [...completed].sort(
-      (a, b) => (b.health?.globalScore ?? 0) - (a.health?.globalScore ?? 0)
-    )[0];
-    const worst = [...completed].sort(
-      (a, b) => (a.health?.globalScore ?? 0) - (b.health?.globalScore ?? 0)
-    )[0];
+    // Single deterministic sort with secondary tie-breakers so best !== worst even on score ties
+    const ranked = [...completed].sort((a, b) => {
+      const scoreDiff = (b.health?.globalScore ?? 0) - (a.health?.globalScore ?? 0);
+      if (scoreDiff !== 0) return scoreDiff;
+      const absDiff =
+        (b.health?.derived.absorptionRate30d ?? 0) -
+        (a.health?.derived.absorptionRate30d ?? 0);
+      if (absDiff !== 0) return absDiff;
+      return (b.metrics?.closed30d ?? 0) - (a.metrics?.closed30d ?? 0);
+    });
+    const best = ranked[0];
+    const worst = ranked[ranked.length - 1];
     const totalPrs = completed.reduce((acc, i) => acc + (i.metrics?.openPrs ?? 0), 0);
 
     return { avgScore, best, worst, totalPrs, count: completed.length };
@@ -186,7 +192,8 @@ export function ComparatorView({
                 htmlFor="comparator-org-input"
                 className="text-xs font-medium text-zinc-300"
               >
-                Escanear organización o usuario (top 10–12 activos)
+                Escanear organización o usuario (
+                {rateLimit.hasToken ? 'top 12 activos' : 'top 3 sin token · 12 con token'})
               </label>
               {!rateLimit.hasToken && (
                 <button
@@ -313,39 +320,91 @@ export function ComparatorView({
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={() => onOpenRadiography(summary.best)}
-            className="rounded-2xl border border-emerald-500/20 bg-emerald-500/[0.04] p-4 text-left transition-colors hover:border-emerald-500/40"
-          >
-            <div className="flex items-center gap-1.5 text-xs text-emerald-300">
-              <Trophy className="h-3.5 w-3.5" />
-              <span>Más saludable</span>
-            </div>
-            <div className="mt-2 truncate font-mono text-sm font-semibold text-zinc-100">
-              {summary.best.fullName}
-            </div>
-            <div className="mt-0.5 font-mono text-xs text-emerald-400">
-              {summary.best.health?.globalScore}/100 · {summary.best.health?.diagnosis.label}
-            </div>
-          </button>
+          {(() => {
+            const bestTone =
+              summary.best.health?.diagnosis.severity === 'danger'
+                ? 'rose'
+                : getScoreTone(summary.best.health?.globalScore ?? 0);
+            const bestBox =
+              bestTone === 'emerald'
+                ? 'border-emerald-500/20 bg-emerald-500/[0.04] hover:border-emerald-500/40'
+                : bestTone === 'amber'
+                  ? 'border-amber-500/20 bg-amber-500/[0.04] hover:border-amber-500/40'
+                  : 'border-rose-500/20 bg-rose-500/[0.04] hover:border-rose-500/40';
+            const bestTitleColor =
+              bestTone === 'emerald'
+                ? 'text-emerald-300'
+                : bestTone === 'amber'
+                  ? 'text-amber-300'
+                  : 'text-rose-300';
+            const bestScoreColor =
+              bestTone === 'emerald'
+                ? 'text-emerald-400'
+                : bestTone === 'amber'
+                  ? 'text-amber-400'
+                  : 'text-rose-400';
 
-          <button
-            type="button"
-            onClick={() => onOpenRadiography(summary.worst)}
-            className="rounded-2xl border border-rose-500/20 bg-rose-500/[0.04] p-4 text-left transition-colors hover:border-rose-500/40"
-          >
-            <div className="flex items-center gap-1.5 text-xs text-rose-300">
-              <AlertTriangle className="h-3.5 w-3.5" />
-              <span>Mayor atención requerida</span>
-            </div>
-            <div className="mt-2 truncate font-mono text-sm font-semibold text-zinc-100">
-              {summary.worst.fullName}
-            </div>
-            <div className="mt-0.5 font-mono text-xs text-rose-400">
-              {summary.worst.health?.globalScore}/100 · {summary.worst.health?.diagnosis.label}
-            </div>
-          </button>
+            const worstTone =
+              summary.worst.health?.diagnosis.severity === 'danger'
+                ? 'rose'
+                : getScoreTone(summary.worst.health?.globalScore ?? 0);
+            const worstBox =
+              worstTone === 'emerald'
+                ? 'border-emerald-500/20 bg-emerald-500/[0.04] hover:border-emerald-500/40'
+                : worstTone === 'amber'
+                  ? 'border-amber-500/20 bg-amber-500/[0.04] hover:border-amber-500/40'
+                  : 'border-rose-500/20 bg-rose-500/[0.04] hover:border-rose-500/40';
+            const worstTitleColor =
+              worstTone === 'emerald'
+                ? 'text-emerald-300'
+                : worstTone === 'amber'
+                  ? 'text-amber-300'
+                  : 'text-rose-300';
+            const worstScoreColor =
+              worstTone === 'emerald'
+                ? 'text-emerald-400'
+                : worstTone === 'amber'
+                  ? 'text-amber-400'
+                  : 'text-rose-400';
+
+            return (
+              <>
+                <button
+                  type="button"
+                  onClick={() => onOpenRadiography(summary.best)}
+                  className={`rounded-2xl border p-4 text-left transition-colors ${bestBox}`}
+                >
+                  <div className={`flex items-center gap-1.5 text-xs ${bestTitleColor}`}>
+                    <Trophy className="h-3.5 w-3.5" />
+                    <span>Más saludable</span>
+                  </div>
+                  <div className="mt-2 truncate font-mono text-sm font-semibold text-zinc-100">
+                    {summary.best.fullName}
+                  </div>
+                  <div className={`mt-0.5 font-mono text-xs ${bestScoreColor}`}>
+                    {summary.best.health?.globalScore}/100 · {summary.best.health?.diagnosis.label}
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => onOpenRadiography(summary.worst)}
+                  className={`rounded-2xl border p-4 text-left transition-colors ${worstBox}`}
+                >
+                  <div className={`flex items-center gap-1.5 text-xs ${worstTitleColor}`}>
+                    <AlertTriangle className="h-3.5 w-3.5" />
+                    <span>Requiere más atención</span>
+                  </div>
+                  <div className="mt-2 truncate font-mono text-sm font-semibold text-zinc-100">
+                    {summary.worst.fullName}
+                  </div>
+                  <div className={`mt-0.5 font-mono text-xs ${worstScoreColor}`}>
+                    {summary.worst.health?.globalScore}/100 · {summary.worst.health?.diagnosis.label}
+                  </div>
+                </button>
+              </>
+            );
+          })()}
 
           <div className="rounded-2xl border border-zinc-800/80 bg-[#111114] p-4">
             <div className="flex items-center gap-1.5 text-xs text-zinc-400">

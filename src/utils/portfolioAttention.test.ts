@@ -5,8 +5,10 @@ import {
   buildDemoAttentionTimeline,
   buildDemoDevelopersBundle,
   buildDemoMotionBundle,
+  classifyAttentionQuadrant,
   computeDynamicMotionThreshold,
   computePortfolioAttention,
+  getMotionFrameX,
   interpolateMotionFrame,
 } from './portfolioAttention';
 
@@ -88,7 +90,7 @@ describe('computePortfolioAttention', () => {
     expect(motion.frameLabels).toHaveLength(6);
 
     const allClosed = motion.trajectories.flatMap((t) =>
-      t.frames.map((f) => f.closedInBucket)
+      t.frames.map((f) => getMotionFrameX(f))
     );
     const threshold = computeDynamicMotionThreshold(allClosed);
 
@@ -214,5 +216,77 @@ describe('computePortfolioAttention', () => {
     expect(
       filtered.every((d) => d.repos.every((r) => r.shortName !== 'photocraft'))
     ).toBe(true);
+  });
+
+  it('emits accurate non-emerald verdicts for zero-closure and all-saturated portfolios', () => {
+    const demo = getDemoProfileBundle();
+    const baseList = Object.values(demo.analyses);
+
+    // Zero closures across all repos -> never claims "Atención equilibrada"
+    const zeroClosed = baseList.map((item) => ({
+      ...item,
+      metrics: item.metrics ? { ...item.metrics, closed30d: 0 } : null,
+    }));
+    const zeroResult = computePortfolioAttention(zeroClosed);
+    expect(zeroResult.verdictTitle).toContain('Sin cierres registrados');
+    expect(zeroResult.verdictTone).not.toBe('emerald');
+
+    // All repos active with high equal closures but congested score (<70) -> amber/rose, never emerald
+    const allSaturated = baseList.slice(0, 3).map((item) => ({
+      ...item,
+      metrics: item.metrics ? { ...item.metrics, closed30d: 50 } : null,
+      health: item.health ? { ...item.health, globalScore: 55 } : null,
+    }));
+    const satResult = computePortfolioAttention(allSaturated);
+    expect(satResult.entries.every((e) => e.quadrant === 'foco_saturado')).toBe(true);
+    expect(satResult.verdictTone).not.toBe('emerald');
+    expect(satResult.verdictTitle).toContain('saturación');
+  });
+
+  it('preserves Desatendido classification when soloing 1 repo against portfolio threshold and varies demo openTotal coherently', () => {
+    const demo = getDemoProfileBundle();
+    const summary = computePortfolioAttention(Object.values(demo.analyses));
+    const portfolioThreshold = computeDynamicMotionThreshold(
+      summary.entries.map((e) => e.closed30d)
+    );
+    const legacy = summary.entries.find((e) => e.shortName === 'legacy-exporter')!;
+    // Against the full portfolio threshold, soloing legacy-exporter keeps it Desatendido
+    expect(classifyAttentionQuadrant(legacy.closed30d, legacy.score, portfolioThreshold)).toBe(
+      'abandonado'
+    );
+
+    // Motion demo openTotal shrinks for improving photocraft and grows for congested craft-anything
+    const motion = buildDemoMotionBundle(summary.entries, '30d');
+    const photoTraj = motion.trajectories.find((t) => t.shortName === 'photocraft')!;
+    const craftTraj = motion.trajectories.find((t) => t.shortName === 'craft-anything')!;
+    expect(photoTraj.scoreDelta).toBeGreaterThan(0);
+    expect(photoTraj.frames[0].openTotal).toBeGreaterThan(
+      photoTraj.frames[photoTraj.frames.length - 1].openTotal
+    );
+    expect(craftTraj.scoreDelta).toBeLessThan(0);
+    expect(craftTraj.frames[0].openTotal).toBeLessThan(
+      craftTraj.frames[craftTraj.frames.length - 1].openTotal
+    );
+  });
+
+  it('gives legacy-exporter (76d stale push) 0 commits in 7d/30d demo bundles and aligns 30d share with Bus Factor', () => {
+    const demo = getDemoProfileBundle();
+    const summary = computePortfolioAttention(Object.values(demo.analyses));
+
+    const b7d = buildDemoDevelopersBundle(summary.entries, '7d');
+    const b30d = buildDemoDevelopersBundle(summary.entries, '30d');
+    const b90d = buildDemoDevelopersBundle(summary.entries, '90d');
+
+    const legacy7d = b7d.repos.find((r) => r.shortName === 'legacy-exporter')!;
+    const legacy30d = b30d.repos.find((r) => r.shortName === 'legacy-exporter')!;
+    const legacy90d = b90d.repos.find((r) => r.shortName === 'legacy-exporter')!;
+    expect(legacy7d.totalCommitsInRange).toBe(0);
+    expect(legacy30d.totalCommitsInRange).toBe(0);
+    expect(legacy90d.totalCommitsInRange).toBeGreaterThan(0);
+
+    // photocraft 30d top contributor % matches Radiography Bus Factor (22/50 = 44%)
+    const photo30d = b30d.repos.find((r) => r.shortName === 'photocraft')!;
+    expect(photo30d.contributors[0].login).toBe('elena-core');
+    expect(photo30d.contributors[0].percentage).toBe(44);
   });
 });

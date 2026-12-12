@@ -14,6 +14,8 @@ export interface HealthScoreInput {
   staleOpen60d: number;
   /** Optional direct override for absorption rate (used by What-If simulator) */
   absorptionRateOverride?: number;
+  /** Optional direct override for stale % (used by What-If simulator to avoid integer step quantization) */
+  stalePercentageOverride?: number;
 }
 
 export const PILLAR_WEIGHTS = {
@@ -38,8 +40,16 @@ export function getDiagnosis(params: {
   prIssueRatio: number;
   stalePercentage: number;
   absorptionRate30d: number;
+  isCleanInactive?: boolean;
 }): DiagnosisResult {
-  const { globalScore, openPrs, prIssueRatio, stalePercentage, absorptionRate30d } = params;
+  const {
+    globalScore,
+    openPrs,
+    prIssueRatio,
+    stalePercentage,
+    absorptionRate30d,
+    isCleanInactive = false,
+  } = params;
 
   if (prIssueRatio > 1.2 && openPrs > 50) {
     return {
@@ -47,6 +57,7 @@ export function getDiagnosis(params: {
       description:
         'Entra mucho más código del que los mantenedores pueden revisar o validar.',
       severity: 'danger',
+      isStructuralOverride: globalScore >= 40,
     };
   }
 
@@ -56,10 +67,20 @@ export function getDiagnosis(params: {
       description:
         'Gran parte de la cola lleva meses sin respuesta y el cierre mensual es bajo.',
       severity: 'danger',
+      isStructuralOverride: globalScore >= 40,
     };
   }
 
-  if (globalScore >= 75) {
+  if (isCleanInactive) {
+    return {
+      label: 'Estable / Sin actividad reciente',
+      description:
+        'Sin tickets abiertos ni entradas registradas en los últimos 30 días.',
+      severity: 'healthy',
+    };
+  }
+
+  if (globalScore >= 70) {
     return {
       label: 'Saludable y ágil',
       description:
@@ -68,7 +89,7 @@ export function getDiagnosis(params: {
     };
   }
 
-  if (globalScore >= 50) {
+  if (globalScore >= 40) {
     return {
       label: 'Activo pero congestionado',
       description:
@@ -99,16 +120,26 @@ export function calculateHealthScore(input: HealthScoreInput): HealthScoreResult
   const weightedPressure1k = ((openPrs * 2 + openIssues) / baseStars) * 1000;
   const prIssueRatio = openPrs / Math.max(openIssues, 1);
 
+  const totalOpen = openPrs + openIssues;
+  const isCleanInactive =
+    input.absorptionRateOverride === undefined &&
+    created30d === 0 &&
+    closed30d === 0 &&
+    totalOpen === 0;
+
   const absorptionRate30d =
     input.absorptionRateOverride !== undefined
       ? Math.max(0, input.absorptionRateOverride)
-      : (closed30d / Math.max(created30d, 1)) * 100;
+      : isCleanInactive
+        ? 100
+        : (closed30d / Math.max(created30d, 1)) * 100;
 
-  const totalOpen = openPrs + openIssues;
   const stalePercentage =
     totalOpen === 0
       ? 0
-      : clamp((staleOpen60d / Math.max(totalOpen, 1)) * 100, 0, 100);
+      : input.stalePercentageOverride !== undefined
+        ? clamp(input.stalePercentageOverride, 0, 100)
+        : clamp((staleOpen60d / Math.max(totalOpen, 1)) * 100, 0, 100);
 
   const scorePRs = 100 / (1 + prDensity1k / 40);
   const scoreIssues = 100 / (1 + issueDensity1k / 80);
@@ -149,6 +180,7 @@ export function calculateHealthScore(input: HealthScoreInput): HealthScoreResult
     prIssueRatio,
     stalePercentage,
     absorptionRate30d,
+    isCleanInactive,
   });
 
   return {
@@ -169,7 +201,8 @@ export interface WhatIfParams {
 
 export function simulateHealthScore(params: WhatIfParams): HealthScoreResult {
   const totalOpen = Math.max(0, params.openPrs) + Math.max(0, params.openIssues);
-  const estimatedStale = Math.round((totalOpen * clamp(params.stalePercentage, 0, 100)) / 100);
+  const clampedStale = clamp(params.stalePercentage, 0, 100);
+  const estimatedStale = Math.round((totalOpen * clampedStale) / 100);
 
   return calculateHealthScore({
     stars: params.stars,
@@ -179,6 +212,7 @@ export function simulateHealthScore(params: WhatIfParams): HealthScoreResult {
     closed30d: Math.round(params.absorptionRate30d),
     staleOpen60d: estimatedStale,
     absorptionRateOverride: params.absorptionRate30d,
+    stalePercentageOverride: clampedStale,
   });
 }
 

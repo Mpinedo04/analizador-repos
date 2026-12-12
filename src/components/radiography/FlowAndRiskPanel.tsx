@@ -53,11 +53,16 @@ export function FlowAndRiskPanel({ metrics, health, loading }: FlowAndRiskPanelP
 
   const stalePct = health.derived.stalePercentage;
   const totalOpen = metrics.openIssues + metrics.openPrs;
+  // Strictly aligned with Frescura pillar (70/40 -> <=30% emerald, 31-60% amber, >60% rose)
   const staleColor =
-    stalePct >= 60 ? 'bg-rose-500' : stalePct >= 35 ? 'bg-amber-500' : 'bg-emerald-500';
+    stalePct > 60 ? 'bg-rose-500' : stalePct > 30 ? 'bg-amber-500' : 'bg-emerald-500';
 
   const { busFactor } = metrics;
   const highBusFactorRisk = busFactor.top2Pct > 70 && busFactor.totalSampled >= 5;
+  const busFactorTooltip =
+    busFactor.source === 'recent_commits'
+      ? `Mide qué porcentaje de los últimos ${busFactor.totalSampled} commits concentran el top 1, top 2 y top 3 de autores. Si el top 2 supera el 70% (con ≥5 commits), existe riesgo de concentración.`
+      : `Mide la concentración de actividad entre los top contribuidores históricos del repositorio (${busFactor.totalSampled} commits contabilizados). Si el top 2 supera el 70%, existe dependencia crítica.`;
 
   return (
     <section className="grid grid-cols-1 gap-4 lg:grid-cols-2">
@@ -141,7 +146,7 @@ export function FlowAndRiskPanel({ metrics, health, loading }: FlowAndRiskPanelP
                 Cola estancada (+60 días sin actividad)
               </h2>
               <InfoTooltip
-                text="Porcentaje de PRs e issues abiertos cuya última actualización fue hace más de 60 días. Bueno: < 30%. Riesgo alto: > 60%."
+                text="Porcentaje de PRs e issues abiertos cuya última actualización fue hace más de 60 días. Verde: ≤ 30% (pilar Frescura ≥70). Ámbar: 31–60%. Rojo: > 60%."
                 align="right"
               />
             </div>
@@ -174,7 +179,7 @@ export function FlowAndRiskPanel({ metrics, health, loading }: FlowAndRiskPanelP
                 Concentración / Bus Factor
               </h3>
               <InfoTooltip
-                text="Mide qué porcentaje de los últimos 50 commits concentran el autor principal y el top 3. Si 1–2 personas superan el 70%, existe dependencia crítica."
+                text={busFactorTooltip}
                 align="right"
               />
             </div>
@@ -185,14 +190,30 @@ export function FlowAndRiskPanel({ metrics, health, loading }: FlowAndRiskPanelP
             </span>
           </div>
 
-          <div className="mt-3 grid grid-cols-2 gap-2.5">
-            <div className="rounded-xl border border-zinc-800/80 bg-zinc-950/60 px-3 py-2">
+          <div className="mt-3 grid grid-cols-3 gap-2">
+            <div className="rounded-xl border border-zinc-800/80 bg-zinc-950/60 px-2.5 py-2">
               <div className="text-[11px] text-zinc-500">Top 1 autor</div>
               <div className="mt-0.5 font-mono text-lg font-bold tabular-nums text-zinc-100">
                 {busFactor.top1Pct.toFixed(0)}%
               </div>
             </div>
-            <div className="rounded-xl border border-zinc-800/80 bg-zinc-950/60 px-3 py-2">
+            <div
+              className={`rounded-xl border px-2.5 py-2 ${
+                highBusFactorRisk
+                  ? 'border-amber-500/40 bg-amber-500/10'
+                  : 'border-zinc-800/80 bg-zinc-950/60'
+              }`}
+            >
+              <div className="text-[11px] text-zinc-500">Top 2 autores</div>
+              <div
+                className={`mt-0.5 font-mono text-lg font-bold tabular-nums ${
+                  highBusFactorRisk ? 'text-amber-300' : 'text-zinc-100'
+                }`}
+              >
+                {busFactor.top2Pct.toFixed(0)}%
+              </div>
+            </div>
+            <div className="rounded-xl border border-zinc-800/80 bg-zinc-950/60 px-2.5 py-2">
               <div className="text-[11px] text-zinc-500">Top 3 autores</div>
               <div className="mt-0.5 font-mono text-lg font-bold tabular-nums text-zinc-100">
                 {busFactor.top3Pct.toFixed(0)}%

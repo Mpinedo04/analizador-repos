@@ -4,6 +4,7 @@ import type {
   BotMonitorReport,
   DeveloperRangeKey,
   MotionRangeKey,
+  PortfolioAttentionTimeline,
   PortfolioDevelopersBundle,
   PortfolioMotionBundle,
   RepoActivityMetrics,
@@ -18,6 +19,7 @@ const TOKEN_KEY = 'repopulse_github_token';
 const CACHE_PREFIX = 'repopulse_repo_cache_v1:';
 const HISTORY_CACHE_PREFIX = 'repopulse_history_cache_v2:';
 const GQL_HISTORY_CACHE_PREFIX = 'repopulse_gql_history_v1:';
+const ATTENTION_TIMELINE_CACHE_PREFIX = 'repopulse_attention_timeline_v1:';
 const MOTION_CACHE_PREFIX = 'repopulse_motion_v1:';
 const DEV_RANGE_CACHE_PREFIX = 'repopulse_devs_v1:';
 const BOT_MONITOR_CACHE_PREFIX = 'repopulse_bot_v2:';
@@ -25,6 +27,18 @@ const SANITATION_CACHE_PREFIX = 'repopulse_sanitation_v1:';
 const SANITATION_SUBSET_CACHE_PREFIX = 'repopulse_sanitation_sub_v1:';
 const WATCHLISTS_KEY = 'repopulse_watchlists_v1';
 const RECENT_REPOS_KEY = 'repopulse_recent_repos_v1';
+
+const ALL_CACHE_PREFIXES = [
+  CACHE_PREFIX,
+  HISTORY_CACHE_PREFIX,
+  GQL_HISTORY_CACHE_PREFIX,
+  ATTENTION_TIMELINE_CACHE_PREFIX,
+  MOTION_CACHE_PREFIX,
+  DEV_RANGE_CACHE_PREFIX,
+  BOT_MONITOR_CACHE_PREFIX,
+  SANITATION_CACHE_PREFIX,
+  SANITATION_SUBSET_CACHE_PREFIX,
+];
 
 export const CACHE_TTL_MS = 15 * 60 * 1000; // 15 minutes
 
@@ -91,20 +105,23 @@ export function getCachedRepo(fullName: string): CachedRepoEntry | null {
   }
 }
 
-export function setCachedRepo(entry: CachedRepoEntry): void {
+function safeSetCacheItem(key: string, payload: unknown): void {
+  const serialized = JSON.stringify(payload);
   try {
-    const key = `${CACHE_PREFIX}${entry.fullName.toLowerCase()}`;
-    localStorage.setItem(key, JSON.stringify(entry));
+    localStorage.setItem(key, serialized);
   } catch {
-    // Evict expired cache entries if quota exceeded, then retry once
-    pruneExpiredCache();
+    // First remove expired entries across ALL prefixes, then evict oldest entries if still full
+    pruneExpiredCache(6);
     try {
-      const key = `${CACHE_PREFIX}${entry.fullName.toLowerCase()}`;
-      localStorage.setItem(key, JSON.stringify(entry));
+      localStorage.setItem(key, serialized);
     } catch {
-      // Ignore if still full
+      // Ignore if storage quota still cannot accommodate item
     }
   }
+}
+
+export function setCachedRepo(entry: CachedRepoEntry): void {
+  safeSetCacheItem(`${CACHE_PREFIX}${entry.fullName.toLowerCase()}`, entry);
 }
 
 export function clearRepoCache(fullName?: string): void {
@@ -126,27 +143,121 @@ export function clearRepoCache(fullName?: string): void {
   }
 }
 
-export function pruneExpiredCache(): void {
+export function pruneExpiredCache(evictOldestCount = 0): void {
   try {
     const now = Date.now();
     const keysToRemove: string[] = [];
+    const liveEntries: Array<{ key: string; ts: number }> = [];
+
     for (let i = 0; i < localStorage.length; i += 1) {
       const k = localStorage.key(i);
-      if (k && k.startsWith(CACHE_PREFIX)) {
-        try {
-          const parsed = JSON.parse(localStorage.getItem(k) ?? '{}') as Partial<CachedRepoEntry>;
-          if (!parsed.cachedAt || now - parsed.cachedAt > CACHE_TTL_MS) {
-            keysToRemove.push(k);
-          }
-        } catch {
+      if (!k || !ALL_CACHE_PREFIXES.some((p) => k.startsWith(p))) continue;
+      try {
+        const parsed = JSON.parse(localStorage.getItem(k) ?? '{}') as {
+          cachedAt?: number;
+          fetchedAt?: number;
+        };
+        const ts =
+          typeof parsed.cachedAt === 'number'
+            ? parsed.cachedAt
+            : typeof parsed.fetchedAt === 'number'
+              ? parsed.fetchedAt
+              : 0;
+        if (!ts || now - ts > CACHE_TTL_MS) {
           keysToRemove.push(k);
+        } else {
+          liveEntries.push({ key: k, ts });
         }
+      } catch {
+        keysToRemove.push(k);
+      }
+    }
+
+    keysToRemove.forEach((k) => localStorage.removeItem(k));
+
+    if (evictOldestCount > 0 && liveEntries.length > 0) {
+      liveEntries.sort((a, b) => a.ts - b.ts);
+      const count = Math.min(liveEntries.length, Math.max(evictOldestCount, Math.ceil(liveEntries.length * 0.25)));
+      for (let i = 0; i < count; i += 1) {
+        localStorage.removeItem(liveEntries[i].key);
+      }
+    }
+  } catch {
+    // Ignore
+  }
+}
+
+function clearPrefixedCache(prefix: string, matchSubstring?: string): void {
+  try {
+    const needle = matchSubstring?.toLowerCase();
+    const keysToRemove: string[] = [];
+    for (let i = 0; i < localStorage.length; i += 1) {
+      const k = localStorage.key(i);
+      if (!k || !k.startsWith(prefix)) continue;
+      if (!needle || k.toLowerCase().includes(needle)) {
+        keysToRemove.push(k);
       }
     }
     keysToRemove.forEach((k) => localStorage.removeItem(k));
   } catch {
     // Ignore
   }
+}
+
+export function clearMotionCache(fullName?: string): void {
+  clearPrefixedCache(MOTION_CACHE_PREFIX, fullName);
+}
+
+export function clearDevelopersCache(fullName?: string): void {
+  clearPrefixedCache(DEV_RANGE_CACHE_PREFIX, fullName);
+}
+
+export function clearAttentionTimelineCache(fullName?: string): void {
+  clearPrefixedCache(ATTENTION_TIMELINE_CACHE_PREFIX, fullName);
+}
+
+/**
+ * Invalidates REST-degraded or token-sensitive caches when the user saves or removes a GitHub PAT
+ * so upgraded GraphQL capabilities take effect immediately instead of serving stale 15-min caches.
+ */
+export function clearDegradedCachesOnTokenChange(): void {
+  clearPrefixedCache(HISTORY_CACHE_PREFIX);
+  clearPrefixedCache(DEV_RANGE_CACHE_PREFIX, ':rest:');
+  clearBotReportCache();
+}
+
+export function getCachedAttentionTimeline(
+  signature: string,
+  weeks: number
+): PortfolioAttentionTimeline | null {
+  try {
+    const key = `${ATTENTION_TIMELINE_CACHE_PREFIX}${weeks}:${signature}`;
+    const raw = localStorage.getItem(key);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as PortfolioAttentionTimeline;
+    if (!parsed || typeof parsed.fetchedAt !== 'number' || !Array.isArray(parsed.points)) {
+      localStorage.removeItem(key);
+      return null;
+    }
+    if (Date.now() - parsed.fetchedAt > CACHE_TTL_MS) {
+      localStorage.removeItem(key);
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+export function setCachedAttentionTimeline(
+  signature: string,
+  weeks: number,
+  timeline: PortfolioAttentionTimeline
+): void {
+  safeSetCacheItem(`${ATTENTION_TIMELINE_CACHE_PREFIX}${weeks}:${signature}`, {
+    ...timeline,
+    fetchedAt: timeline.fetchedAt ?? Date.now(),
+  });
 }
 
 export function getWatchlists(): Watchlist[] {
@@ -190,18 +301,7 @@ export function getCachedHistory(fullName: string): RepoHistoryBundle | null {
 }
 
 export function setCachedHistory(bundle: RepoHistoryBundle): void {
-  try {
-    const key = `${HISTORY_CACHE_PREFIX}${bundle.fullName.toLowerCase()}`;
-    localStorage.setItem(key, JSON.stringify(bundle));
-  } catch {
-    pruneExpiredCache();
-    try {
-      const key = `${HISTORY_CACHE_PREFIX}${bundle.fullName.toLowerCase()}`;
-      localStorage.setItem(key, JSON.stringify(bundle));
-    } catch {
-      // Ignore if storage quota exceeded
-    }
-  }
+  safeSetCacheItem(`${HISTORY_CACHE_PREFIX}${bundle.fullName.toLowerCase()}`, bundle);
 }
 
 export function clearHistoryCache(fullName?: string): void {
@@ -257,18 +357,7 @@ export function getCachedAggregatedHistory(
 }
 
 export function setCachedAggregatedHistory(bundle: AggregatedHistoryBundle): void {
-  try {
-    const key = `${GQL_HISTORY_CACHE_PREFIX}${bundle.fullName.toLowerCase()}:${bundle.range}`;
-    localStorage.setItem(key, JSON.stringify(bundle));
-  } catch {
-    pruneExpiredCache();
-    try {
-      const key = `${GQL_HISTORY_CACHE_PREFIX}${bundle.fullName.toLowerCase()}:${bundle.range}`;
-      localStorage.setItem(key, JSON.stringify(bundle));
-    } catch {
-      // Ignore if quota full
-    }
-  }
+  safeSetCacheItem(`${GQL_HISTORY_CACHE_PREFIX}${bundle.fullName.toLowerCase()}:${bundle.range}`, bundle);
 }
 
 export function getCachedMotionBundle(
@@ -298,18 +387,7 @@ export function setCachedMotionBundle(
   signature: string,
   bundle: PortfolioMotionBundle
 ): void {
-  try {
-    const key = `${MOTION_CACHE_PREFIX}${bundle.range}:${signature}`;
-    localStorage.setItem(key, JSON.stringify(bundle));
-  } catch {
-    pruneExpiredCache();
-    try {
-      const key = `${MOTION_CACHE_PREFIX}${bundle.range}:${signature}`;
-      localStorage.setItem(key, JSON.stringify(bundle));
-    } catch {
-      // Ignore
-    }
-  }
+  safeSetCacheItem(`${MOTION_CACHE_PREFIX}${bundle.range}:${signature}`, bundle);
 }
 
 export function getCachedDevelopersBundle(
@@ -339,18 +417,7 @@ export function setCachedDevelopersBundle(
   signature: string,
   bundle: PortfolioDevelopersBundle
 ): void {
-  try {
-    const key = `${DEV_RANGE_CACHE_PREFIX}${bundle.range}:${signature}`;
-    localStorage.setItem(key, JSON.stringify(bundle));
-  } catch {
-    pruneExpiredCache();
-    try {
-      const key = `${DEV_RANGE_CACHE_PREFIX}${bundle.range}:${signature}`;
-      localStorage.setItem(key, JSON.stringify(bundle));
-    } catch {
-      // Ignore
-    }
-  }
+  safeSetCacheItem(`${DEV_RANGE_CACHE_PREFIX}${bundle.range}:${signature}`, bundle);
 }
 
 export function getCachedBotReport(cacheKey: string): BotMonitorReport | null {
@@ -374,18 +441,7 @@ export function getCachedBotReport(cacheKey: string): BotMonitorReport | null {
 }
 
 export function setCachedBotReport(cacheKey: string, report: BotMonitorReport): void {
-  try {
-    const key = `${BOT_MONITOR_CACHE_PREFIX}${cacheKey}`;
-    localStorage.setItem(key, JSON.stringify(report));
-  } catch {
-    pruneExpiredCache();
-    try {
-      const key = `${BOT_MONITOR_CACHE_PREFIX}${cacheKey}`;
-      localStorage.setItem(key, JSON.stringify(report));
-    } catch {
-      // Ignore
-    }
-  }
+  safeSetCacheItem(`${BOT_MONITOR_CACHE_PREFIX}${cacheKey}`, report);
 }
 
 export function clearBotReportCache(): void {
@@ -434,18 +490,7 @@ export function setCachedSanitationReport(
   cacheKey: string,
   report: BotBacklogSanitationReport
 ): void {
-  try {
-    const key = `${SANITATION_CACHE_PREFIX}${cacheKey}`;
-    localStorage.setItem(key, JSON.stringify(report));
-  } catch {
-    pruneExpiredCache();
-    try {
-      const key = `${SANITATION_CACHE_PREFIX}${cacheKey}`;
-      localStorage.setItem(key, JSON.stringify(report));
-    } catch {
-      // Ignore
-    }
-  }
+  safeSetCacheItem(`${SANITATION_CACHE_PREFIX}${cacheKey}`, report);
 }
 
 export function getCachedSanitationSubset(
@@ -474,18 +519,7 @@ export function setCachedSanitationSubset(
   cacheKey: string,
   subset: SanitationSubsetBuckets
 ): void {
-  try {
-    const key = `${SANITATION_SUBSET_CACHE_PREFIX}${cacheKey}`;
-    localStorage.setItem(key, JSON.stringify(subset));
-  } catch {
-    pruneExpiredCache();
-    try {
-      const key = `${SANITATION_SUBSET_CACHE_PREFIX}${cacheKey}`;
-      localStorage.setItem(key, JSON.stringify(subset));
-    } catch {
-      // Ignore
-    }
-  }
+  safeSetCacheItem(`${SANITATION_SUBSET_CACHE_PREFIX}${cacheKey}`, subset);
 }
 
 export function getRecentRepos(): string[] {

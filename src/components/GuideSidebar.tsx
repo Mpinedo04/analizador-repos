@@ -26,36 +26,36 @@ const PILLARS = [
   {
     name: 'Absorción (30d)',
     weight: '35%',
-    desc: '¿Cierran al mismo ritmo que entran tickets nuevos cada mes?',
-    good: '≥ 85%',
-    bad: '< 50%',
+    desc: '¿Cierran al mismo ritmo que entran tickets nuevos cada mes? ≥100% reduce la cola acumulada.',
+    good: '≥ 70%',
+    bad: '< 40%',
   },
   {
     name: 'Carga de PRs',
     weight: '25%',
     desc: 'Volumen de código pendiente de revisar frente al tamaño del repo.',
-    good: '< 18/1k★',
-    bad: '> 45/1k★',
+    good: '≤ 17/1k★',
+    bad: '> 60/1k★',
   },
   {
     name: 'Carga de Issues',
     weight: '15%',
     desc: 'Bugs y peticiones abiertas reales (separados de los PRs).',
-    good: '< 35/1k★',
-    bad: '> 85/1k★',
+    good: '≤ 34/1k★',
+    bad: '> 120/1k★',
   },
   {
     name: 'Equilibrio PR / Issue',
     weight: '15%',
-    desc: 'Proporción entre PRs e issues abiertos. Muchos PRs frente a issues delatan atasco en revisión/CI.',
-    good: '≤ 0.5x',
-    bad: '> 1.2x',
+    desc: 'Proporción entre PRs e issues abiertos. ≤0.5x es óptimo (100/100); >1.2x con >50 PRs activa alerta de revisión/CI.',
+    good: '≤ 0.93x',
+    bad: '> 1.2x*',
   },
   {
     name: 'Frescura de cola',
     weight: '10%',
     desc: 'Qué parte de la cola sigue viva. Baja cuantos más tickets lleven +60 días abandonados sin actividad.',
-    good: '< 30% +60d',
+    good: '≤ 30% +60d',
     bad: '> 60% +60d',
   },
 ];
@@ -63,27 +63,32 @@ const PILLARS = [
 const DIAGNOSES = [
   {
     label: 'Saludable y ágil',
-    hint: 'Nota ≥ 75 · Colas bajo control',
+    hint: 'Nota ≥ 70 · Colas bajo control y sin alertas estructurales',
+    style: 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300',
+  },
+  {
+    label: 'Estable / Sin actividad reciente',
+    hint: '0 abiertos y 0 entradas/salidas en 30d · Cola limpia',
     style: 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300',
   },
   {
     label: 'Activo pero congestionado',
-    hint: 'Nota 50–74 · Entra algo más de lo que sale',
+    hint: 'Nota 40–69 · Entra algo más de lo que sale',
     style: 'border-amber-500/30 bg-amber-500/10 text-amber-300',
   },
   {
     label: 'Cuello de botella en revisión / CI',
-    hint: 'Ratio > 1.2x y > 50 PRs · Código esperando revisión',
+    hint: 'Alerta prioritaria: Ratio > 1.2x y > 50 PRs (prevalece sobre la nota)',
     style: 'border-rose-500/30 bg-rose-500/10 text-rose-300',
   },
   {
     label: 'Estancado / Deuda acumulada',
-    hint: '+60d > 60% y absorción < 40%',
+    hint: 'Alerta prioritaria: +60d > 60% y absorción < 40% (prevalece sobre la nota)',
     style: 'border-rose-500/30 bg-rose-500/10 text-rose-300',
   },
   {
     label: 'Saturado',
-    hint: 'Nota < 50 · Alta presión frente a cierres',
+    hint: 'Nota < 40 · Alta presión frente a la capacidad de cierre',
     style: 'border-rose-500/30 bg-rose-500/10 text-rose-300',
   },
 ];
@@ -358,14 +363,15 @@ export function GuideSidebar({
                 <p className="mt-1.5 text-[11px] text-zinc-400">
                   {hasToken ? (
                     <>
-                      Tienes <strong className="text-zinc-200">5.000 req/h</strong> y consultas
-                      agregadas por <strong className="text-emerald-300">GraphQL</strong>:
-                      cobertura total del mes y desde creación (~2 pts por gráfica, caché 15m).
+                      Tienes <strong className="text-zinc-200">5.000 pts/h</strong> en{' '}
+                      <strong className="text-emerald-300">GraphQL</strong> (y 30 req/min en
+                      Search REST): cobertura total del mes y desde creación (~2 pts por gráfica,
+                      caché 15m).
                     </>
                   ) : (
                     <>
-                      Sin token solo hay <strong className="text-zinc-200">60 req/h</strong> y
-                      muestra reciente. Añade un{' '}
+                      Sin token solo hay <strong className="text-zinc-200">60 req/h</strong> (10
+                      req/min en Search REST) y muestra reciente. Añade un{' '}
                       <strong className="text-zinc-200">Classic Token sin scopes</strong> para
                       activar GraphQL (100% cobertura incluso en repos de 10.000+ tickets/mes).
                     </>
@@ -385,16 +391,22 @@ export function GuideSidebar({
               <div className="rounded-xl border border-zinc-800/80 bg-zinc-950/60 p-3.5 space-y-1.5 text-[11px] text-zinc-400">
                 <div className="font-semibold text-zinc-200">3 vistas de la gráfica temporal</div>
                 <p>
+                  <strong className="text-zinc-200">Métricas brutas (por defecto):</strong>{' '}
+                  evolución de PRs e issues abiertos reales.
+                </p>
+                <p>
                   <strong className="text-zinc-200">Salud (0–100):</strong> nota total + pilares
                   (pulsa cada chip para ocultar o mostrar líneas).
                 </p>
                 <p>
-                  <strong className="text-zinc-200">Métricas brutas:</strong> evolución de PRs e
-                  issues abiertos reales.
+                  <strong className="text-zinc-200">Flujo por tramo:</strong> barras de entradas
+                  vs. salidas en el periodo elegido (muestra sombreado ámbar si falta cobertura).
                 </p>
                 <p>
-                  <strong className="text-zinc-200">Flujo por tramo:</strong> barras de entradas
-                  vs. salidas en el periodo elegido.
+                  <strong className="text-zinc-200">Saneamiento del Backlog (Monitor Bot):</strong>{' '}
+                  apila <span className="text-emerald-300">Mergeados reales</span> +{' '}
+                  <span className="text-slate-300">Cerrados sin merge</span> para cuadrar 1:1 con
+                  la curva de cola acumulada (excluyendo lotes de <code className="text-zinc-300">Integration batch</code>).
                 </p>
               </div>
 
@@ -403,15 +415,16 @@ export function GuideSidebar({
                 <div className="font-semibold text-zinc-200">¿Por qué una línea va recta?</div>
                 <p>
                   <strong className="text-zinc-200">Equilibrio en 100:</strong> es buena señal —
-                  el ratio PR/Issue estuvo sano (<code className="text-zinc-300">≤0.5x</code>).
+                  el ratio PR/Issue estuvo óptimo (<code className="text-zinc-300">≤0.5x</code>).
                 </p>
                 <p>
-                  <strong className="text-zinc-200">Frescura en 100:</strong> el repo tiene menos
-                  de 60 días (no puede haber deuda +60d todavía).
+                  <strong className="text-zinc-200">Frescura en 100:</strong> no hay tickets
+                  abiertos sin actividad desde hace +60 días (o el repo tiene menos de 60 días).
                 </p>
                 <p>
                   <strong className="text-zinc-200">Zona ámbar (sin token):</strong> fechas fuera
-                  de la muestra reciente; conecta tu token para verlas al 100%.
+                  de la muestra reciente (tanto en líneas como en Flujo por tramo); conecta tu
+                  token para verlas al 100%.
                 </p>
               </div>
             </div>

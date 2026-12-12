@@ -57,6 +57,8 @@ export interface DiagnosisResult {
   label: string;
   description: string;
   severity: DiagnosisSeverity;
+  /** True when a structural red alert (PR bottleneck or stale debt) overrides a higher base numeric score */
+  isStructuralOverride?: boolean;
 }
 
 export interface HealthPillars {
@@ -161,6 +163,7 @@ export interface PortfolioAttentionTimeline {
   points: AttentionTimelinePoint[];
   graphqlCost: number;
   isDemo: boolean;
+  fetchedAt?: number;
 }
 
 export type MotionRangeKey = '7d' | '30d' | '90d' | 'all';
@@ -172,6 +175,10 @@ export interface MotionFramePoint {
   /** X coordinate: closures in this frame/bucket (developer attention) */
   closedInBucket: number;
   createdInBucket: number;
+  /** Bucket duration in days (used to compute 30-day equivalent attention pace) */
+  bucketDays?: number;
+  /** True when this frame falls prior to the repository's creation timestamp */
+  isPreCreation?: boolean;
   /** Y coordinate: Health score (0-100) at this timestamp */
   score: number;
   /** Bubble size driver: open PRs + open Issues at this timestamp */
@@ -225,6 +232,9 @@ export interface PortfolioDevelopersBundle {
 
 export type ComparisonMetricKey =
   | 'globalScore'
+  | 'absorptionRate30d'
+  | 'stalePercentage'
+  | 'prIssueRatio'
   | 'openPrs'
   | 'openIssues'
   | 'prDensity1k'
@@ -270,10 +280,13 @@ export interface AggregatedHistoryBundle {
   fetchedAt: number;
   buckets: AggregatedHistoryBucket[];
   graphqlCost: number;
+  /** Controls retroactive star scaling in long 'all' spans (false for 90d / short repos) */
+  scaleStarsByAge?: boolean;
 }
 
 export interface HealthHistoryPoint {
   timestamp: number;
+  pointKey?: string;
   label: string;
   fullDateLabel: string;
   globalScore: number;
@@ -458,6 +471,7 @@ export type RepoSanitationDiagnosis =
   | 'slowing'
   | 'review_bottleneck'
   | 'stuck_no_bot'
+  | 'expanding'
   | 'stable';
 
 export interface SanitationTimeBucket {
@@ -508,6 +522,8 @@ export interface SanitationSubsetBuckets {
   openPrsRealNow: number;
   openIssuesNow: number;
   openBatchPrsNow: number;
+  botStartMs?: number | null;
+  mergeTrainStartMs?: number | null;
   buckets: SanitationTimeBucket[];
 }
 

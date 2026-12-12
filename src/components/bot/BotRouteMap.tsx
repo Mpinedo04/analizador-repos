@@ -58,8 +58,23 @@ export function BotRouteMap({
   const rafRef = useRef<number | null>(null);
   const lastTickRef = useRef<number | null>(null);
 
+  const stations = useMemo(
+    () => layoutRepoStations(repoSummaries.slice(0, 12), SVG_W, SVG_H),
+    [repoSummaries]
+  );
+
+  const stationMap = useMemo(
+    () => new Map(stations.map((s) => [s.repoFullName.toLowerCase(), s])),
+    [stations]
+  );
+
   const filteredEvents = useMemo(() => {
-    const byKind = events.filter((ev) => {
+    const byStation =
+      stationMap.size > 0 && repoSummaries.length > 12
+        ? events.filter((ev) => stationMap.has(ev.repoFullName.toLowerCase()))
+        : events;
+
+    const byKind = byStation.filter((ev) => {
       if (kindFilter === 'prs') return ev.kind === 'pr_created' || ev.kind === 'pr_merged';
       if (kindFilter === 'solved') return ev.kind === 'issue_solved';
       if (kindFilter === 'triage') {
@@ -75,7 +90,7 @@ export function BotRouteMap({
         idx === 0 ||
         ev.repoFullName.toLowerCase() !== byKind[idx - 1].repoFullName.toLowerCase()
     );
-  }, [events, kindFilter, hopsOnlyPlayback]);
+  }, [events, kindFilter, hopsOnlyPlayback, stationMap, repoSummaries.length]);
 
   const maxIdx = Math.max(0, filteredEvents.length - 1);
 
@@ -126,11 +141,6 @@ export function BotRouteMap({
     };
   }, [isPlaying, maxIdx, speed]);
 
-  const stations = useMemo(
-    () => layoutRepoStations(repoSummaries.slice(0, 10), SVG_W, SVG_H),
-    [repoSummaries]
-  );
-
   // Per-repo total inside `filteredEvents` so station progress rings always reach 100% cleanly
   const sampledTotalByRepo = useMemo(() => {
     const map = new Map<string, number>();
@@ -140,11 +150,6 @@ export function BotRouteMap({
     }
     return map;
   }, [filteredEvents]);
-
-  const stationMap = useMemo(
-    () => new Map(stations.map((s) => [s.repoFullName.toLowerCase(), s])),
-    [stations]
-  );
 
   const { hops, routes } = useMemo(
     () => computeBotTransitions(filteredEvents),
@@ -732,12 +737,13 @@ export function BotRouteMap({
                 'pr_created',
                 'pr_merged',
                 'issue_solved',
+                'issue_created',
                 'triage_comment',
               ] as BotActionKind[]
             ).map((k, idx) => {
               const meta = BOT_ACTION_META[k];
               return (
-                <g key={k} transform={`translate(${idx * 116}, 0)`}>
+                <g key={k} transform={`translate(${idx * 108}, 0)`}>
                   <circle cx="5" cy="0" r="3.5" fill={meta.color} />
                   <text
                     x="13"
@@ -865,7 +871,7 @@ export function BotRouteMap({
       {/* Top Repo-to-Repo Transition Corridors */}
       {samplingStrategy === 'stratified' && (
         <div className="rounded-lg border border-indigo-500/25 bg-indigo-500/[0.06] px-3 py-2 text-[11px] text-indigo-200">
-          Ventana de muy alto volumen: el mapa anima una <strong>muestra estratificada de {filteredEvents.length} eventos</strong> repartidos de forma equilibrada por todos los tramos del rango (de inicio a fin), mientras que los KPIs, la barra superior y la gráfica temporal muestran <strong>conteos 100% exactos</strong> vía GraphQL.
+          Ventana de muy alto volumen: el mapa anima una <strong>muestra estratificada de {events.length} eventos</strong> repartidos de forma equilibrada por todos los tramos del rango (de inicio a fin), mientras que los KPIs, la barra superior y la gráfica temporal muestran <strong>conteos 100% exactos</strong> vía GraphQL.
         </div>
       )}
 

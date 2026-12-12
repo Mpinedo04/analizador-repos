@@ -41,6 +41,9 @@ export function ActionableInsights({
     Math.floor((Date.now() - new Date(metadata.createdAt).getTime()) / (24 * 60 * 60 * 1000))
   );
 
+  const baseAbsorption = Math.round(derived.absorptionRate30d);
+  const baseStalePct = Math.round(derived.stalePercentage);
+
   // Rank pillars by weighted points lost (100 - score) * weight
   const candidates: BottleneckCandidate[] = [
     {
@@ -53,7 +56,7 @@ export function ActionableInsights({
         openPrs: metrics.openPrs,
         openIssues: metrics.openIssues,
         absorptionRate30d: 100,
-        stalePercentage: derived.stalePercentage,
+        stalePercentage: baseStalePct,
         reason: 'Escenario: acelerar cierres hasta igualar las entradas (100% absorción)',
       },
     },
@@ -66,8 +69,8 @@ export function ActionableInsights({
       preset: {
         openPrs: Math.floor(metrics.openPrs * 0.5),
         openIssues: metrics.openIssues,
-        absorptionRate30d: Math.min(150, Math.round(derived.absorptionRate30d)),
-        stalePercentage: derived.stalePercentage,
+        absorptionRate30d: baseAbsorption,
+        stalePercentage: baseStalePct,
         reason: `Escenario: drenar la cola de PRs abiertos de ${metrics.openPrs} a ${Math.floor(metrics.openPrs * 0.5)}`,
       },
     },
@@ -80,8 +83,8 @@ export function ActionableInsights({
       preset: {
         openPrs: metrics.openPrs,
         openIssues: Math.floor(metrics.openIssues * 0.5),
-        absorptionRate30d: Math.min(150, Math.round(derived.absorptionRate30d)),
-        stalePercentage: derived.stalePercentage,
+        absorptionRate30d: baseAbsorption,
+        stalePercentage: baseStalePct,
         reason: `Escenario: triaje y cierre del 50% de issues (${metrics.openIssues} → ${Math.floor(metrics.openIssues * 0.5)})`,
       },
     },
@@ -92,10 +95,13 @@ export function ActionableInsights({
       lostPoints: (100 - pillars.scoreEquilibrio) * PILLAR_WEIGHTS.equilibrio,
       actionLabel: 'Equilibrar cola de PRs',
       preset: {
-        openPrs: Math.min(metrics.openPrs, Math.max(1, Math.floor(metrics.openIssues * 0.5))),
+        openPrs:
+          metrics.openIssues === 0
+            ? 0
+            : Math.min(metrics.openPrs, Math.max(1, Math.floor(metrics.openIssues * 0.5))),
         openIssues: metrics.openIssues,
-        absorptionRate30d: Math.min(150, Math.round(derived.absorptionRate30d)),
-        stalePercentage: derived.stalePercentage,
+        absorptionRate30d: baseAbsorption,
+        stalePercentage: baseStalePct,
         reason: 'Escenario: llevar el ratio PR/Issue a zona sana (≤ 0.5x)',
       },
     },
@@ -108,8 +114,8 @@ export function ActionableInsights({
       preset: {
         openPrs: metrics.openPrs,
         openIssues: metrics.openIssues,
-        absorptionRate30d: Math.min(150, Math.round(derived.absorptionRate30d)),
-        stalePercentage: Math.min(15, Math.round(derived.stalePercentage)),
+        absorptionRate30d: baseAbsorption,
+        stalePercentage: Math.min(15, baseStalePct),
         reason: 'Escenario: depurar tickets sin respuesta de más de 60 días',
       },
     },
@@ -117,6 +123,8 @@ export function ActionableInsights({
 
   const topBottleneck = [...candidates].sort((a, b) => b.lostPoints - a.lostPoints)[0];
   const topStrength = [...candidates].sort((a, b) => b.score - a.score)[0];
+  const strengthIsHealthy = topStrength.score >= 70;
+  const strengthIsCritical = topStrength.score < 40;
 
   const projected = simulateHealthScore({
     stars: metadata.stars,
@@ -127,6 +135,7 @@ export function ActionableInsights({
   });
 
   const potentialGain = Math.max(0, projected.globalScore - health.globalScore);
+  const hasCombinedPillarBoost = potentialGain > Math.ceil(topBottleneck.lostPoints);
 
   const dailyPace = (metrics.created30d / Math.min(30, repoAgeDays)).toFixed(1);
   const highBusFactor =
@@ -135,24 +144,51 @@ export function ActionableInsights({
   return (
     <section className="grid grid-cols-1 gap-3.5 lg:grid-cols-3">
       {/* 1. Strength */}
-      <div className="rounded-2xl border border-emerald-500/20 bg-emerald-500/[0.04] p-4">
-        <div className="flex items-center gap-1.5 text-xs font-semibold text-emerald-300">
+      <div
+        className={`rounded-2xl border p-4 ${
+          strengthIsHealthy
+            ? 'border-emerald-500/20 bg-emerald-500/[0.04]'
+            : 'border-zinc-800/90 bg-[#111114]'
+        }`}
+      >
+        <div
+          className={`flex items-center gap-1.5 text-xs font-semibold ${
+            strengthIsHealthy
+              ? 'text-emerald-300'
+              : strengthIsCritical
+                ? 'text-rose-300'
+                : 'text-amber-300'
+          }`}
+        >
           <CheckCircle2 className="h-3.5 w-3.5" />
-          <span>Mayor fortaleza</span>
+          <span>{strengthIsHealthy ? 'Mayor fortaleza' : 'Pilar menos afectado'}</span>
         </div>
         <p className="mt-1.5 text-xs leading-relaxed text-zinc-300">
-          <strong className="text-zinc-100">{topStrength.name}</strong> lidera con{' '}
-          <span className="font-mono font-semibold text-emerald-300">
+          <strong className="text-zinc-100">{topStrength.name}</strong>{' '}
+          {strengthIsHealthy ? 'lidera con ' : 'es el mejor valorado con '}
+          <span
+            className={`font-mono font-semibold ${
+              strengthIsHealthy
+                ? 'text-emerald-300'
+                : strengthIsCritical
+                  ? 'text-rose-300'
+                  : 'text-amber-300'
+            }`}
+          >
             {Math.round(topStrength.score)}/100
           </span>
           .{' '}
-          {topStrength.id === 'frescura' && repoAgeDays < 60
-            ? `El repo es muy reciente (${repoAgeDays}d), sin tickets estancados +60d.`
-            : topStrength.id === 'absorcion'
-              ? `El equipo cierra el ${Math.round(derived.absorptionRate30d)}% de lo que entra al mes.`
-              : topStrength.id === 'equilibrio'
-                ? `Ratio PR/Issue sano (${derived.prIssueRatio.toFixed(2)}x), sin atasco de revisión.`
-                : 'Mantiene la presión controlada frente al tamaño de la comunidad.'}
+          {topStrength.score < 50
+            ? 'Aun así se encuentra en zona congestionada o crítica y requiere atención junto al resto de pilares.'
+            : topStrength.id === 'frescura'
+              ? repoAgeDays < 60
+                ? `El repo es muy reciente (${repoAgeDays}d), sin tickets estancados +60d.`
+                : `Solo el ${Math.round(derived.stalePercentage)}% de la cola lleva +60 días sin actividad.`
+              : topStrength.id === 'absorcion'
+                ? `El equipo cierra el ${Math.round(derived.absorptionRate30d)}% de lo que entra al mes.`
+                : topStrength.id === 'equilibrio'
+                  ? `Ratio PR/Issue equilibrado (${derived.prIssueRatio.toFixed(2)}x), sin atasco de revisión.`
+                  : 'Mantiene la presión controlada frente al tamaño de la comunidad.'}
         </p>
       </div>
 
@@ -186,7 +222,7 @@ export function ActionableInsights({
                     <span className="font-mono font-semibold text-emerald-300">
                       +{potentialGain} pts
                     </span>
-                    .
+                    {hasCombinedPillarBoost ? ' (mejora combinada en varios pilares)' : ''}.
                   </>
                 )}
               </>
@@ -235,12 +271,22 @@ export function ActionableInsights({
           </li>
           <li>
             Bus Factor:{' '}
-            <strong
-              className={`font-mono ${highBusFactor ? 'text-amber-300' : 'text-zinc-200'}`}
-            >
-              {Math.round(metrics.busFactor.top2Pct)}% en top 2
-            </strong>
-            {highBusFactor ? ' (dependencia alta)' : ' (reparto sano)'}
+            {metrics.busFactor.totalSampled === 0 ? (
+              <strong className="font-mono text-zinc-400">Sin muestra reciente</strong>
+            ) : (
+              <>
+                <strong
+                  className={`font-mono ${highBusFactor ? 'text-amber-300' : 'text-zinc-200'}`}
+                >
+                  {Math.round(metrics.busFactor.top2Pct)}% en top 2
+                </strong>
+                {metrics.busFactor.totalSampled < 5
+                  ? ` (muestra pequeña: ${metrics.busFactor.totalSampled} commits)`
+                  : highBusFactor
+                    ? ' (dependencia alta)'
+                    : ' (reparto sano)'}
+              </>
+            )}
           </li>
         </ul>
       </div>

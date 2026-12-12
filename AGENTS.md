@@ -9,7 +9,7 @@
 - **UI Language & Theme:** All user-facing copy, tooltips, and labels are in **Spanish**. Dark theme (`#09090b` page, `#111114` cards, `#27272a` borders, `JetBrains Mono` for metrics).
 - **Commands:**
   - `npm run dev` — Vite dev server (default `http://localhost:5173`)
-  - `npm test` — Vitest unit test suite (`vitest run`, 6 files / 35 tests)
+  - `npm test` — Vitest unit test suite (`vitest run`, 6 files / 45 tests)
   - `npm run build` — TypeScript check + production bundle (`tsc -b && vite build`)
 
 ---
@@ -21,7 +21,7 @@
 | :--- | :--- |
 | `src/App.tsx` | Root state & 4-mode switcher (`radiography` \| `profile` \| `comparator` \| `bot`), repo loading, demo loaders, Token modal & Guide sidebar state. |
 | `src/index.css` | Tailwind layers + custom range slider styles (`.rp-slider`). |
-| `src/types/github.ts` | All domain types (`RepoAnalysis`, `HealthScoreBreakdown`, `PortfolioAttentionTimeline`, `PortfolioMotionBundle`, `PortfolioDevelopersBundle`, `BotMonitorReport`, `BotActivityEvent`, `BotBacklogSanitationReport`, `SanitationTimeBucket`, `SanitationRepoEntry`, `TimeRangeKey`, `MotionRangeKey`, `DeveloperRangeKey`, `BotRangePreset`). |
+| `src/types/github.ts` | All domain types (`RepoAnalysis`, `HealthPillars`, `HealthDerivedMetrics`, `HealthScoreResult`, `PortfolioAttentionTimeline`, `PortfolioMotionBundle`, `PortfolioDevelopersBundle`, `BotMonitorReport`, `BotActivityEvent`, `BotBacklogSanitationReport`, `SanitationTimeBucket`, `SanitationRepoEntry`, `TimeRangeKey`, `MotionRangeKey`, `DeveloperRangeKey`, `BotRangePreset`). |
 | `src/data/demoData.ts` | Built-in offline demo repos & `storytold` Craft family (`getAllDemoAnalyses`, `getDemoRepoAnalysis`, `getDemoProfileBundle`). |
 
 ### API & Persistence (`src/services/`)
@@ -34,7 +34,7 @@
 ### Pure Domain Logic & Tests (`src/utils/`)
 | File | Responsibility & Key Exports |
 | :--- | :--- |
-| `src/utils/healthScore.ts` | 4-pillar 0–100 Health Score (`calculateHealthScore`: Absorción 35%, Salud Cola 30%, Equilibrio PR/Issue 15%, Frescura 20%). **Do not alter weights/formulas unless explicitly asked.** |
+| `src/utils/healthScore.ts` | 5-pillar 0–100 Health Score (`calculateHealthScore`: Absorción 35%, Carga PRs 25%, Carga Issues 15%, Equilibrio PR/Issue 15%, Frescura 10%; unified 70/40 traffic-light & diagnosis cutoffs + 2 structural danger overrides + clean-inactive guard). **Do not alter weights/formulas unless explicitly asked.** |
 | `src/utils/healthScore.test.ts` | 8 unit tests locking the Health Score formula. |
 | `src/utils/historyBuilder.ts` | Reconstructs historical health timelines from dual-stream REST (`buildHealthTimeline`) or exact GraphQL buckets (`buildTimelineFromAggregatedBuckets`). |
 | `src/utils/historyBuilder.test.ts` | 6 unit tests covering timeline reconstruction & conservation buckets. |

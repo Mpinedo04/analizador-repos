@@ -1,12 +1,19 @@
 import { Activity, CircleDot, GitPullRequest, Scale } from 'lucide-react';
 import type { HealthScoreResult, RepoActivityMetrics } from '../../types/github';
 import { formatCompactNumber, formatDecimal } from '../../utils/format';
+import { getScoreTone } from '../../utils/healthScore';
 import { InfoTooltip } from '../Tooltip';
 
 interface KpiGridProps {
   metrics: RepoActivityMetrics | null;
   health: HealthScoreResult | null;
   loading: boolean;
+}
+
+function toneTextClass(tone: 'emerald' | 'amber' | 'rose'): string {
+  if (tone === 'emerald') return 'text-emerald-400';
+  if (tone === 'amber') return 'text-amber-400';
+  return 'text-rose-400';
 }
 
 export function KpiGrid({ metrics, health, loading }: KpiGridProps) {
@@ -27,7 +34,7 @@ export function KpiGrid({ metrics, health, loading }: KpiGridProps) {
     );
   }
 
-  const { derived } = health;
+  const { derived, pillars } = health;
 
   const kpis = [
     {
@@ -35,56 +42,40 @@ export function KpiGrid({ metrics, health, loading }: KpiGridProps) {
       value: formatDecimal(derived.prDensity1k, 1),
       subtext: `${formatCompactNumber(metrics.openPrs)} PRs abiertos reales`,
       icon: GitPullRequest,
-      tone:
-        derived.prDensity1k <= 18
-          ? 'text-emerald-400'
-          : derived.prDensity1k <= 45
-            ? 'text-amber-400'
-            : 'text-rose-400',
+      tone: toneTextClass(getScoreTone(Math.round(pillars.scorePRs))),
       tooltip:
-        'Pull Requests abiertos por cada 1.000 estrellas (mín. base 100★). Bueno: < 18. Alto (> 45) indica cola de código sin revisar.',
+        'Pull Requests abiertos por cada 1.000 estrellas (mín. base 100★). Verde: ≤ 17 (pilar ≥70). Ámbar: 18–60. Rojo: > 60 (pilar <40).',
     },
     {
       label: 'Issues / 1k estrellas',
       value: formatDecimal(derived.issueDensity1k, 1),
       subtext: `${formatCompactNumber(metrics.openIssues)} issues reales (sin PRs)`,
       icon: CircleDot,
-      tone:
-        derived.issueDensity1k <= 35
-          ? 'text-emerald-400'
-          : derived.issueDensity1k <= 85
-            ? 'text-amber-400'
-            : 'text-rose-400',
+      tone: toneTextClass(getScoreTone(Math.round(pillars.scoreIssues))),
       tooltip:
-        'Issues abiertos reales (separados de los PRs) por cada 1.000 estrellas. Bueno: < 35. Muy alto (> 85) señala acumulación de bugs o peticiones.',
+        'Issues abiertos reales (separados de los PRs) por cada 1.000 estrellas. Verde: ≤ 34 (pilar ≥70). Ámbar: 35–120. Rojo: > 120 (pilar <40).',
     },
     {
       label: 'Absorción (30d)',
       value: `${formatDecimal(derived.absorptionRate30d, 0)}%`,
       subtext: `${metrics.closed30d} cerrados vs ${metrics.created30d} nuevos`,
       icon: Activity,
-      tone:
-        derived.absorptionRate30d >= 85
-          ? 'text-emerald-400'
-          : derived.absorptionRate30d >= 55
-            ? 'text-amber-400'
-            : 'text-rose-400',
+      tone: toneTextClass(getScoreTone(Math.round(pillars.scoreAbsorcion))),
       tooltip:
-        'Porcentaje de tickets cerrados frente a los creados en los últimos 30 días. Bueno: >= 85% (cola estable o decreciendo). Malo: < 50%.',
+        'Porcentaje de tickets cerrados frente a los creados en los últimos 30 días. Verde: ≥ 70% (≥ 100% implica cola estable o decreciendo). Ámbar: 40–69%. Rojo: < 40%.',
     },
     {
       label: 'Ratio PR / Issue',
       value: `${formatDecimal(derived.prIssueRatio, 2)}x`,
       subtext: `Presión pond.: ${formatDecimal(derived.weightedPressure1k, 1)} / 1k★`,
       icon: Scale,
-      tone:
-        derived.prIssueRatio <= 0.6
-          ? 'text-emerald-400'
-          : derived.prIssueRatio <= 1.2
-            ? 'text-amber-400'
-            : 'text-rose-400',
+      tone: toneTextClass(
+        derived.prIssueRatio > 1.2 && metrics.openPrs > 50
+          ? 'rose'
+          : getScoreTone(Math.round(pillars.scoreEquilibrio))
+      ),
       tooltip:
-        'Relación entre PRs abiertos e Issues abiertos. Bueno: <= 0.6x. Por encima de 1.2x con muchos PRs sugiere cuello de botella en revisión o CI.',
+        'Relación entre PRs abiertos e Issues abiertos. Óptimo: ≤ 0.5x (100 pts). Verde: ≤ 0.93x (pilar ≥70). Alerta estructural en rojo si supera 1.2x con más de 50 PRs abiertos.',
     },
   ];
 

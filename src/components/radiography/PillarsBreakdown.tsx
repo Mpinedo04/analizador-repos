@@ -53,9 +53,9 @@ export function PillarsBreakdown({ health, metadata, loading }: PillarsBreakdown
       weight: PILLAR_WEIGHTS.absorcion,
       weightLabel: '35%',
       score: pillars.scoreAbsorcion,
-      status: getStatusLabel(pillars.scoreAbsorcion),
+      status: getStatusLabel(Math.round(pillars.scoreAbsorcion)),
       detail: `${derived.absorptionRate30d.toFixed(0)}% cerrados / creados`,
-      formula: `min(100, ${derived.absorptionRate30d.toFixed(1)}%) = ${pillars.scoreAbsorcion.toFixed(1)}`,
+      formula: `min(100, ${derived.absorptionRate30d.toFixed(1)}%) ≈ ${pillars.scoreAbsorcion.toFixed(1)}`,
       tooltip:
         'Mide si el equipo cierra al mismo ritmo que recibe tickets nuevos. >= 70 verde (saludable), 40-69 ámbar, < 40 rojo.',
     },
@@ -64,9 +64,9 @@ export function PillarsBreakdown({ health, metadata, loading }: PillarsBreakdown
       weight: PILLAR_WEIGHTS.prs,
       weightLabel: '25%',
       score: pillars.scorePRs,
-      status: getStatusLabel(pillars.scorePRs),
+      status: getStatusLabel(Math.round(pillars.scorePRs)),
       detail: `${derived.prDensity1k.toFixed(1)} PRs / 1k★`,
-      formula: `100 / (1 + ${derived.prDensity1k.toFixed(1)} / 40) = ${pillars.scorePRs.toFixed(1)}`,
+      formula: `100 / (1 + ${derived.prDensity1k.toFixed(1)} / 40) ≈ ${pillars.scorePRs.toFixed(1)}`,
       tooltip:
         'Penaliza colas grandes de PRs relativos al tamaño del repo, ya que el código sin mergear genera conflictos rápidamente.',
     },
@@ -75,9 +75,9 @@ export function PillarsBreakdown({ health, metadata, loading }: PillarsBreakdown
       weight: PILLAR_WEIGHTS.issues,
       weightLabel: '15%',
       score: pillars.scoreIssues,
-      status: getStatusLabel(pillars.scoreIssues),
+      status: getStatusLabel(Math.round(pillars.scoreIssues)),
       detail: `${derived.issueDensity1k.toFixed(1)} issues / 1k★`,
-      formula: `100 / (1 + ${derived.issueDensity1k.toFixed(1)} / 80) = ${pillars.scoreIssues.toFixed(1)}`,
+      formula: `100 / (1 + ${derived.issueDensity1k.toFixed(1)} / 80) ≈ ${pillars.scoreIssues.toFixed(1)}`,
       tooltip:
         'Evalúa el volumen real de issues abiertos (excluyendo PRs) por cada 1.000 estrellas.',
     },
@@ -86,9 +86,12 @@ export function PillarsBreakdown({ health, metadata, loading }: PillarsBreakdown
       weight: PILLAR_WEIGHTS.equilibrio,
       weightLabel: '15%',
       score: pillars.scoreEquilibrio,
-      status: derived.prIssueRatio <= 0.5 ? 'Sano (≤0.5x)' : getStatusLabel(pillars.scoreEquilibrio),
+      status:
+        derived.prIssueRatio <= 0.5
+          ? 'Óptimo (≤0.5x)'
+          : getStatusLabel(Math.round(pillars.scoreEquilibrio)),
       detail: `Ratio ${derived.prIssueRatio.toFixed(2)}x`,
-      formula: `100 / (1 + max(0, ${derived.prIssueRatio.toFixed(2)} - 0.5)) = ${pillars.scoreEquilibrio.toFixed(1)}`,
+      formula: `100 / (1 + max(0, ${derived.prIssueRatio.toFixed(2)} - 0.5)) ≈ ${pillars.scoreEquilibrio.toFixed(1)}`,
       tooltip:
         'Un ratio <= 0.5 obtiene 100 puntos. Valores altos revelan que entran más PRs de los que el equipo logra revisar.',
     },
@@ -97,9 +100,12 @@ export function PillarsBreakdown({ health, metadata, loading }: PillarsBreakdown
       weight: PILLAR_WEIGHTS.frescura,
       weightLabel: '10%',
       score: pillars.scoreFrescura,
-      status: repoAgeDays < 60 ? `Repo < 60d (${repoAgeDays}d)` : getStatusLabel(pillars.scoreFrescura),
+      status:
+        repoAgeDays < 60
+          ? `Repo < 60d (${repoAgeDays}d)`
+          : getStatusLabel(Math.round(pillars.scoreFrescura)),
       detail: `${derived.stalePercentage.toFixed(0)}% estancados (+60d)`,
-      formula: `max(0, 100 - ${derived.stalePercentage.toFixed(1)}%) = ${pillars.scoreFrescura.toFixed(1)}`,
+      formula: `max(0, 100 - ${derived.stalePercentage.toFixed(1)}%) ≈ ${pillars.scoreFrescura.toFixed(1)}`,
       tooltip:
         'Porcentaje de la cola abierta con actividad reciente en los últimos 60 días. Cuanto menos estancamiento, mayor puntuación.',
     },
@@ -146,7 +152,8 @@ export function PillarsBreakdown({ health, metadata, loading }: PillarsBreakdown
 
       <div className="mt-5 space-y-4">
         {items.map((item) => {
-          const tone = getScoreTone(item.score);
+          const displayScore = Math.round(item.score);
+          const tone = getScoreTone(displayScore);
           const barColor =
             tone === 'emerald'
               ? 'bg-emerald-500'
