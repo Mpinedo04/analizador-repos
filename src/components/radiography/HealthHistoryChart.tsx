@@ -511,13 +511,13 @@ export function HealthHistoryChart({
     (history?.pagesPerStream ?? 2) < 6;
 
   return (
-    <section className="rounded-2xl border border-zinc-800/80 bg-[#111114] p-5">
+    <section className="rp-panel sm:p-5">
       {/* Header Row */}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
         <div>
           <div className="flex flex-wrap items-center gap-2">
             <CalendarClock className="h-4 w-4 text-indigo-400" />
-            <h2 className="text-sm font-semibold text-zinc-100">
+            <h2 className="rp-report-title">
               Evolución de la salud en el tiempo
             </h2>
             <InfoTooltip

@@ -93,10 +93,10 @@ export function BotRepoPicker({
     <div className="rounded-xl border border-zinc-800/80 bg-zinc-950/65">
       {/* Compact Trigger / Summary Bar */}
       <div className="flex flex-wrap items-center justify-between gap-2.5 px-3.5 py-2.5">
-        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2 text-[11px]">
-          <span className="inline-flex shrink-0 items-center gap-1.5 font-medium text-zinc-300">
+        <div className="flex min-w-0 flex-[1_1_270px] flex-wrap items-center gap-2 text-[11px] [overflow-wrap:anywhere]">
+          <span className="inline-flex max-w-full flex-wrap items-center gap-1.5 [overflow-wrap:anywhere] font-medium text-zinc-300">
             <FolderGit2 className="h-3.5 w-3.5 text-indigo-400" />
-            Repos a analizar:
+            Repositorios
           </span>
 
           {selectedRepos.length === 0 ? (
@@ -137,7 +137,7 @@ export function BotRepoPicker({
           )}
         </div>
 
-        <div className="flex shrink-0 items-center gap-1.5">
+        <div className="flex max-w-full flex-wrap items-center gap-1.5 [overflow-wrap:anywhere]">
           {!expanded && hasPendingSelection && (
             <button
               type="button"
@@ -172,6 +172,7 @@ export function BotRepoPicker({
               }
             }}
             disabled={loading}
+            aria-expanded={expanded}
             className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-medium transition-colors ${
               expanded
                 ? 'border-indigo-500/50 bg-indigo-500/15 text-indigo-200'

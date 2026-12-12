@@ -896,8 +896,8 @@ export default function App() {
       />
 
       <div className="flex flex-1 items-start">
-        <div className="flex min-w-0 flex-1 flex-col">
-          <main className="mx-auto w-full max-w-6xl flex-1 px-3 py-4 sm:px-6 sm:py-6">
+        <div className="flex min-h-[calc(100dvh-68px)] min-w-0 flex-1 flex-col">
+          <main className="rp-frame mx-auto flex-1 py-5 sm:py-7">
             <ModePanel active={mode === 'radiography'}>
               <RadiographyView
                 analysis={radiographyAnalysis}
@@ -970,9 +970,12 @@ export default function App() {
             </ModePanel>
           </main>
 
-          <footer className="border-t border-zinc-900 py-5 text-center text-xs text-zinc-500">
-            <div className="mx-auto max-w-6xl px-4 sm:px-6">
-              RepoPulse · Análisis local con GitHub · Caché local de 15 min
+          <footer className="text-xs text-zinc-500">
+            <div className="rp-frame mx-auto flex flex-wrap items-center justify-between gap-2 border-t border-zinc-800/80 py-5">
+              <span className="inline-flex items-center gap-2 font-semibold text-zinc-400">
+                RepoPulse <span className="font-mono text-[11px] font-normal text-zinc-500">v2.1</span>
+              </span>
+              <span>Análisis local · Caché de 15 min</span>
             </div>
           </footer>
         </div>

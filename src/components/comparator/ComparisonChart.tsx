@@ -101,12 +101,12 @@ export function ComparisonChart({ items, onSelectRepo }: ComparisonChartProps) {
   const chartHeight = Math.max(130, chartData.length * 42 + 36);
 
   return (
-    <section className="rounded-2xl border border-zinc-800/80 bg-[#111114] p-5">
+    <section className="rp-panel sm:p-6">
       <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
         <div>
           <div className="flex items-center gap-1.5">
-            <h2 className="text-sm font-semibold text-zinc-100">
-              Comparativa visual — {activeMetric.label}
+            <h2 className="rp-report-title">
+              {activeMetric.label}
             </h2>
             <InfoTooltip text={activeMetric.tooltip} align="left" />
           </div>
@@ -115,7 +115,7 @@ export function ComparisonChart({ items, onSelectRepo }: ComparisonChartProps) {
           </p>
         </div>
 
-        <div className="flex flex-wrap gap-1.5">
+        <div className="rp-metrics flex flex-wrap gap-1.5">
           {METRIC_OPTIONS.map((opt) => (
             <button
               key={opt.key}
@@ -182,7 +182,7 @@ export function ComparisonChart({ items, onSelectRepo }: ComparisonChartProps) {
                     ? [0, 100]
                     : [0, 'auto']
                 }
-                tick={{ fill: '#71717a', fontSize: 11 }}
+                tick={{ fill: '#9797af', fontSize: 12 }}
                 axisLine={{ stroke: '#27272a' }}
                 tickLine={false}
                 tickFormatter={(v: number) =>
@@ -193,7 +193,7 @@ export function ComparisonChart({ items, onSelectRepo }: ComparisonChartProps) {
                 type="category"
                 dataKey="fullName"
                 width={165}
-                tick={{ fill: '#d4d4d8', fontSize: 11, fontFamily: 'JetBrains Mono, monospace' }}
+                tick={{ fill: '#d4d4d8', fontSize: 12, fontFamily: 'JetBrains Mono, monospace' }}
                 axisLine={false}
                 tickLine={false}
                 tickFormatter={(lbl: string) =>
@@ -214,8 +214,8 @@ export function ComparisonChart({ items, onSelectRepo }: ComparisonChartProps) {
               />
               <Bar
                 dataKey="value"
-                radius={[0, 6, 6, 0]}
-                barSize={22}
+                radius={[5, 5, 5, 5]}
+                barSize={18}
                 className="cursor-pointer"
                 onClick={(entry) => {
                   const payload = entry as unknown as { analysis?: RepoAnalysis };

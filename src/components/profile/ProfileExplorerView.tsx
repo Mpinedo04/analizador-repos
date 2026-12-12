@@ -1,7 +1,8 @@
+import { PortfolioSummary } from '../PortfolioSummary';
+import { DemoSpotlight } from '../DemoSpotlight';
 import {
-  Activity,
   ArrowLeft,
-  AlertTriangle,
+  ArrowRight,
   BarChart3,
   Bot,
   Check,
@@ -11,15 +12,12 @@ import {
   Clock,
   ExternalLink,
   GitFork,
-  GitPullRequest,
   KeyRound,
   Loader2,
   Play,
   Search,
-  Sparkles,
   Square,
   Star,
-  Trophy,
   UserSearch,
   Users,
   Zap,
@@ -228,29 +226,16 @@ export function ProfileExplorerView({
       )}
       <ModePanel active={!detail}>
         <div className="space-y-5">
-          <QueryPanel title="Usuario / Org" editLabel="Buscar otro perfil"
-            result={loadingProfile ? null : profile?.name || profile?.login || null}>
-            <section className="rounded-2xl border border-zinc-800/90 bg-[#111114] p-5 sm:p-6">
-              <div className="flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
-                <div>
-                  <h1 className="text-lg font-semibold tracking-tight text-zinc-100 sm:text-xl">
-                    Explorador de Usuario / Organización
-                  </h1>
-                  <p className="text-xs text-zinc-400 sm:text-sm">
-                    Introduce un perfil de GitHub, elige exactamente qué repositorios analizar y consulta sus radiografías completas aquí mismo.
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={onLoadDemoProfile}
-                  className="inline-flex w-fit items-center gap-1.5 rounded-lg border border-zinc-800 bg-zinc-900/80 px-3 py-1.5 text-xs font-medium text-zinc-200 transition-colors hover:border-indigo-500/40 hover:text-indigo-300"
-                >
-                  <Sparkles className="h-3.5 w-3.5 text-indigo-400" />
-                  Probar perfil demo (storytold)
-                </button>
-              </div>
-
-              <form onSubmit={handleSubmit} className="mt-4 flex flex-col gap-2.5 sm:flex-row">
+          <QueryPanel
+            mode="profile"
+            title="Usuario / Org"
+            demoLabel="Probar perfil demo (storytold)"
+            onDemo={onLoadDemoProfile}
+            editLabel="Buscar otro perfil"
+            result={loadingProfile ? null : profile?.name || profile?.login || null}
+          >
+            <section className="rp-lookup">
+              <form onSubmit={handleSubmit} className="rp-search">
                 <div className="relative flex-1">
                   <UserSearch className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-500" />
                   <input
@@ -260,7 +245,7 @@ export function ProfileExplorerView({
                       setQuery(e.target.value);
                       if (inputError) setInputError(null);
                     }}
-                    placeholder="Escribe un usuario u org (ej. storytold, boykopovar) o pega su URL..."
+                    placeholder="Usuario o URL"
                     aria-label="Usuario u organización de GitHub"
                     className="w-full rounded-xl border border-zinc-800 bg-zinc-950 py-2.5 pl-10 pr-4 font-mono text-sm text-zinc-100 placeholder-zinc-500 transition-colors focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500/40"
                   />
@@ -276,7 +261,7 @@ export function ProfileExplorerView({
                       Buscando...
                     </>
                   ) : (
-                    'Cargar repos'
+                    <>Cargar repos <ArrowRight size={17} /></>
                   )}
                 </button>
               </form>
@@ -284,8 +269,8 @@ export function ProfileExplorerView({
               {inputError && <p className="mt-2 text-xs text-rose-400">{inputError}</p>}
 
               {/* Quick profile presets */}
-              <div className="mt-3.5 flex flex-wrap items-center gap-1.5">
-                <span className="text-[11px] font-medium text-zinc-500">Perfiles rápidos:</span>
+              <div className="mt-5 flex flex-wrap items-center gap-2">
+                <span className="text-[11px] font-medium text-zinc-500">Perfiles en GitHub</span>
                 {PROFILE_PRESETS.map((preset) => {
                   const isActive = profile?.login.toLowerCase() === preset.toLowerCase();
                   return (
@@ -322,26 +307,7 @@ export function ProfileExplorerView({
             />
           )}
 
-          {/* Empty State */}
-          {!profile && !loadingProfile && !error && (
-            <section className="rounded-2xl border border-dashed border-zinc-800/90 bg-[#111114]/60 px-6 py-12 text-center">
-              <UserSearch className="mx-auto h-8 w-8 text-zinc-600" />
-              <h2 className="mt-3 text-sm font-semibold text-zinc-200">
-                Explora cualquier cuenta o empresa de GitHub
-              </h2>
-              <p className="mx-auto mt-1 max-w-lg text-xs text-zinc-500">
-                Lista todos sus repositorios públicos, selecciona exactamente los que quieres auditar y lanza sus radiografías completas en bloque (con tu token usa GraphQL en segundos).
-              </p>
-              <button
-                type="button"
-                onClick={onLoadDemoProfile}
-                className="mt-4 inline-flex items-center gap-1.5 rounded-xl bg-indigo-500 px-4 py-2 text-xs font-medium text-white transition-colors hover:bg-indigo-400"
-              >
-                <Sparkles className="h-3.5 w-3.5" />
-                Probar con perfil demo (storytold)
-              </button>
-            </section>
-          )}
+          {!profile && !loadingProfile && !error && <DemoSpotlight mode="profile" onOpen={onLoadDemoProfile} />}
 
           {/* Profile Loading Skeleton */}
           {loadingProfile && (
@@ -366,7 +332,7 @@ export function ProfileExplorerView({
 
           {/* Profile Header + Selectable Repo Picker */}
           {profile && !loadingProfile && (
-            <section className="rounded-2xl border border-zinc-800/90 bg-[#111114]">
+            <section className="rp-profile-block rounded-2xl border border-zinc-800/90 bg-surface">
               {/* Profile Identity Bar */}
               <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
                 <div className="flex min-w-0 items-center gap-3">
@@ -714,128 +680,7 @@ export function ProfileExplorerView({
             </div>
           )}
 
-          {/* Summary Strip of Analyzed Selected Repos */}
-          {summary && (
-            <section className="grid grid-cols-2 gap-2 lg:grid-cols-4">
-              <div className="rounded-2xl border border-zinc-800/80 bg-[#111114] p-4">
-                <div className="flex items-center gap-1.5 text-xs text-zinc-400">
-                  <Activity className="h-3.5 w-3.5 text-indigo-400" />
-                  <span>Salud media ({summary.count} repos)</span>
-                </div>
-                <div
-                  className={`mt-2 font-mono text-xl font-bold tabular-nums ${
-                    getScoreTone(summary.avgScore) === 'emerald'
-                      ? 'text-emerald-400'
-                      : getScoreTone(summary.avgScore) === 'amber'
-                        ? 'text-amber-400'
-                        : 'text-rose-400'
-                  }`}
-                >
-                  {summary.avgScore}
-                  <span className="text-xs font-normal text-zinc-500"> / 100</span>
-                </div>
-              </div>
-
-              {(() => {
-                const bestTone =
-                  summary.best.health?.diagnosis.severity === 'danger'
-                    ? 'rose'
-                    : getScoreTone(summary.best.health?.globalScore ?? 0);
-                const bestBox =
-                  bestTone === 'emerald'
-                    ? 'border-emerald-500/20 bg-emerald-500/[0.04] hover:border-emerald-500/40'
-                    : bestTone === 'amber'
-                      ? 'border-amber-500/20 bg-amber-500/[0.04] hover:border-amber-500/40'
-                      : 'border-rose-500/20 bg-rose-500/[0.04] hover:border-rose-500/40';
-                const bestLabel =
-                  bestTone === 'emerald'
-                    ? 'text-emerald-300'
-                    : bestTone === 'amber'
-                      ? 'text-amber-300'
-                      : 'text-rose-300';
-                const bestMeta =
-                  bestTone === 'emerald'
-                    ? 'text-emerald-400'
-                    : bestTone === 'amber'
-                      ? 'text-amber-400'
-                      : 'text-rose-400';
-
-                const worstTone =
-                  summary.worst.health?.diagnosis.severity === 'danger'
-                    ? 'rose'
-                    : getScoreTone(summary.worst.health?.globalScore ?? 0);
-                const worstBox =
-                  worstTone === 'emerald'
-                    ? 'border-emerald-500/20 bg-emerald-500/[0.04] hover:border-emerald-500/40'
-                    : worstTone === 'amber'
-                      ? 'border-amber-500/20 bg-amber-500/[0.04] hover:border-amber-500/40'
-                      : 'border-rose-500/20 bg-rose-500/[0.04] hover:border-rose-500/40';
-                const worstLabel =
-                  worstTone === 'emerald'
-                    ? 'text-emerald-300'
-                    : worstTone === 'amber'
-                      ? 'text-amber-300'
-                      : 'text-rose-300';
-                const worstMeta =
-                  worstTone === 'emerald'
-                    ? 'text-emerald-400'
-                    : worstTone === 'amber'
-                      ? 'text-amber-400'
-                      : 'text-rose-400';
-
-                return (
-                  <>
-                    <button
-                      type="button"
-                      onClick={() => openRepo(summary.best.fullName)}
-                      className={`rounded-2xl border p-4 text-left transition-colors ${bestBox}`}
-                    >
-                      <div className={`flex items-center gap-1.5 text-xs ${bestLabel}`}>
-                        <Trophy className="h-3.5 w-3.5" />
-                        <span>Más saludable</span>
-                      </div>
-                      <div className="mt-2 truncate font-mono text-sm font-semibold text-zinc-100">
-                        {summary.best.metadata?.name ?? summary.best.fullName}
-                      </div>
-                      <div className={`mt-0.5 font-mono text-xs ${bestMeta}`}>
-                        {summary.best.health?.globalScore}/100 · {summary.best.health?.diagnosis.label}
-                      </div>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => openRepo(summary.worst.fullName)}
-                      className={`rounded-2xl border p-4 text-left transition-colors ${worstBox}`}
-                    >
-                      <div className={`flex items-center gap-1.5 text-xs ${worstLabel}`}>
-                        <AlertTriangle className="h-3.5 w-3.5" />
-                        <span>Requiere más atención</span>
-                      </div>
-                      <div className="mt-2 truncate font-mono text-sm font-semibold text-zinc-100">
-                        {summary.worst.metadata?.name ?? summary.worst.fullName}
-                      </div>
-                      <div className={`mt-0.5 font-mono text-xs ${worstMeta}`}>
-                        {summary.worst.health?.globalScore}/100 · {summary.worst.health?.diagnosis.label}
-                      </div>
-                    </button>
-                  </>
-                );
-              })()}
-
-              <div className="rounded-2xl border border-zinc-800/80 bg-[#111114] p-4">
-                <div className="flex items-center gap-1.5 text-xs text-zinc-400">
-                  <GitPullRequest className="h-3.5 w-3.5 text-purple-400" />
-                  <span>PRs abiertos combinados</span>
-                </div>
-                <div className="mt-2 font-mono text-xl font-bold tabular-nums text-zinc-100">
-                  {formatCompactNumber(summary.totalPrs)}
-                </div>
-                <div className="mt-0.5 text-[11px] text-zinc-500">
-                  En los repositorios analizados
-                </div>
-              </div>
-            </section>
-          )}
+          {summary && <PortfolioSummary summary={summary} onOpen={item => openRepo(item.fullName)} />}
 
           {hasResults && <PortfolioChanges items={analyzedList} onSelect={openRepo} />}
 

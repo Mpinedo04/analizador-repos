@@ -362,13 +362,13 @@ export function DeveloperAttentionPanel({
           : 'border-indigo-500/25 bg-indigo-500/[0.06] text-indigo-200';
 
   return (
-    <section className="rounded-2xl border border-zinc-800/90 bg-[#111114] p-5 sm:p-6">
+    <section className="rp-panel sm:p-6">
       {/* Header */}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
         <div>
           <div className="flex items-center gap-2">
-            <Compass className="h-4 w-4 text-indigo-400" />
-            <h2 className="text-sm font-semibold text-zinc-100 sm:text-base">
+            <Compass className="h-5 w-5 text-indigo-300" />
+            <h2 className="rp-report-title">
               Radar de Atención del Equipo
             </h2>
             <InfoTooltip

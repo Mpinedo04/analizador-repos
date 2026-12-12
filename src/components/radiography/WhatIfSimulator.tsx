@@ -182,7 +182,7 @@ export function WhatIfSimulator({
   return (
     <section
       ref={sectionRef}
-      className="rounded-2xl border border-zinc-800/80 bg-[#111114] transition-colors"
+      className="rp-panel !p-0 transition-colors"
     >
       <button
         type="button"
@@ -195,7 +195,7 @@ export function WhatIfSimulator({
             <SlidersHorizontal className="h-4 w-4" />
           </div>
           <div>
-            <h2 className="text-sm font-semibold text-zinc-100">
+            <h2 className="rp-report-title">
               Simulador &ldquo;What-If&rdquo;
             </h2>
             <p className="text-xs text-zinc-500">

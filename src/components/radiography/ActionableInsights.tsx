@@ -142,17 +142,17 @@ export function ActionableInsights({
     metrics.busFactor.top2Pct > 70 && metrics.busFactor.totalSampled >= 5;
 
   return (
-    <section className="grid grid-cols-1 gap-3 lg:grid-cols-[1.3fr_1fr_1fr]">
+    <section className="rp-insights grid grid-cols-1 gap-3 lg:grid-cols-[1.3fr_1fr_1fr]">
       {/* 1. Strength */}
       <div
         className={`rounded-2xl border p-4 ${
           strengthIsHealthy
-            ? 'border-transparent bg-emerald-500/[0.04]'
+            ? 'rp-strength'
             : 'border-zinc-800/90 bg-[#111114]'
         }`}
       >
         <div
-          className={`flex items-center gap-1.5 text-xs font-semibold ${
+          className={`rp-tip-title flex items-center font-semibold ${
             strengthIsHealthy
               ? 'text-emerald-300'
               : strengthIsCritical
@@ -193,16 +193,16 @@ export function ActionableInsights({
       </div>
 
       {/* 2. Top Bottleneck + 1-click What-If */}
-      <div className="order-first flex flex-col justify-between rounded-2xl border border-amber-500/20 bg-amber-500/[0.04] p-4">
+      <div className="rp-friction order-first flex flex-col justify-between rounded-2xl p-4">
         <div>
-          <div className="flex items-center gap-1.5 text-xs font-semibold text-amber-300">
+          <div className="rp-tip-title flex items-center font-semibold text-amber-300">
             <AlertTriangle className="h-3.5 w-3.5" />
             <span>Principal freno</span>
           </div>
           <p className="mt-1.5 text-xs leading-relaxed text-zinc-300">
             {topBottleneck.lostPoints < 2 ? (
               <>
-                Sin cuellos de botella relevantes: todos los pilares rinden cerca de su máximo.
+                Todos los pilares rinden cerca de su máximo.
               </>
             ) : (
               <>
@@ -218,7 +218,7 @@ export function ActionableInsights({
                 {potentialGain > 0 && (
                   <>
                     {' '}
-                    Aplicando <em>{topBottleneck.actionLabel.toLowerCase()}</em> subiría{' '}
+                    Al <em>{topBottleneck.actionLabel.toLowerCase()}</em> ganarías{' '}
                     <span className="font-mono font-semibold text-emerald-300">
                       +{potentialGain} pts
                     </span>
@@ -250,7 +250,7 @@ export function ActionableInsights({
 
       {/* 3. Quick Context */}
       <div className="rounded-2xl bg-[#111114] p-4">
-        <div className="flex items-center gap-1.5 text-xs font-semibold text-indigo-300">
+        <div className="rp-tip-title flex items-center font-semibold text-indigo-300">
           <Lightbulb className="h-3.5 w-3.5" />
           <span>Contexto clave</span>
         </div>

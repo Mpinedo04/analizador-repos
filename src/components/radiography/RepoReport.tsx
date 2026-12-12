@@ -1,4 +1,6 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { ChartNoAxesCombined, Columns3, LayoutDashboard, SlidersHorizontal } from 'lucide-react';
+import { usePanelVisible } from '../ModePanel';
 import { flushSync } from 'react-dom';
 import type { RepoAnalysis, WhatIfPresetRequest } from '../../types/github';
 import { RepoChanges } from '../Changes';
@@ -34,34 +36,67 @@ export function RepoReport({
   const timeline = useRef<HTMLDivElement>(null);
   const simulator = useRef<HTMLDivElement>(null);
   const { metadata, health, metrics, loadingPhase } = analysis;
-  if (!metadata) return null;
   const loading = loadingPhase === 'metrics';
   const complete = loadingPhase === 'complete';
+  const visible = usePanelVisible();
+  const nav = useRef<HTMLElement>(null);
+  const [active, setActive] = useState(0);
+
+  useEffect(() => {
+    if (!visible || !complete) return;
+    const update = () => {
+      const threshold = (nav.current?.getBoundingClientRect().bottom ?? 0) + 32;
+      const atEnd =
+        window.scrollY + window.innerHeight >= document.documentElement.scrollHeight - 2;
+      const reached = (ref: typeof summary) =>
+        (ref.current?.getBoundingClientRect().top ?? Infinity) <= threshold;
+      setActive(
+        reached(simulator) || (atEnd && expanded)
+          ? 3
+          : reached(timeline) || atEnd
+            ? 2
+            : reached(pillars)
+              ? 1
+              : 0
+      );
+    };
+    update();
+    window.addEventListener('scroll', update, { passive: true });
+    window.addEventListener('resize', update);
+    return () => {
+      window.removeEventListener('scroll', update);
+      window.removeEventListener('resize', update);
+    };
+  }, [visible, complete, expanded]);
+
+  if (!metadata) return null;
   const sections = [
-    ['Resumen', summary],
-    ['Pilares', pillars],
-    ['Evolución', timeline],
-    ['Simulador', simulator],
+    ['Resumen', summary, LayoutDashboard],
+    ['Pilares', pillars, Columns3],
+    ['Evolución', timeline, ChartNoAxesCombined],
+    ['Simulador', simulator, SlidersHorizontal],
   ] as const;
 
   return (
     <div className="space-y-4">
       {complete && (
         <nav
-          className="sticky top-[57px] z-20 flex items-center justify-between border-b border-zinc-800 bg-[#09090b] py-2 sm:top-[104px] sm:justify-start sm:gap-3 lg:top-[64px]"
+          ref={nav}
+          className="rp-section-nav sticky z-20"
           aria-label="Secciones de la radiografía"
         >
-          {sections.map(([label, ref]) => (
+          {sections.map(([label, ref, Icon], index) => (
             <button
               type="button"
               key={label}
-              className="rounded-lg px-1 py-1.5 text-xs font-medium text-zinc-300 hover:bg-indigo-400/10 hover:text-indigo-200 sm:px-3 sm:text-sm"
+              aria-current={index === active ? 'location' : undefined}
               onClick={() => {
                 if (ref === simulator) flushSync(() => setExpanded(true));
                 ref.current?.focus({ preventScroll: true });
                 ref.current?.scrollIntoView({ block: 'start' });
               }}
             >
+              <Icon size={16} />
               {label}
             </button>
           ))}

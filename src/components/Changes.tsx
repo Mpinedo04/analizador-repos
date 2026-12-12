@@ -187,7 +187,7 @@ export function PortfolioChanges({
             key={item.fullName}
             onClick={() => onSelect(item.fullName)}
             title={`Desde el ${date(prior.at)} · Ver cambios de ${item.fullName}`}
-            className="flex max-w-full items-center gap-2 rounded-lg bg-zinc-900 p-1.5 pl-3 text-xs hover:bg-zinc-800"
+            className="rp-mover flex max-w-full items-center gap-2 rounded-lg border border-[#302f40] bg-[#171722] p-1.5 pl-3 text-xs hover:border-indigo-400/60 hover:bg-[#222235]"
           >
             <span className="truncate">{item.metadata?.name}</span>
             <span className="whitespace-nowrap font-mono text-zinc-400">
@@ -219,7 +219,7 @@ export function BotChanges({
   const change = getBotChange(report, range);
   const partial = report.truncated || report.samplingStrategy === 'recent_only';
   return (
-    <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-zinc-300">
+    <div className="rp-bot-changes flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-zinc-300">
       <span className="inline-flex items-center gap-2 font-semibold text-indigo-200">
         <History className="h-4 w-4" /> Cambios del bot
       </span>

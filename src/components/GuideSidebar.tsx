@@ -133,7 +133,7 @@ export function GuideSidebar({
 
       <aside
         aria-label="Guía rápida de RepoPulse"
-        className="fixed bottom-0 right-0 top-0 z-50 flex w-[90vw] max-w-[350px] flex-col border-l border-zinc-800/90 bg-[#0d0d10]/95 backdrop-blur-md lg:sticky lg:top-[63px] lg:z-30 lg:h-[calc(100vh-63px)] lg:w-[330px] lg:max-w-none lg:shrink-0 xl:w-[356px]"
+        className="fixed bottom-0 right-0 top-0 z-50 flex w-[90vw] max-w-[350px] flex-col border-l border-zinc-800/90 bg-[#0d0d10]/95 backdrop-blur-md lg:sticky lg:top-[var(--nav-height)] lg:z-30 lg:h-[calc(100vh-var(--nav-height))] lg:w-[330px] lg:max-w-none lg:shrink-0 xl:w-[356px]"
       >
         {/* Header */}
         <div className="flex items-center justify-between border-b border-zinc-800/80 px-4 py-3">

@@ -30,11 +30,11 @@ export function WatchlistBar({
   };
 
   return (
-    <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-zinc-800/80 bg-[#111114] px-4 py-3">
+    <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-zinc-800/80 bg-surface px-4 py-3">
       <div className="flex flex-wrap items-center gap-2">
         <span className="inline-flex items-center gap-1.5 text-xs font-medium text-zinc-400">
           <Bookmark className="h-3.5 w-3.5 text-indigo-400" />
-          Listas guardadas:
+          Listas guardadas
         </span>
 
         {watchlists.length === 0 ? (

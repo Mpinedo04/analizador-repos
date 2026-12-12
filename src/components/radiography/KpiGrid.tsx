@@ -23,7 +23,7 @@ export function KpiGrid({ metrics, health, loading }: KpiGridProps) {
         {Array.from({ length: 4 }).map((_, idx) => (
           <div
             key={idx}
-            className="rounded-2xl border border-zinc-800/80 bg-[#111114] p-3 sm:p-4"
+            className="rp-panel min-w-0 overflow-hidden p-3 sm:p-4"
           >
             <div className="h-3.5 w-28 animate-pulse rounded bg-zinc-800" />
             <div className="mt-3 h-7 w-20 animate-pulse rounded bg-zinc-800" />
@@ -86,7 +86,7 @@ export function KpiGrid({ metrics, health, loading }: KpiGridProps) {
         return (
           <div
             key={kpi.label}
-            className="rounded-2xl border border-zinc-800/80 bg-[#111114] p-3 sm:p-4 transition-colors hover:border-zinc-700/80"
+            className="rp-panel min-w-0 overflow-hidden p-3 sm:p-4 transition-colors hover:border-zinc-700/80"
           >
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-1.5 text-xs font-medium text-zinc-400">
@@ -96,7 +96,7 @@ export function KpiGrid({ metrics, health, loading }: KpiGridProps) {
               <InfoTooltip text={kpi.tooltip} align="right" />
             </div>
 
-            <div className={`mt-2.5 font-mono text-2xl font-bold tabular-nums ${kpi.tone}`}>
+            <div className={`mt-2.5 font-mono text-2xl sm:text-[28px] tracking-tight font-bold tabular-nums ${kpi.tone}`}>
               {kpi.value}
             </div>
 

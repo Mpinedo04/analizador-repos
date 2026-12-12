@@ -22,8 +22,8 @@ export function FlowAndRiskPanel({ metrics, health, loading }: FlowAndRiskPanelP
   if (loading || !metrics || !health) {
     return (
       <section className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-        <div className="h-72 animate-pulse rounded-2xl border border-zinc-800/80 bg-[#111114] p-5" />
-        <div className="h-72 animate-pulse rounded-2xl border border-zinc-800/80 bg-[#111114] p-5" />
+        <div className="h-72 animate-pulse rp-panel sm:p-5" />
+        <div className="h-72 animate-pulse rp-panel sm:p-5" />
       </section>
     );
   }
@@ -67,11 +67,11 @@ export function FlowAndRiskPanel({ metrics, health, loading }: FlowAndRiskPanelP
   return (
     <section className="grid grid-cols-1 gap-4 lg:grid-cols-2">
       {/* Left: 30-day Flow Chart */}
-      <div className="flex flex-col justify-between rounded-2xl border border-zinc-800/80 bg-[#111114] p-5">
+      <div className="flex flex-col justify-between rp-panel sm:p-5">
         <div className="flex items-start justify-between gap-2">
           <div>
             <div className="flex items-center gap-1.5">
-              <h2 className="text-sm font-semibold text-zinc-100">
+              <h2 className="rp-report-title">
                 Flujo de entradas vs. salidas (30d)
               </h2>
               <InfoTooltip text="Compara issues y PRs creados frente a los cerrados en los últimos 30 días. Si las salidas superan o igualan las entradas, la cola no crece." />
@@ -136,13 +136,13 @@ export function FlowAndRiskPanel({ metrics, health, loading }: FlowAndRiskPanelP
       </div>
 
       {/* Right: Stale Queue + Bus Factor */}
-      <div className="flex flex-col gap-4 rounded-2xl border border-zinc-800/80 bg-[#111114] p-5">
+      <div className="flex flex-col gap-4 rp-panel sm:p-5">
         {/* Stale queue */}
         <div>
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-1.5">
               <Hourglass className="h-3.5 w-3.5 text-zinc-400" />
-              <h2 className="text-sm font-semibold text-zinc-100">
+              <h2 className="rp-report-title">
                 Cola estancada (+60 días sin actividad)
               </h2>
               <InfoTooltip

@@ -15,7 +15,7 @@ import {
 import { useState } from 'react';
 import type { RepoAnalysis } from '../../types/github';
 import { formatCompactNumber, formatRelativeDate } from '../../utils/format';
-import { getScoreTone } from '../../utils/healthScore';
+import { ScoreDial } from '../ScoreDial';
 
 interface VerdictHeaderProps {
   analysis: RepoAnalysis;
@@ -35,30 +35,12 @@ export function VerdictHeader({
   const [copied, setCopied] = useState(false);
 
   const score = health?.globalScore ?? 0;
-  const tone = health ? getScoreTone(score) : 'amber';
-
-  const strokeColor =
-    tone === 'emerald' ? '#10b981' : tone === 'amber' ? '#f59e0b' : '#f43f5e';
-
-  const glowClass =
-    tone === 'emerald'
-      ? 'shadow-glow-emerald'
-      : tone === 'amber'
-        ? 'shadow-glow-amber'
-        : 'shadow-glow-rose';
-
   const badgeStyle =
     health?.diagnosis.severity === 'healthy'
       ? 'border-emerald-500/30 bg-emerald-500/15 text-emerald-300'
       : health?.diagnosis.severity === 'warning'
         ? 'border-amber-500/30 bg-amber-500/15 text-amber-300'
         : 'border-rose-500/30 bg-rose-500/15 text-rose-300';
-
-  const size = 124;
-  const strokeWidth = 9;
-  const radius = (size - strokeWidth) / 2;
-  const circumference = 2 * Math.PI * radius;
-  const dashOffset = circumference - (score / 100) * circumference;
 
   if (!metadata) return null;
 
@@ -82,11 +64,11 @@ export function VerdictHeader({
   };
 
   return (
-    <section className="rounded-2xl border border-zinc-800/90 bg-[#111114] p-5 sm:p-6">
+    <section className="rp-verdict rp-panel">
       <div className="relative flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
         {/* Left: Repo Info + Diagnosis */}
         <div className="min-w-0 flex-1 space-y-3">
-          <div className="flex min-h-[76px] items-center gap-3 pr-20 md:min-h-0 md:pr-0">
+          <div className="flex min-h-[82px] items-center gap-3 pr-[94px] md:min-h-0 md:pr-0">
             <img
               src={metadata.avatarUrl}
               alt={metadata.owner}
@@ -98,7 +80,7 @@ export function VerdictHeader({
                   href={metadata.htmlUrl}
                   target="_blank"
                   rel="noreferrer"
-                  className="inline-flex max-w-full flex-wrap items-center gap-x-1.5 break-all text-base sm:text-lg font-semibold tracking-tight text-zinc-100 hover:text-indigo-300"
+                  className="inline-flex max-w-full flex-wrap items-center gap-x-1.5 break-all text-lg sm:text-2xl font-semibold tracking-tight text-zinc-100 hover:text-indigo-300"
                 >
                   <span className="font-normal text-zinc-400">{metadata.owner}/</span>
                   <span>{metadata.name}</span>
@@ -148,7 +130,7 @@ export function VerdictHeader({
                 >
                   {health.diagnosis.label}
                 </span>
-                <span className="text-xs text-zinc-500">Diagnóstico automático</span>
+                <span className="text-xs text-zinc-400">Diagnóstico automático</span>
               </div>
               <p className="mt-1.5 text-sm text-zinc-200">{health.diagnosis.description}</p>
               {health.diagnosis.isStructuralOverride && (
@@ -269,55 +251,9 @@ export function VerdictHeader({
           )}
         </div>
 
-        {/* Right: Circular Health Score Gauge */}
-        <div className="absolute right-0 top-0 flex origin-top-right scale-[0.58] shrink-0 flex-col items-center justify-center md:static md:scale-100 md:border-l md:border-zinc-800/80 md:pl-7">
-          <div
-            className={`relative flex items-center justify-center rounded-full ${
-              health ? glowClass : ''
-            }`}
-          >
-            <svg width={size} height={size} className="-rotate-90">
-              <circle
-                cx={size / 2}
-                cy={size / 2}
-                r={radius}
-                fill="none"
-                stroke="#27272a"
-                strokeWidth={strokeWidth}
-              />
-              {health && (
-                <circle
-                  cx={size / 2}
-                  cy={size / 2}
-                  r={radius}
-                  fill="none"
-                  stroke={strokeColor}
-                  strokeWidth={strokeWidth}
-                  strokeLinecap="round"
-                  strokeDasharray={circumference}
-                  strokeDashoffset={dashOffset}
-                  className="transition-all duration-700 ease-out"
-                />
-              )}
-            </svg>
-            <div className="absolute inset-0 flex flex-col items-center justify-center">
-              {isMetricsLoading ? (
-                <div className="h-8 w-12 animate-pulse rounded bg-zinc-800" />
-              ) : (
-                <>
-                  <span className="font-mono text-3xl font-bold tracking-tight tabular-nums text-zinc-100">
-                    {score}
-                  </span>
-                  <span className="text-[10px] font-medium uppercase tracking-wider text-zinc-500">
-                    / 100
-                  </span>
-                </>
-              )}
-            </div>
-          </div>
-          <span className="mt-2 hidden text-xs font-medium text-zinc-400 md:block">
-            Índice de Salud
-          </span>
+        <div className="rp-health">
+          <ScoreDial score={score} loading={isMetricsLoading} />
+          <span className="hidden text-sm font-medium text-zinc-300 md:block">Índice de salud</span>
         </div>
       </div>
     </section>

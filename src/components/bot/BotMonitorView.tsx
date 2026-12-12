@@ -1,3 +1,4 @@
+import { DemoSpotlight } from '../DemoSpotlight';
 import {
   Activity,
   AlertTriangle,
@@ -22,7 +23,6 @@ import {
   Route,
   Search,
   ShieldCheck,
-  Sparkles,
   Zap,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -63,10 +63,10 @@ import {
 import { formatCompactNumber, formatRelativeDate } from '../../utils/format';
 import { BotChanges } from '../Changes';
 import { ModePanel } from '../ModePanel';
+import { InfoTooltip } from '../Tooltip';
 import { QueryPanel } from '../QueryPanel';
 import { recordBot } from '../../services/snapshots';
 import { RateLimitBanner } from '../RateLimitBanner';
-import { InfoTooltip } from '../Tooltip';
 import { BotBacklogSanitation } from './BotBacklogSanitation';
 import { BotRepoPicker } from './BotRepoPicker';
 import { BotRouteMap } from './BotRouteMap';
@@ -937,61 +937,36 @@ export function BotMonitorView({
 
   return (
     <div className="space-y-4">
-      <QueryPanel title="Monitor Bot" editRequest={shortcutId} editLabel="Bot, repos y fechas" result={reportSig || null}>
-        <section className="rounded-2xl border border-zinc-800/90 bg-[#111114] p-5 sm:p-6">
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-            <div>
-              <div className="flex items-center gap-2">
-                <div className="flex h-7 w-7 items-center justify-center rounded-lg border border-indigo-500/35 bg-indigo-500/15 text-indigo-300">
-                  <Bot className="h-4 w-4" />
-                </div>
-                <h1 className="text-lg font-semibold tracking-tight text-zinc-100 sm:text-xl">
-                  Monitor de Bot &amp; Agente GitHub
-                </h1>
-                <InfoTooltip
-                  text="Rastrea en tiempo real a qué repositorios salta un bot (como AutoCraft de storytold), qué Pull Requests abre/mergea, qué issues soluciona y en qué está trabajando en cualquier rango personalizado de fechas y horas."
-                  align="left"
-                />
-              </div>
-              <p className="mt-1 text-xs text-zinc-400 sm:text-sm">
-                Sigue la ruta de <span className="font-mono text-zinc-200">autocraft-bot[bot]</span>{' '}
-                (o cualquier bot/desarrollador) por toda la familia{' '}
-                <span className="font-mono text-zinc-200">storytold</span> en el rango exacto que elijas.
-              </p>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={handleQuickAutoCraftLive}
-                disabled={loading}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/35 bg-emerald-500/10 px-3 py-1.5 text-xs font-medium text-emerald-300 transition-colors hover:bg-emerald-500/20 disabled:opacity-50"
-              >
-                <Radar className="h-3.5 w-3.5" />
-                AutoCraft en vivo (storytold)
-              </button>
-
-              <button
-                type="button"
-                onClick={handleQuickDemo}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-800 bg-zinc-900/80 px-3 py-1.5 text-xs font-medium text-zinc-200 transition-colors hover:border-indigo-500/40 hover:text-indigo-300"
-              >
-                <Sparkles className="h-3.5 w-3.5 text-indigo-400" />
-                Probar Demo AutoCraft
-              </button>
-            </div>
-          </div>
-
+      <QueryPanel
+        mode="bot"
+        title="Monitor Bot"
+        demoLabel="Probar Demo AutoCraft"
+        onDemo={handleQuickDemo}
+        actions={
+          <button
+            type="button"
+            onClick={handleQuickAutoCraftLive}
+            disabled={loading}
+            className="inline-flex items-center gap-2 text-sm font-medium text-emerald-300 hover:text-emerald-200"
+          >
+            <Radar size={17} /> AutoCraft en vivo (storytold)
+          </button>
+        }
+        editRequest={shortcutId}
+        editLabel="Bot, repos y fechas"
+        result={reportSig || null}
+      >
+        <section className="rp-panel rp-fields">
           {/* Form: Target Bot + Org/Repo Scope + Custom Date/Time Window */}
-          <form onSubmit={handleSubmit} className="mt-5 space-y-3.5">
+          <form onSubmit={handleSubmit} className="space-y-4">
             <div className="grid grid-cols-1 gap-3 md:grid-cols-12">
               <div className="md:col-span-5">
-                <label
-                  htmlFor="bot-handle-input"
-                  className="mb-1 block text-[11px] font-medium text-zinc-400"
-                >
-                  Bot / App / Usuario de GitHub
-                </label>
+                <div className="flex items-center gap-1">
+                  <label htmlFor="bot-handle-input">Bot, app o usuario de GitHub</label>
+                  <span className="relative -top-1 inline-flex h-5 items-center">
+                    <InfoTooltip text="Consulta la ruta entre proyectos, los PRs creados y fusionados, los issues resueltos y el trabajo en curso durante el periodo elegido." align="left" />
+                  </span>
+                </div>
                 <div className="relative">
                   <Bot className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-500" />
                   <input
@@ -1010,7 +985,7 @@ export function BotMonitorView({
                   htmlFor="bot-scope-input"
                   className="mb-1 block text-[11px] font-medium text-zinc-400"
                 >
-                  Organización o repo <span className="text-zinc-500">(vacío = todo GitHub)</span>
+                  Organización o repositorio <span className="text-zinc-500">(opcional)</span>
                 </label>
                 <div className="relative">
                   <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-500" />
@@ -1190,6 +1165,14 @@ export function BotMonitorView({
               )}
             </div>
 
+            {!hasToken && (
+              <p className="text-xs text-zinc-400">
+                <button type="button" className="text-indigo-300 hover:underline" onClick={onOpenTokenModal}>
+                  Conecta tu token de GitHub
+                </button>{' '}
+                para ver el saneamiento de la cola y los cambios de código en vivo.
+              </p>
+            )}
             {validationError && (
               <p className="flex items-center gap-1.5 text-xs text-rose-400">
                 <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
@@ -1212,54 +1195,7 @@ export function BotMonitorView({
         />
       )}
 
-      {/* Initial Empty State */}
-      {!report && !loading && !error && (
-        <section className="rounded-2xl border border-dashed border-zinc-800 bg-[#111114]/70 px-6 py-12 text-center">
-          <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl border border-indigo-500/30 bg-indigo-500/10 text-indigo-400">
-            <Route className="h-6 w-6" />
-          </div>
-          <h2 className="mt-4 text-base font-semibold text-zinc-100">
-            Listo para rastrear a {botInput || 'autocraft-bot[bot]'}
-          </h2>
-          <p className="mx-auto mt-1.5 max-w-lg text-xs leading-relaxed text-zinc-400 sm:text-sm">
-            Pulsa <strong className="text-zinc-200">Monitorizar</strong> para consultar en directo a
-            qué repositorios de <span className="font-mono text-zinc-200">{scopeInput || 'GitHub'}</span>{' '}
-            está saltando el bot, cuántos PRs ha creado/mergeado y qué issues ha resuelto — o abre el{' '}
-            <strong className="text-indigo-300">Demo AutoCraft</strong> al instante.
-          </p>
-          <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
-            <button
-              type="button"
-              onClick={handleQuickAutoCraftLive}
-              className="inline-flex items-center gap-2 rounded-xl bg-indigo-500 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-400"
-            >
-              <Radar className="h-4 w-4" />
-              Monitorizar AutoCraft en vivo
-            </button>
-            <button
-              type="button"
-              onClick={handleQuickDemo}
-              className="inline-flex items-center gap-2 rounded-xl border border-zinc-800 bg-zinc-900 px-4 py-2 text-xs font-medium text-zinc-200 hover:border-indigo-500/40 hover:text-indigo-200"
-            >
-              <Sparkles className="h-4 w-4 text-indigo-400" />
-              Ver Demo interactivo (storytold)
-            </button>
-          </div>
-          {!hasToken && (
-            <p className="mt-4 text-[11px] text-zinc-500">
-              Consejo: con un{' '}
-              <button
-                type="button"
-                onClick={onOpenTokenModal}
-                className="text-indigo-400 underline underline-offset-2 hover:text-indigo-300"
-              >
-                GitHub Token
-              </button>{' '}
-              usamos GraphQL (1–2 pts) para capturar también triage, líneas +/- y los issues enlazados exactos.
-            </p>
-          )}
-        </section>
-      )}
+      {!report && !loading && !error && <DemoSpotlight mode="bot" onOpen={handleQuickDemo} />}
 
       {/* Loading Skeleton */}
       {loading && !report && (
@@ -1279,7 +1215,7 @@ export function BotMonitorView({
       {report && displayTotals && (
         <>
           {/* Source Metadata & Refresh Strip */}
-          <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-zinc-800/80 bg-[#111114] px-4 py-2.5 text-xs">
+          <div className="rp-bot-source flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-zinc-800/80 bg-surface px-4 py-3.5 text-xs">
             <div className="flex flex-wrap items-center gap-2">
               <span className="inline-flex items-center gap-1.5 font-mono font-semibold text-zinc-100">
                 <Bot className="h-3.5 w-3.5 text-indigo-400" />
@@ -1362,7 +1298,7 @@ export function BotMonitorView({
 
           {/* 4 Visual Lens Tabs (Saneamiento del Backlog featured first) */}
           <div
-            className={'grid grid-cols-2 gap-1.5 text-xs md:flex md:flex-wrap'}
+            className="rp-bot-tabs grid grid-cols-2 gap-1.5 text-xs lg:grid-cols-4"
           >
             <button
               type="button"
@@ -1419,12 +1355,12 @@ export function BotMonitorView({
           </div>
 
           <BotChanges report={report} range={reportRange} filtered={hiddenRepoCount > 0} />
-          <details className="rounded-xl bg-zinc-900/80 px-4 py-3">
-            <summary className="text-sm font-medium text-indigo-200">
-              Actividad directa del bot
-              <span className="ml-2 text-xs font-normal text-zinc-300">
-                {displayTotals.prsCreated} PRs creados · {displayTotals.prsMerged} fusionados · {visibleActiveOpenPrs.length} en curso
-              </span>
+          <details className="rp-direct rp-panel">
+            <summary>
+              <span className="inline-flex items-center gap-2 font-semibold"><Activity size={17} className="text-emerald-300"/>Actividad directa del bot</span>
+              <span><GitPullRequest size={16}/><strong>{displayTotals.prsCreated}</strong> PRs creados</span>
+              <span><GitMerge size={16}/><strong>{displayTotals.prsMerged}</strong> fusionados</span>
+              <span><Clock size={16}/><strong>{visibleActiveOpenPrs.length}</strong> en curso</span>
             </summary>
             <div className="mt-3 space-y-3">
               {/* 6 KPI Summary Cards (direct bot activity, includes merge train) */}

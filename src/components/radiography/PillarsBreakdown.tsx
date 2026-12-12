@@ -22,7 +22,7 @@ export function PillarsBreakdown({ health, metadata, loading }: PillarsBreakdown
 
   if (loading || !health) {
     return (
-      <section className="rounded-2xl border border-zinc-800/80 bg-[#111114] p-5">
+      <section className="rp-panel sm:p-5">
         <div className="h-4 w-52 animate-pulse rounded bg-zinc-800" />
         <div className="mt-5 space-y-4">
           {Array.from({ length: 5 }).map((_, i) => (
@@ -112,10 +112,10 @@ export function PillarsBreakdown({ health, metadata, loading }: PillarsBreakdown
   ];
 
   return (
-    <section className="rounded-2xl border border-zinc-800/80 bg-[#111114] p-5">
+    <section className="rp-panel sm:p-5">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h2 className="text-sm font-semibold text-zinc-100">
+          <h2 className="rp-report-title">
             Desglose de los 5 pilares
           </h2>
           <p className="text-xs text-zinc-500">
@@ -180,7 +180,7 @@ export function PillarsBreakdown({ health, metadata, loading }: PillarsBreakdown
             <div key={item.name} className="space-y-1.5">
               <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                 <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="font-medium text-zinc-200">{item.name}</span>
+                  <span className="font-medium text-zinc-200 sm:text-sm">{item.name}</span>
                   <span className="rounded bg-zinc-800/90 px-1.5 py-0.5 font-mono text-[10px] text-zinc-400">
                     {item.weightLabel}
                   </span>

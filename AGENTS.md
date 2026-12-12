@@ -20,7 +20,7 @@
 | File | Responsibility |
 | :--- | :--- |
 | `src/App.tsx` | Root state & 4-mode switcher (`radiography` \| `profile` \| `comparator` \| `bot`), repo loading, demo loaders, Token modal & Guide sidebar state. |
-| `src/index.css` | Local Inter and JetBrains Mono fonts, shared controls, keyboard focus, mobile navigation, reduced motion and range slider styles. |
+| `src/index.css` | Local Inter and JetBrains Mono fonts, responsive report styles, shared controls, keyboard focus, mobile navigation, reduced motion and range slider styles. |
 | `src/types/github.ts` | All domain types (`RepoAnalysis`, `HealthPillars`, `HealthDerivedMetrics`, `HealthScoreResult`, `PortfolioAttentionTimeline`, `PortfolioMotionBundle`, `PortfolioDevelopersBundle`, `BotMonitorReport`, `BotActivityEvent`, `BotBacklogSanitationReport`, `SanitationTimeBucket`, `SanitationRepoEntry`, `TimeRangeKey`, `MotionRangeKey`, `DeveloperRangeKey`, `BotRangePreset`). |
 | `src/data/demoData.ts` | Built-in offline demo repos & `storytold` Craft family (`getAllDemoAnalyses`, `getDemoRepoAnalysis`, `getDemoProfileBundle`). |
 
@@ -55,12 +55,15 @@
   - `TokenModal.tsx` — PAT input/clear modal (saved only in browser `localStorage`).
   - `RateLimitBanner.tsx` — Friendly rate-limit/auth error banner.
   - `ModePanel.tsx` — Keeps visited modes mounted and inactive panels inert. Use `usePanelVisible` to suspend animations and overlays in hidden panels. `App.tsx` saves scroll position per mode.
-  - `QueryPanel.tsx` — Collapsible query controls, with explicit reopening for profile-to-monitor shortcuts.
+  - `QueryPanel.tsx` — Mode headings, demo actions and collapsible query controls. The profile-to-monitor shortcut reopens the form.
+  - `PulseArt.tsx` — Decorative inline SVG per mode. The moving stroke respects reduced motion and pauses in inactive modes. `public/pulse.svg` is the brand mark and favicon.
+  - `DemoSpotlight.tsx` — Offline preview for each mode, populated from the existing demos.
+  - `ScoreDial.tsx` — Shared health gauge in previews, repo reports and portfolio summaries. `PortfolioSummary.tsx` presents the Profile and Comparator summaries, using the existing rankings from each view.
   - `Changes.tsx` — `ScoreChange`, `RepoChanges`, `PortfolioChanges` and `BotChanges` for the four modes.
   - `Tooltip.tsx` — `InfoTooltip` portal for hover, touch and keyboard focus. Escape dismisses it.
 - **Mode 1 — Radiografía (`src/components/radiography/`):**
   - `RadiographyView.tsx` — Single-repo query and offline example.
-  - `RepoReport.tsx` — Shared single-repo and profile detail report with sticky section navigation and controlled simulator.
+  - `RepoReport.tsx` — Shared single-repo and profile detail report with sticky section navigation, scroll highlighting and controlled simulator.
   - `VerdictHeader.tsx`, `ActionableInsights.tsx`, `KpiGrid.tsx`, `PillarsBreakdown.tsx` (with 40/70 dividers), `FlowAndRiskPanel.tsx`, `HealthHistoryChart.tsx` (`24h/3d/7d/30d/all` GraphQL/REST chart), `WhatIfSimulator.tsx` (interactive score simulator).
 - **Mode 2 — Usuario / Org & Radar de Atención del Equipo (`src/components/profile/`):**
   - `ProfileExplorerView.tsx` — Search any GitHub user/org, select repos, batch analyze, review movers and Radar, open full radiography and return with filters, focus and scroll preserved, plus shortcut to `Monitor Bot`.
