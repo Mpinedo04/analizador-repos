@@ -432,6 +432,7 @@ interface GitHubContributorItem {
 
 interface GitHubSearchIssuesResponse {
   total_count: number;
+  incomplete_results?: boolean;
 }
 
 async function fetchLatestRelease(
@@ -577,7 +578,7 @@ async function fetchBusFactor(
   };
 }
 
-async function searchIssuesCount(query: string, signal?: AbortSignal): Promise<number> {
+async function searchIssuesCount(query: string, signal?: AbortSignal, onPartial?: () => void): Promise<number> {
   const encoded = encodeURIComponent(query);
   const run = async () => {
     const data = await githubFetch<GitHubSearchIssuesResponse>(
@@ -585,6 +586,7 @@ async function searchIssuesCount(query: string, signal?: AbortSignal): Promise<n
       'search',
       signal
     );
+    if (data.incomplete_results || !Number.isFinite(data.total_count)) onPartial?.();
     return data.total_count ?? 0;
   };
 
@@ -617,7 +619,7 @@ export async function analyzeRepository(
     const cached = getCachedRepo(requestedName);
     if (cached) {
       let effectiveMetrics = cached.metrics;
-      let effectiveCachedAt = cached.cachedAt;
+      const effectiveCachedAt = cached.cachedAt;
 
       // Backfill mergedPrs30d if this repo was cached without merged PR count (e.g. Comparator scan without token)
       if (includeMergedPrs && cached.metrics.mergedPrs30d === null) {
@@ -628,7 +630,6 @@ export async function analyzeRepository(
             signal
           );
           effectiveMetrics = { ...cached.metrics, mergedPrs30d: mergedCount };
-          effectiveCachedAt = Date.now();
           setCachedRepo({
             fullName: cached.fullName,
             cachedAt: effectiveCachedAt,
@@ -743,19 +744,15 @@ export async function analyzeRepository(
   let closed30d = 0;
   let staleOpen60d = 0;
   let mergedPrs30d: number | null = null;
+  let partial = false;
 
   try {
-    openIssues = await searchIssuesCount(`${repoFilter} is:issue is:open`, signal);
-    openPrs = await searchIssuesCount(`${repoFilter} is:pr is:open`, signal);
-    created30d = await searchIssuesCount(`${repoFilter} created:>=${date30d}`, signal);
-    closed30d = await searchIssuesCount(
-      `${repoFilter} is:closed closed:>=${date30d}`,
-      signal
-    );
-    staleOpen60d = await searchIssuesCount(
-      `${repoFilter} is:open updated:<=${date60d}`,
-      signal
-    );
+    const count = (query: string) => searchIssuesCount(query, signal, () => { partial = true; });
+    openIssues = await count(`${repoFilter} is:issue is:open`);
+    openPrs = await count(`${repoFilter} is:pr is:open`);
+    created30d = await count(`${repoFilter} created:>=${date30d}`);
+    closed30d = await count(`${repoFilter} is:closed closed:>=${date30d}`);
+    staleOpen60d = await count(`${repoFilter} is:open updated:<=${date60d}`);
 
     if (includeMergedPrs) {
       try {
@@ -770,6 +767,7 @@ export async function analyzeRepository(
     }
   } catch (err) {
     if (err instanceof GitHubApiError && err.status === 422) {
+      partial = true;
       // Reset counters so any partial counts fetched before 422 never double-count
       openIssues = 0;
       openPrs = 0;
@@ -845,6 +843,7 @@ export async function analyzeRepository(
   };
 
   const metrics: RepoActivityMetrics = {
+    partial,
     openIssues,
     openPrs,
     created30d,
@@ -1612,6 +1611,7 @@ export async function analyzeRepositoriesBatchGraphQL(
       let closed30d = 0;
       let staleOpen60d = 0;
       let mergedPrs30d = 0;
+      let partial = false;
 
       if (wasRedirected) {
         // Repo was renamed/transferred: re-run the 6 search counts with its canonical nameWithOwner
@@ -1673,8 +1673,11 @@ export async function analyzeRepositoriesBatchGraphQL(
         onRepoComplete?.(errAnalysis);
         continue;
       } else {
-        const countOf = (key: string) =>
-          Number((data[key] as { issueCount?: number } | undefined)?.issueCount ?? 0);
+        const countOf = (key: string) => {
+          const value = (data[key] as { issueCount?: number } | undefined)?.issueCount;
+          if (!Number.isFinite(value)) partial = true;
+          return Number(value ?? 0);
+        };
         openIssues = countOf(`r${idx}_oi`);
         openPrs = countOf(`r${idx}_op`);
         created30d = countOf(`r${idx}_c30`);
@@ -1716,6 +1719,7 @@ export async function analyzeRepositoriesBatchGraphQL(
         repoNode.defaultBranchRef?.target?.history?.nodes ?? [];
 
       const metrics: RepoActivityMetrics = {
+        partial,
         openIssues,
         openPrs,
         created30d,
@@ -3105,7 +3109,7 @@ export async function fetchBotActivityReport(options: {
 
   if (!options.forceRefresh) {
     const cached = getCachedBotReport(cacheKey);
-    if (cached) return cached;
+    if (cached) return { ...cached, fromCache: true };
   }
 
   // ==================== FAST PATH: GITHUB GRAPHQL ====================
@@ -4370,10 +4374,8 @@ export async function fetchBotActivityReport(options: {
     const reposVisited = new Set(events.map((e) => e.repoFullName.toLowerCase())).size;
     const prsCreatedInEvs = events.filter((e) => e.kind === 'pr_created');
 
-    const restTruncated =
-      prsCreatedResp.total_count > prsCreatedResp.items.length ||
-      prsMergedResp.total_count > prsMergedResp.items.length ||
-      issuesClosedResp.total_count > issuesClosedResp.items.length;
+    const restTruncated = [prsCreatedResp, prsMergedResp, issuesCreatedResp, issuesClosedResp]
+      .some(result => result.incomplete_results || result.total_count > result.items.length);
 
     const report: BotMonitorReport = {
       botHandle: parsedBot.displayHandle,

@@ -19,6 +19,8 @@ interface WhatIfSimulatorProps {
   metadata: RepoMetadata | null;
   metrics: RepoActivityMetrics | null;
   health: HealthScoreResult | null;
+  expanded: boolean;
+  onToggle: () => void;
   externalPreset?: WhatIfPresetRequest | null;
 }
 
@@ -27,9 +29,10 @@ export function WhatIfSimulator({
   metrics,
   health,
   externalPreset,
+  expanded,
+  onToggle,
 }: WhatIfSimulatorProps) {
   const sectionRef = useRef<HTMLElement | null>(null);
-  const [expanded, setExpanded] = useState(false);
   const [simPrs, setSimPrs] = useState(0);
   const [simIssues, setSimIssues] = useState(0);
   const [simAbsorption, setSimAbsorption] = useState(0);
@@ -50,7 +53,6 @@ export function WhatIfSimulator({
 
   useEffect(() => {
     if (!externalPreset) return;
-    setExpanded(true);
     setSimPrs(externalPreset.openPrs);
     setSimIssues(externalPreset.openIssues);
     setSimAbsorption(Math.round(externalPreset.absorptionRate30d));
@@ -58,9 +60,13 @@ export function WhatIfSimulator({
     setIsPristine(false);
     setActivePresetLabel(externalPreset.reason);
 
-    setTimeout(() => {
-      sectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    const timer = setTimeout(() => {
+      const section = sectionRef.current;
+      if (!section || section.closest('[inert]')) return;
+      const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      section.scrollIntoView({ behavior: reduced ? 'instant' : 'smooth', block: 'center' });
     }, 60);
+    return () => clearTimeout(timer);
   }, [externalPreset]);
 
   const simulated = useMemo(() => {
@@ -180,7 +186,8 @@ export function WhatIfSimulator({
     >
       <button
         type="button"
-        onClick={() => setExpanded((prev) => !prev)}
+        aria-expanded={expanded}
+        onClick={onToggle}
         className="flex w-full items-center justify-between gap-3 px-5 py-4 text-left hover:bg-zinc-900/40"
       >
         <div className="flex items-center gap-2.5">

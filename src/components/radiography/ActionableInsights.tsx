@@ -142,12 +142,12 @@ export function ActionableInsights({
     metrics.busFactor.top2Pct > 70 && metrics.busFactor.totalSampled >= 5;
 
   return (
-    <section className="grid grid-cols-1 gap-3.5 lg:grid-cols-3">
+    <section className="grid grid-cols-1 gap-3 lg:grid-cols-[1.3fr_1fr_1fr]">
       {/* 1. Strength */}
       <div
         className={`rounded-2xl border p-4 ${
           strengthIsHealthy
-            ? 'border-emerald-500/20 bg-emerald-500/[0.04]'
+            ? 'border-transparent bg-emerald-500/[0.04]'
             : 'border-zinc-800/90 bg-[#111114]'
         }`}
       >
@@ -193,11 +193,11 @@ export function ActionableInsights({
       </div>
 
       {/* 2. Top Bottleneck + 1-click What-If */}
-      <div className="flex flex-col justify-between rounded-2xl border border-amber-500/20 bg-amber-500/[0.04] p-4">
+      <div className="order-first flex flex-col justify-between rounded-2xl border border-amber-500/20 bg-amber-500/[0.04] p-4">
         <div>
           <div className="flex items-center gap-1.5 text-xs font-semibold text-amber-300">
             <AlertTriangle className="h-3.5 w-3.5" />
-            <span>Mayor freno de nota</span>
+            <span>Principal freno</span>
           </div>
           <p className="mt-1.5 text-xs leading-relaxed text-zinc-300">
             {topBottleneck.lostPoints < 2 ? (
@@ -212,7 +212,7 @@ export function ActionableInsights({
                 </span>
                 ) resta{' '}
                 <span className="font-mono font-semibold text-zinc-100">
-                  -{topBottleneck.lostPoints.toFixed(1)} pts
+                  {topBottleneck.lostPoints.toFixed(1)} pts
                 </span>{' '}
                 al total.
                 {potentialGain > 0 && (
@@ -239,17 +239,17 @@ export function ActionableInsights({
                 ...topBottleneck.preset,
               })
             }
-            className="mt-3 inline-flex w-fit items-center gap-1.5 rounded-lg border border-indigo-500/35 bg-indigo-500/15 px-2.5 py-1 text-[11px] font-medium text-indigo-200 transition-colors hover:bg-indigo-500/25"
+            className="mt-3 inline-flex w-fit items-center gap-1.5 rounded-lg border border-indigo-400/40 bg-indigo-600 px-3 py-2 text-xs font-semibold text-white transition-colors hover:bg-indigo-500"
           >
             <SlidersHorizontal className="h-3 w-3" />
-            Probar mejora en What-If
+            Simular mejora · +{potentialGain} pts
             <ArrowRight className="h-3 w-3" />
           </button>
         )}
       </div>
 
       {/* 3. Quick Context */}
-      <div className="rounded-2xl border border-zinc-800/90 bg-[#111114] p-4">
+      <div className="rounded-2xl bg-[#111114] p-4">
         <div className="flex items-center gap-1.5 text-xs font-semibold text-indigo-300">
           <Lightbulb className="h-3.5 w-3.5" />
           <span>Contexto clave</span>

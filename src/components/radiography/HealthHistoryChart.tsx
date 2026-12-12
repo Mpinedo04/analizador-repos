@@ -8,7 +8,7 @@ import {
   TrendingUp,
   Zap,
 } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useId, useMemo, useState } from 'react';
 import {
   Area,
   Bar,
@@ -236,6 +236,7 @@ export function HealthHistoryChart({
   cachedAt,
   onOpenTokenModal,
 }: HealthHistoryChartProps) {
+  const gradientId = useId();
   const [range, setRange] = useState<TimeRangeKey>('30d');
   const [seriesMode, setSeriesMode] = useState<ChartSeriesMode>('scores');
   const [activeScoreKeys, setActiveScoreKeys] = useState<Set<string>>(
@@ -716,7 +717,7 @@ export function HealthHistoryChart({
           {seriesMode === 'scores' ? (
             <ComposedChart data={timeline} margin={{ top: 10, right: 12, left: -16, bottom: 4 }}>
               <defs>
-                <linearGradient id="rpHealthAreaGrad" x1="0" y1="0" x2="0" y2="1">
+                <linearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
                   <stop offset="5%" stopColor="#818cf8" stopOpacity={0.22} />
                   <stop offset="95%" stopColor="#818cf8" stopOpacity={0.01} />
                 </linearGradient>
@@ -761,7 +762,7 @@ export function HealthHistoryChart({
                   name="Salud Total"
                   stroke="#818cf8"
                   strokeWidth={3}
-                  fill="url(#rpHealthAreaGrad)"
+                  fill={`url(#${gradientId})`}
                   dot={timeline.length <= 16 ? { r: 2.8, fill: '#818cf8', strokeWidth: 0 } : false}
                   activeDot={{ r: 5, strokeWidth: 2, stroke: '#09090b' }}
                   isAnimationActive={false}

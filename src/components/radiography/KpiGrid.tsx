@@ -19,11 +19,11 @@ function toneTextClass(tone: 'emerald' | 'amber' | 'rose'): string {
 export function KpiGrid({ metrics, health, loading }: KpiGridProps) {
   if (loading || !metrics || !health) {
     return (
-      <section className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-4">
+      <section className="grid grid-cols-2 gap-2 sm:gap-3 lg:grid-cols-4">
         {Array.from({ length: 4 }).map((_, idx) => (
           <div
             key={idx}
-            className="rounded-2xl border border-zinc-800/80 bg-[#111114] p-4"
+            className="rounded-2xl border border-zinc-800/80 bg-[#111114] p-3 sm:p-4"
           >
             <div className="h-3.5 w-28 animate-pulse rounded bg-zinc-800" />
             <div className="mt-3 h-7 w-20 animate-pulse rounded bg-zinc-800" />
@@ -80,13 +80,13 @@ export function KpiGrid({ metrics, health, loading }: KpiGridProps) {
   ];
 
   return (
-    <section className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-4">
+    <section className="grid grid-cols-2 gap-2 sm:gap-3 lg:grid-cols-4">
       {kpis.map((kpi) => {
         const Icon = kpi.icon;
         return (
           <div
             key={kpi.label}
-            className="rounded-2xl border border-zinc-800/80 bg-[#111114] p-4 transition-colors hover:border-zinc-700/80"
+            className="rounded-2xl border border-zinc-800/80 bg-[#111114] p-3 sm:p-4 transition-colors hover:border-zinc-700/80"
           >
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-1.5 text-xs font-medium text-zinc-400">
@@ -100,7 +100,7 @@ export function KpiGrid({ metrics, health, loading }: KpiGridProps) {
               {kpi.value}
             </div>
 
-            <p className="mt-1.5 truncate text-xs text-zinc-500">{kpi.subtext}</p>
+            <p className="mt-1.5 text-xs text-zinc-500">{kpi.subtext}</p>
           </div>
         );
       })}

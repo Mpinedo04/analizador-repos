@@ -9,6 +9,7 @@ import {
   Clock,
   Code2,
   ExternalLink,
+  Focus,
   GitMerge,
   GitPullRequest,
   KeyRound,
@@ -60,6 +61,10 @@ import {
   buildDemoBacklogSanitationReport,
 } from '../../utils/botSanitation';
 import { formatCompactNumber, formatRelativeDate } from '../../utils/format';
+import { BotChanges } from '../Changes';
+import { ModePanel } from '../ModePanel';
+import { QueryPanel } from '../QueryPanel';
+import { recordBot } from '../../services/snapshots';
 import { RateLimitBanner } from '../RateLimitBanner';
 import { InfoTooltip } from '../Tooltip';
 import { BotBacklogSanitation } from './BotBacklogSanitation';
@@ -70,6 +75,7 @@ import { BotWorkLog } from './BotWorkLog';
 
 interface BotMonitorViewProps {
   hasToken: boolean;
+  shortcutId: number;
   initialScope?: string;
   initialBotHandle?: string;
   onOpenRepoRadiography: (fullName: string, fromDemo?: boolean) => void;
@@ -91,6 +97,7 @@ const RANGE_PRESETS: Array<{ key: Exclude<BotRangePreset, 'custom'>; label: stri
 
 export function BotMonitorView({
   hasToken,
+  shortcutId,
   initialScope,
   initialBotHandle,
   onOpenRepoRadiography,
@@ -105,6 +112,7 @@ export function BotMonitorView({
   const [toValue, setToValue] = useState(() => toDateTimeLocalValue(defaultWindow.toMs));
   const [validationError, setValidationError] = useState<string | null>(null);
 
+  const [reportRange, setReportRange] = useState<BotRangePreset>('30d');
   const [report, setReport] = useState<BotMonitorReport | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<{
@@ -158,7 +166,8 @@ export function BotMonitorView({
     if (initialBotHandle) {
       setBotInput(initialBotHandle);
     }
-  }, [initialScope, initialBotHandle]);
+    setValidationError(null);
+  }, [initialScope, initialBotHandle, shortcutId]);
 
   // Reset manual repo selection & org catalog whenever the user switches to a different org/scope
   useEffect(() => {
@@ -197,7 +206,8 @@ export function BotMonitorView({
       fromMs: number,
       toMs: number,
       forceRefresh = false,
-      selectedReposOverride?: string[]
+      selectedReposOverride?: string[],
+      submittedRange = rangePreset
     ) => {
       if (!targetBot.trim()) {
         setValidationError('Introduce el nombre del bot o usuario (ej. autocraft-bot[bot]).');
@@ -247,6 +257,8 @@ export function BotMonitorView({
           signal: controller.signal,
         });
         if (!controller.signal.aborted) {
+          recordBot(res, submittedRange);
+          setReportRange(submittedRange);
           setReport(res);
         }
       } catch (err) {
@@ -265,7 +277,7 @@ export function BotMonitorView({
         }
       }
     },
-    [manualSelectedRepos, orgCatalogMode]
+    [manualSelectedRepos, orgCatalogMode, rangePreset]
   );
 
   const loadDemoForRange = useCallback(
@@ -466,7 +478,8 @@ export function BotMonitorView({
         win.fromMs,
         win.toMs,
         false,
-        manualSelectedRepos
+        manualSelectedRepos,
+        preset
       );
     }
   };
@@ -541,17 +554,15 @@ export function BotMonitorView({
 
   const handleRefreshLive = () => {
     if (!report || report.isDemo) return;
-    const win =
-      parsedRangeMs && parsedRangeMs.fromMs < parsedRangeMs.toMs
-        ? parsedRangeMs
-        : { fromMs: report.fromMs, toMs: report.toMs };
+    const win = reportRange === 'custom' ? report : getPresetWindowMs(reportRange);
+    setFromValue(toDateTimeLocalValue(win.fromMs));
+    setToValue(toDateTimeLocalValue(win.toMs));
+    setRangePreset(reportRange);
+    setBotInput(report.botHandle);
+    setScopeInput(report.scope);
+    setManualSelectedRepos(report.selectedRepos ?? []);
     void executeLiveMonitor(
-      botInput,
-      scopeInput,
-      win.fromMs,
-      win.toMs,
-      true,
-      manualSelectedRepos
+      report.botHandle, report.scope, win.fromMs, win.toMs, true, report.selectedRepos ?? [], reportRange
     );
   };
 
@@ -925,265 +936,270 @@ export function BotMonitorView({
       : null;
 
   return (
-    <div className="space-y-6">
-      {/* Hero Control Console */}
-      <section className="rounded-2xl border border-zinc-800/90 bg-[#111114] p-5 sm:p-6">
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-          <div>
-            <div className="flex items-center gap-2">
-              <div className="flex h-7 w-7 items-center justify-center rounded-lg border border-indigo-500/35 bg-indigo-500/15 text-indigo-300">
-                <Bot className="h-4 w-4" />
-              </div>
-              <h1 className="text-lg font-semibold tracking-tight text-zinc-100 sm:text-xl">
-                Monitor de Bot &amp; Agente GitHub
-              </h1>
-              <InfoTooltip
-                text="Rastrea en tiempo real a qué repositorios salta un bot (como AutoCraft de storytold), qué Pull Requests abre/mergea, qué issues soluciona y en qué está trabajando en cualquier rango personalizado de fechas y horas."
-                align="left"
-              />
-            </div>
-            <p className="mt-1 text-xs text-zinc-400 sm:text-sm">
-              Sigue la ruta de <span className="font-mono text-zinc-200">autocraft-bot[bot]</span>{' '}
-              (o cualquier bot/desarrollador) por toda la familia{' '}
-              <span className="font-mono text-zinc-200">storytold</span> en el rango exacto que elijas.
-            </p>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={handleQuickAutoCraftLive}
-              disabled={loading}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/35 bg-emerald-500/10 px-3 py-1.5 text-xs font-medium text-emerald-300 transition-colors hover:bg-emerald-500/20 disabled:opacity-50"
-            >
-              <Radar className="h-3.5 w-3.5" />
-              AutoCraft en vivo (storytold)
-            </button>
-
-            <button
-              type="button"
-              onClick={handleQuickDemo}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-800 bg-zinc-900/80 px-3 py-1.5 text-xs font-medium text-zinc-200 transition-colors hover:border-indigo-500/40 hover:text-indigo-300"
-            >
-              <Sparkles className="h-3.5 w-3.5 text-indigo-400" />
-              Probar Demo AutoCraft
-            </button>
-          </div>
-        </div>
-
-        {/* Form: Target Bot + Org/Repo Scope + Custom Date/Time Window */}
-        <form onSubmit={handleSubmit} className="mt-5 space-y-3.5">
-          <div className="grid grid-cols-1 gap-3 md:grid-cols-12">
-            <div className="md:col-span-5">
-              <label
-                htmlFor="bot-handle-input"
-                className="mb-1 block text-[11px] font-medium text-zinc-400"
-              >
-                Bot / App / Usuario de GitHub
-              </label>
-              <div className="relative">
-                <Bot className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-500" />
-                <input
-                  id="bot-handle-input"
-                  type="text"
-                  value={botInput}
-                  onChange={(e) => setBotInput(e.target.value)}
-                  placeholder="autocraft-bot[bot] o dependabot[bot]"
-                  className="w-full rounded-xl border border-zinc-800 bg-zinc-950 py-2.5 pl-9 pr-3 font-mono text-xs text-zinc-100 placeholder-zinc-500 focus:border-indigo-500/60 focus:outline-none sm:text-sm"
+    <div className="space-y-4">
+      <QueryPanel title="Monitor Bot" editRequest={shortcutId} editLabel="Bot, repos y fechas" result={reportSig || null}>
+        <section className="rounded-2xl border border-zinc-800/90 bg-[#111114] p-5 sm:p-6">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+            <div>
+              <div className="flex items-center gap-2">
+                <div className="flex h-7 w-7 items-center justify-center rounded-lg border border-indigo-500/35 bg-indigo-500/15 text-indigo-300">
+                  <Bot className="h-4 w-4" />
+                </div>
+                <h1 className="text-lg font-semibold tracking-tight text-zinc-100 sm:text-xl">
+                  Monitor de Bot &amp; Agente GitHub
+                </h1>
+                <InfoTooltip
+                  text="Rastrea en tiempo real a qué repositorios salta un bot (como AutoCraft de storytold), qué Pull Requests abre/mergea, qué issues soluciona y en qué está trabajando en cualquier rango personalizado de fechas y horas."
+                  align="left"
                 />
               </div>
+              <p className="mt-1 text-xs text-zinc-400 sm:text-sm">
+                Sigue la ruta de <span className="font-mono text-zinc-200">autocraft-bot[bot]</span>{' '}
+                (o cualquier bot/desarrollador) por toda la familia{' '}
+                <span className="font-mono text-zinc-200">storytold</span> en el rango exacto que elijas.
+              </p>
             </div>
 
-            <div className="md:col-span-4">
-              <label
-                htmlFor="bot-scope-input"
-                className="mb-1 block text-[11px] font-medium text-zinc-400"
-              >
-                Organización o repo <span className="text-zinc-500">(vacío = todo GitHub)</span>
-              </label>
-              <div className="relative">
-                <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-500" />
-                <input
-                  id="bot-scope-input"
-                  type="text"
-                  value={scopeInput}
-                  onChange={(e) => setScopeInput(e.target.value)}
-                  placeholder="storytold o storytold/photocraft"
-                  className="w-full rounded-xl border border-zinc-800 bg-zinc-950 py-2.5 pl-9 pr-3 font-mono text-xs text-zinc-100 placeholder-zinc-500 focus:border-indigo-500/60 focus:outline-none sm:text-sm"
-                />
-              </div>
-            </div>
-
-            <div className="flex items-end gap-2 md:col-span-3">
+            <div className="flex flex-wrap items-center gap-2">
               <button
-                type="submit"
+                type="button"
+                onClick={handleQuickAutoCraftLive}
                 disabled={loading}
-                className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-indigo-500 px-4 py-2.5 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-indigo-400 disabled:cursor-not-allowed disabled:opacity-50 sm:text-sm"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/35 bg-emerald-500/10 px-3 py-1.5 text-xs font-medium text-emerald-300 transition-colors hover:bg-emerald-500/20 disabled:opacity-50"
               >
-                {loading ? (
-                  <>
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                    Rastreando...
-                  </>
-                ) : (
-                  <>
-                    <Activity className="h-4 w-4" />
-                    Monitorizar
-                  </>
-                )}
+                <Radar className="h-3.5 w-3.5" />
+                AutoCraft en vivo (storytold)
+              </button>
+
+              <button
+                type="button"
+                onClick={handleQuickDemo}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-800 bg-zinc-900/80 px-3 py-1.5 text-xs font-medium text-zinc-200 transition-colors hover:border-indigo-500/40 hover:text-indigo-300"
+              >
+                <Sparkles className="h-3.5 w-3.5 text-indigo-400" />
+                Probar Demo AutoCraft
               </button>
             </div>
           </div>
 
-          {/* Manual Pre-Analysis Organization Repository Picker */}
-          {parsedScopeInput.kind === 'org' && parsedScopeInput.displayScope && (
-            <BotRepoPicker
-              orgName={parsedScopeInput.displayScope}
-              repos={orgCatalog}
-              loading={loadingOrgCatalog}
-              error={orgCatalogError}
-              expanded={pickerExpanded}
-              isDemoMode={isSameDemoOrg}
-              selectedRepos={manualSelectedRepos}
-              hasPendingSelection={hasPendingManualSelection}
-              onOpenPicker={() => {
-                void handleOpenRepoPicker();
-              }}
-              onToggleExpanded={() => setPickerExpanded((prev) => !prev)}
-              onToggleRepo={handleToggleManualRepo}
-              onSetSelectedRepos={handleSetManualRepos}
-              onApplySelection={handleApplyManualRepos}
-            />
-          )}
-
-          {/* Preset & Custom Date/Time Picker Strip */}
-          <div className="rounded-xl border border-zinc-800/80 bg-zinc-950/65 p-3.5">
-            <div className="flex flex-wrap items-center justify-between gap-2.5">
-              <div className="flex flex-wrap items-center gap-1.5">
-                <span className="mr-1 inline-flex items-center gap-1 text-[11px] font-medium text-zinc-400">
-                  <Calendar className="h-3.5 w-3.5 text-indigo-400" />
-                  Rango:
-                </span>
-                {RANGE_PRESETS.map((p) => (
-                  <button
-                    key={p.key}
-                    type="button"
-                    onClick={() => handleSelectPreset(p.key)}
-                    className={`rounded-lg border px-2.5 py-1 text-[11px] font-medium transition-colors ${
-                      rangePreset === p.key
-                        ? 'border-indigo-500/50 bg-indigo-500/15 text-indigo-200'
-                        : 'border-zinc-800 bg-zinc-900/70 text-zinc-400 hover:border-zinc-700 hover:text-zinc-200'
-                    }`}
-                  >
-                    {p.label}
-                  </button>
-                ))}
-                <span
-                  className={`rounded-lg border px-2.5 py-1 text-[11px] font-medium ${
-                    rangePreset === 'custom'
-                      ? 'border-cyan-500/50 bg-cyan-500/15 text-cyan-200'
-                      : 'border-zinc-800/70 bg-zinc-950 text-zinc-500'
-                  }`}
+          {/* Form: Target Bot + Org/Repo Scope + Custom Date/Time Window */}
+          <form onSubmit={handleSubmit} className="mt-5 space-y-3.5">
+            <div className="grid grid-cols-1 gap-3 md:grid-cols-12">
+              <div className="md:col-span-5">
+                <label
+                  htmlFor="bot-handle-input"
+                  className="mb-1 block text-[11px] font-medium text-zinc-400"
                 >
-                  Personalizado
-                </span>
+                  Bot / App / Usuario de GitHub
+                </label>
+                <div className="relative">
+                  <Bot className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-500" />
+                  <input
+                    id="bot-handle-input"
+                    type="text"
+                    value={botInput}
+                    onChange={(e) => setBotInput(e.target.value)}
+                    placeholder="autocraft-bot[bot] o dependabot[bot]"
+                    className="w-full rounded-xl border border-zinc-800 bg-zinc-950 py-2.5 pl-9 pr-3 font-mono text-xs text-zinc-100 placeholder-zinc-500 focus:border-indigo-500/60 focus:outline-none sm:text-sm"
+                  />
+                </div>
               </div>
 
-              {currentRangeDuration && (
-                <span className="inline-flex items-center gap-1 font-mono text-[11px] text-zinc-400">
-                  <Clock className="h-3 w-3 text-zinc-500" />
-                  Ventana: <strong className="text-zinc-200">{currentRangeDuration}</strong>
-                </span>
+              <div className="md:col-span-4">
+                <label
+                  htmlFor="bot-scope-input"
+                  className="mb-1 block text-[11px] font-medium text-zinc-400"
+                >
+                  Organización o repo <span className="text-zinc-500">(vacío = todo GitHub)</span>
+                </label>
+                <div className="relative">
+                  <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-500" />
+                  <input
+                    id="bot-scope-input"
+                    type="text"
+                    value={scopeInput}
+                    onChange={(e) => setScopeInput(e.target.value)}
+                    placeholder="storytold o storytold/photocraft"
+                    className="w-full rounded-xl border border-zinc-800 bg-zinc-950 py-2.5 pl-9 pr-3 font-mono text-xs text-zinc-100 placeholder-zinc-500 focus:border-indigo-500/60 focus:outline-none sm:text-sm"
+                  />
+                </div>
+              </div>
+
+              <div className="flex items-end gap-2 md:col-span-3">
+                <button
+                  type="submit"
+                  disabled={loading}
+                  className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-indigo-500 px-4 py-2.5 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-indigo-400 disabled:cursor-not-allowed disabled:opacity-50 sm:text-sm"
+                >
+                  {loading ? (
+                    <>
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                      Rastreando...
+                    </>
+                  ) : (
+                    <>
+                      <Activity className="h-4 w-4" />
+                      Monitorizar
+                    </>
+                  )}
+                </button>
+              </div>
+            </div>
+
+            {/* Manual Pre-Analysis Organization Repository Picker */}
+            {parsedScopeInput.kind === 'org' && parsedScopeInput.displayScope && (
+              <BotRepoPicker
+                orgName={parsedScopeInput.displayScope}
+                repos={orgCatalog}
+                loading={loadingOrgCatalog}
+                error={orgCatalogError}
+                expanded={pickerExpanded}
+                isDemoMode={isSameDemoOrg}
+                selectedRepos={manualSelectedRepos}
+                hasPendingSelection={hasPendingManualSelection}
+                onOpenPicker={() => {
+                  void handleOpenRepoPicker();
+                }}
+                onToggleExpanded={() => setPickerExpanded((prev) => !prev)}
+                onToggleRepo={handleToggleManualRepo}
+                onSetSelectedRepos={handleSetManualRepos}
+                onApplySelection={handleApplyManualRepos}
+              />
+            )}
+
+            {/* Preset & Custom Date/Time Picker Strip */}
+            <div className="rounded-xl border border-zinc-800/80 bg-zinc-950/65 p-3.5">
+              <div className="flex flex-wrap items-center justify-between gap-2.5">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="mr-1 inline-flex items-center gap-1 text-[11px] font-medium text-zinc-400">
+                    <Calendar className="h-3.5 w-3.5 text-indigo-400" />
+                    Rango:
+                  </span>
+                  {RANGE_PRESETS.map((p) => (
+                    <button
+                      key={p.key}
+                      type="button"
+                      aria-pressed={rangePreset === p.key}
+                      onClick={() => handleSelectPreset(p.key)}
+                      className={`rounded-lg border px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                        rangePreset === p.key
+                          ? 'border-indigo-500/50 bg-indigo-500/15 text-indigo-200'
+                          : 'border-zinc-800 bg-zinc-900/70 text-zinc-400 hover:border-zinc-700 hover:text-zinc-200'
+                      }`}
+                    >
+                      {p.label}
+                    </button>
+                  ))}
+                  <button type="button" onClick={() => setRangePreset('custom')} aria-pressed={rangePreset === 'custom'}
+                    className={`rounded-lg border px-2.5 py-1 text-[11px] font-medium ${
+                      rangePreset === 'custom'
+                        ? 'border-cyan-500/50 bg-cyan-500/15 text-cyan-200'
+                        : 'border-zinc-800/70 bg-zinc-950 text-zinc-500'
+                    }`}
+                  >
+                    Personalizado
+                  </button>
+                </div>
+
+                {currentRangeDuration && (
+                  <span className="inline-flex items-center gap-1 font-mono text-[11px] text-zinc-400">
+                    <Clock className="h-3 w-3 text-zinc-500" />
+                    Ventana: <strong className="text-zinc-200">{currentRangeDuration}</strong>
+                  </span>
+                )}
+              </div>
+
+              {/* Exact Custom From / To Date-Time Inputs */}
+              {rangePreset === 'custom' && (
+              <div className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-12">
+                <div className="sm:col-span-5">
+                  <label
+                    htmlFor="bot-from-datetime"
+                    className="mb-1 block text-[10px] font-medium uppercase tracking-wider text-zinc-500"
+                  >
+                    Desde (fecha y hora local)
+                  </label>
+                  <input
+                    id="bot-from-datetime"
+                    type="datetime-local"
+                    value={fromValue}
+                    onChange={(e) => {
+                      setFromValue(e.target.value);
+                      setRangePreset('custom');
+                      setValidationError(null);
+                    }}
+                    style={{ colorScheme: 'dark' }}
+                    className="w-full rounded-lg border border-zinc-800 bg-[#111114] px-3 py-1.5 font-mono text-xs text-zinc-200 focus:border-cyan-500/50 focus:outline-none"
+                  />
+                </div>
+
+                <div className="sm:col-span-5">
+                  <label
+                    htmlFor="bot-to-datetime"
+                    className="mb-1 block text-[10px] font-medium uppercase tracking-wider text-zinc-500"
+                  >
+                    Hasta (fecha y hora local)
+                  </label>
+                  <input
+                    id="bot-to-datetime"
+                    type="datetime-local"
+                    value={toValue}
+                    onChange={(e) => {
+                      setToValue(e.target.value);
+                      setRangePreset('custom');
+                      setValidationError(null);
+                    }}
+                    style={{ colorScheme: 'dark' }}
+                    className="w-full rounded-lg border border-zinc-800 bg-[#111114] px-3 py-1.5 font-mono text-xs text-zinc-200 focus:border-cyan-500/50 focus:outline-none"
+                  />
+                </div>
+
+                <div className="flex items-end gap-1.5 sm:col-span-2">
+                  <button
+                    type="button"
+                    onClick={handleSetUntilNow}
+                    title="Fijar «Hasta» al instante actual"
+                    className="w-full rounded-lg border border-zinc-800 bg-zinc-900/90 px-2.5 py-1.5 text-[11px] font-medium text-zinc-300 transition-colors hover:border-zinc-700 hover:text-white"
+                  >
+                    Hasta ahora
+                  </button>
+                </div>
+              </div>
+
+              )}
+              {report?.isDemo && rangePreset === 'custom' && parsedRangeMs && parsedRangeMs.fromMs < parsedRangeMs.toMs && (
+                <div className="mt-2.5 flex items-center justify-between gap-2 rounded-lg border border-indigo-500/25 bg-indigo-500/[0.07] px-3 py-1.5 text-[11px] text-indigo-200">
+                  <span>Estás en modo Demo: aplica el rango personalizado al demo o pulsa «Monitorizar» para consultar GitHub en vivo.</span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      loadDemoForRange(
+                        parsedRangeMs.fromMs,
+                        parsedRangeMs.toMs,
+                        scopeInput || 'storytold',
+                        botInput || 'autocraft-bot[bot]',
+                        batchPattern,
+                        manualSelectedRepos
+                      )
+                    }
+                    className="shrink-0 rounded-md bg-indigo-500/25 px-2.5 py-1 font-medium text-indigo-100 hover:bg-indigo-500/35"
+                  >
+                    Aplicar al Demo
+                  </button>
+                </div>
               )}
             </div>
 
-            {/* Exact Custom From / To Date-Time Inputs */}
-            <div className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-12">
-              <div className="sm:col-span-5">
-                <label
-                  htmlFor="bot-from-datetime"
-                  className="mb-1 block text-[10px] font-medium uppercase tracking-wider text-zinc-500"
-                >
-                  Desde (fecha y hora local)
-                </label>
-                <input
-                  id="bot-from-datetime"
-                  type="datetime-local"
-                  value={fromValue}
-                  onChange={(e) => {
-                    setFromValue(e.target.value);
-                    setRangePreset('custom');
-                    setValidationError(null);
-                  }}
-                  style={{ colorScheme: 'dark' }}
-                  className="w-full rounded-lg border border-zinc-800 bg-[#111114] px-3 py-1.5 font-mono text-xs text-zinc-200 focus:border-cyan-500/50 focus:outline-none"
-                />
-              </div>
-
-              <div className="sm:col-span-5">
-                <label
-                  htmlFor="bot-to-datetime"
-                  className="mb-1 block text-[10px] font-medium uppercase tracking-wider text-zinc-500"
-                >
-                  Hasta (fecha y hora local)
-                </label>
-                <input
-                  id="bot-to-datetime"
-                  type="datetime-local"
-                  value={toValue}
-                  onChange={(e) => {
-                    setToValue(e.target.value);
-                    setRangePreset('custom');
-                    setValidationError(null);
-                  }}
-                  style={{ colorScheme: 'dark' }}
-                  className="w-full rounded-lg border border-zinc-800 bg-[#111114] px-3 py-1.5 font-mono text-xs text-zinc-200 focus:border-cyan-500/50 focus:outline-none"
-                />
-              </div>
-
-              <div className="flex items-end gap-1.5 sm:col-span-2">
-                <button
-                  type="button"
-                  onClick={handleSetUntilNow}
-                  title="Fijar «Hasta» al instante actual"
-                  className="w-full rounded-lg border border-zinc-800 bg-zinc-900/90 px-2.5 py-1.5 text-[11px] font-medium text-zinc-300 transition-colors hover:border-zinc-700 hover:text-white"
-                >
-                  Hasta ahora
-                </button>
-              </div>
-            </div>
-
-            {report?.isDemo && rangePreset === 'custom' && parsedRangeMs && parsedRangeMs.fromMs < parsedRangeMs.toMs && (
-              <div className="mt-2.5 flex items-center justify-between gap-2 rounded-lg border border-indigo-500/25 bg-indigo-500/[0.07] px-3 py-1.5 text-[11px] text-indigo-200">
-                <span>Estás en modo Demo: aplica el rango personalizado al demo o pulsa «Monitorizar» para consultar GitHub en vivo.</span>
-                <button
-                  type="button"
-                  onClick={() =>
-                    loadDemoForRange(
-                      parsedRangeMs.fromMs,
-                      parsedRangeMs.toMs,
-                      scopeInput || 'storytold',
-                      botInput || 'autocraft-bot[bot]',
-                      batchPattern,
-                      manualSelectedRepos
-                    )
-                  }
-                  className="shrink-0 rounded-md bg-indigo-500/25 px-2.5 py-1 font-medium text-indigo-100 hover:bg-indigo-500/35"
-                >
-                  Aplicar al Demo
-                </button>
-              </div>
+            {validationError && (
+              <p className="flex items-center gap-1.5 text-xs text-rose-400">
+                <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                {validationError}
+              </p>
             )}
-          </div>
-
-          {validationError && (
-            <p className="flex items-center gap-1.5 text-xs text-rose-400">
-              <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
-              {validationError}
-            </p>
-          )}
-        </form>
-      </section>
+          </form>
+        </section>
+      </QueryPanel>
+      {loading && report && <p role="status" className="text-sm text-indigo-300">Actualizando el informe…</p>}
 
       {/* API / Rate-Limit Error Banner */}
       {error && (
@@ -1344,511 +1360,545 @@ export function BotMonitorView({
             </div>
           </div>
 
-          {/* 6 KPI Summary Cards (direct bot activity, includes merge train) */}
-          <section className="space-y-2">
-            <div className="flex flex-wrap items-center justify-between gap-2 px-0.5 text-[11px] text-zinc-500">
-              <span>
-                Actividad directa de <span className="font-mono text-zinc-300">{report.botHandle}</span>{' '}
-                (incluye merge train / batches)
+          {/* 4 Visual Lens Tabs (Saneamiento del Backlog featured first) */}
+          <div
+            className={'grid grid-cols-2 gap-1.5 text-xs md:flex md:flex-wrap'}
+          >
+            <button
+              type="button"
+              aria-pressed={activeTab === 'sanitation'}
+              onClick={() => setActiveTab('sanitation')}
+              className={`inline-flex min-h-10 items-center justify-center gap-1.5 rounded-lg border px-2 py-2 font-medium transition-colors sm:px-3 ${
+                activeTab === 'sanitation'
+                  ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-200'
+                  : 'border-zinc-800 bg-zinc-950/60 text-zinc-300 hover:border-emerald-500/35 hover:text-emerald-200'
+              }`}
+            >
+              <ShieldCheck className="h-3.5 w-3.5" />
+              Saneamiento del Backlog
+            </button>
+            <button
+              type="button"
+              aria-pressed={activeTab === 'route'}
+              onClick={() => setActiveTab('route')}
+              className={`inline-flex min-h-10 items-center justify-center gap-1.5 rounded-lg border px-2 py-2 font-medium transition-colors sm:px-3 ${
+                activeTab === 'route'
+                  ? 'border-indigo-500/50 bg-indigo-500/15 text-indigo-200'
+                  : 'border-zinc-800 bg-zinc-950/60 text-zinc-400 hover:text-zinc-200'
+              }`}
+            >
+              <Route className="h-3.5 w-3.5" />
+              Mapa animado de ruta
+            </button>
+            <button
+              type="button"
+              aria-pressed={activeTab === 'timeline'}
+              onClick={() => setActiveTab('timeline')}
+              className={`inline-flex min-h-10 items-center justify-center gap-1.5 rounded-lg border px-2 py-2 font-medium transition-colors sm:px-3 ${
+                activeTab === 'timeline'
+                  ? 'border-indigo-500/50 bg-indigo-500/15 text-indigo-200'
+                  : 'border-zinc-800 bg-zinc-950/60 text-zinc-400 hover:text-zinc-200'
+              }`}
+            >
+              <BarChart3 className="h-3.5 w-3.5" />
+              Actividad en el tiempo
+            </button>
+            <button
+              type="button"
+              aria-pressed={activeTab === 'worklog'}
+              onClick={() => setActiveTab('worklog')}
+              className={`inline-flex min-h-10 items-center justify-center gap-1.5 rounded-lg border px-2 py-2 font-medium transition-colors sm:px-3 ${
+                activeTab === 'worklog'
+                  ? 'border-indigo-500/50 bg-indigo-500/15 text-indigo-200'
+                  : 'border-zinc-800 bg-zinc-950/60 text-zinc-400 hover:text-zinc-200'
+              }`}
+            >
+              <ListChecks className="h-3.5 w-3.5" />
+              Registro de trabajo ({visibleEvents.length})
+            </button>
+          </div>
+
+          <BotChanges report={report} range={reportRange} filtered={hiddenRepoCount > 0} />
+          <details className="rounded-xl bg-zinc-900/80 px-4 py-3">
+            <summary className="text-sm font-medium text-indigo-200">
+              Actividad directa del bot
+              <span className="ml-2 text-xs font-normal text-zinc-300">
+                {displayTotals.prsCreated} PRs creados · {displayTotals.prsMerged} fusionados · {visibleActiveOpenPrs.length} en curso
               </span>
-              {report.samplingStrategy === 'stratified' && (
-                <span className="font-mono text-[10px] text-cyan-300/80">
-                  PRs/Issues exactos · saltos y código sobre muestra estratificada
-                </span>
-              )}
-            </div>
-            <div className="grid grid-cols-2 gap-3 md:grid-cols-3 lg:grid-cols-6">
-            <div className="rounded-xl border border-zinc-800/90 bg-[#111114] p-3.5">
-              <div className="flex items-center justify-between text-[11px] text-zinc-400">
-                <span>PRs creados</span>
-                <GitPullRequest className="h-3.5 w-3.5 text-indigo-400" />
-              </div>
-              <div className="mt-1.5 font-mono text-2xl font-bold tabular-nums text-zinc-100">
-                {formatCompactNumber(displayTotals.prsCreated)}
-              </div>
-              <div className="mt-0.5 font-mono text-[10px] text-zinc-500">
-                {displayTotals.prsOpenInRange} abiertos del rango
-                {report.samplingStrategy === 'stratified' && hiddenRepoCount > 0 ? ' (muestra)' : ''}
-              </div>
-            </div>
-
-            <div className="rounded-xl border border-zinc-800/90 bg-[#111114] p-3.5">
-              <div className="flex items-center justify-between text-[11px] text-zinc-400">
-                <span>PRs mergeados</span>
-                <GitMerge className="h-3.5 w-3.5 text-emerald-400" />
-              </div>
-              <div className="mt-1.5 font-mono text-2xl font-bold tabular-nums text-emerald-300">
-                {formatCompactNumber(displayTotals.prsMerged)}
-              </div>
-              <div className="mt-0.5 font-mono text-[10px] text-zinc-500">
-                {displayTotals.prsCreated > 0
-                  ? `${Math.round((displayTotals.prsMerged / displayTotals.prsCreated) * 100)}% merge / creados`
-                  : 'Sin PRs creados'}
-              </div>
-            </div>
-
-            <div className="rounded-xl border border-zinc-800/90 bg-[#111114] p-3.5">
-              <div className="flex items-center justify-between text-[11px] text-zinc-400">
-                <span>Issues solucionados</span>
-                <CheckCircle2 className="h-3.5 w-3.5 text-cyan-400" />
-              </div>
-              <div className="mt-1.5 font-mono text-2xl font-bold tabular-nums text-cyan-300">
-                {formatCompactNumber(displayTotals.issuesSolved)}
-              </div>
-              <div className="mt-0.5 font-mono text-[10px] text-zinc-500">
-                {report.samplingStrategy === 'stratified'
-                  ? 'cerrados con participación bot'
-                  : 'vía PRs y cierres del bot'}
-              </div>
-            </div>
-
-            <div className="rounded-xl border border-zinc-800/90 bg-[#111114] p-3.5">
-              <div className="flex items-center justify-between text-[11px] text-zinc-400">
-                <span>Triage / Issues</span>
-                <MessageSquare className="h-3.5 w-3.5 text-purple-400" />
-              </div>
-              <div className="mt-1.5 font-mono text-2xl font-bold tabular-nums text-purple-300">
-                {formatCompactNumber(displayTotals.triageActions + displayTotals.issuesCreated)}
-              </div>
-              <div className="mt-0.5 font-mono text-[10px] text-zinc-500">
-                {displayTotals.triageActions} triage · {displayTotals.issuesCreated} creados
-              </div>
-            </div>
-
-            <div className="rounded-xl border border-zinc-800/90 bg-[#111114] p-3.5">
-              <div className="flex items-center justify-between text-[11px] text-zinc-400">
-                <span>Repos visitados</span>
-                <Route className="h-3.5 w-3.5 text-amber-400" />
-              </div>
-              <div className="mt-1.5 font-mono text-2xl font-bold tabular-nums text-amber-300">
-                {displayTotals.reposVisited}
-              </div>
-              <div className="mt-0.5 font-mono text-[10px] text-zinc-500">
-                {displayTotals.repoSwitches}{' '}
-                {displayTotals.repoSwitches === 1 ? 'salto' : 'saltos'}
-                {report.samplingStrategy === 'stratified' ? ' (muestra)' : ' entre repos'}
-              </div>
-            </div>
-
-            <div className="rounded-xl border border-zinc-800/90 bg-[#111114] p-3.5">
-              <div className="flex items-center justify-between text-[11px] text-zinc-400">
-                <span>{displayTotals.additions > 0 || displayTotals.deletions > 0 ? 'Código PRs' : 'Acciones'}</span>
-                <Code2 className="h-3.5 w-3.5 text-zinc-400" />
-              </div>
-              {displayTotals.additions > 0 || displayTotals.deletions > 0 ? (
-                <>
-                  <div className="mt-1.5 font-mono text-lg font-bold tabular-nums text-emerald-400">
-                    +{formatCompactNumber(displayTotals.additions)}
+            </summary>
+            <div className="mt-3 space-y-3">
+              {/* 6 KPI Summary Cards (direct bot activity, includes merge train) */}
+              <section className="space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2 px-0.5 text-[11px] text-zinc-500">
+                  <span>
+                    Actividad directa de <span className="font-mono text-zinc-300">{report.botHandle}</span>{' '}
+                    (incluye merge train / batches)
+                  </span>
+                  {report.samplingStrategy === 'stratified' && (
+                    <span className="font-mono text-[10px] text-cyan-300/80">
+                      PRs/Issues exactos · saltos y código sobre muestra estratificada
+                    </span>
+                  )}
+                </div>
+                <div className="grid grid-cols-2 gap-3 md:grid-cols-3 lg:grid-cols-6">
+                <div className="rounded-xl border border-zinc-800/90 bg-[#111114] p-3.5">
+                  <div className="flex items-center justify-between text-[11px] text-zinc-400">
+                    <span>PRs creados</span>
+                    <GitPullRequest className="h-3.5 w-3.5 text-indigo-400" />
                   </div>
-                  <div className="mt-0.5 font-mono text-[11px] tabular-nums text-rose-400">
-                    -{formatCompactNumber(displayTotals.deletions)} líneas
-                  </div>
-                </>
-              ) : (
-                <>
                   <div className="mt-1.5 font-mono text-2xl font-bold tabular-nums text-zinc-100">
-                    {formatCompactNumber(ribbonTotalActions)}
+                    {formatCompactNumber(displayTotals.prsCreated)}
                   </div>
                   <div className="mt-0.5 font-mono text-[10px] text-zinc-500">
-                    acciones en ventana
+                    {displayTotals.prsOpenInRange} abiertos del rango
+                    {report.samplingStrategy === 'stratified' && hiddenRepoCount > 0 ? ' (muestra)' : ''}
                   </div>
-                </>
-              )}
-            </div>
-            </div>
-          </section>
-
-          {/* Live "Trabajando ahora mismo" Banner + Currently Open PRs */}
-          <section className="rounded-2xl border border-zinc-800/90 bg-[#111114] p-5">
-            <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-              <div className="flex items-center gap-2">
-                <span className="relative flex h-2.5 w-2.5">
-                  <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-60" />
-                  <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-emerald-400" />
-                </span>
-                <h2 className="text-sm font-semibold text-zinc-100">
-                  ¿En qué está trabajando ahora mismo?
-                </h2>
-                {visibleActiveOpenPrs.length > 6 && (
-                  <span className="rounded-full border border-zinc-800 bg-zinc-900 px-2 py-0.5 font-mono text-[10px] text-zinc-400">
-                    Mostrando 6 de {visibleActiveOpenPrs.length}
-                  </span>
-                )}
-              </div>
-
-              {latestEvent && (
-                <div className="font-mono text-[11px] text-zinc-400">
-                  Último repo tocado:{' '}
-                  <strong className="text-zinc-100">{latestEvent.repoShortName}</strong> ·{' '}
-                  {formatEventDateTime(latestEvent.timestamp)}
                 </div>
-              )}
-            </div>
 
-            {visibleActiveOpenPrs.length > 0 ? (
-              <div className="mt-3.5 grid grid-cols-1 gap-2.5 md:grid-cols-2">
-                {visibleActiveOpenPrs.slice(0, 6).map((pr) => {
-                  const col =
-                    stableColorMap.get(pr.repoFullName.toLowerCase()) ?? '#6366f1';
-                  return (
-                    <a
-                      key={`open-pr-${pr.repoFullName}-${pr.number}`}
-                      href={pr.url}
-                      target="_blank"
-                      rel="noreferrer"
-                      onMouseEnter={() => onHoverRepoSafe(pr.repoFullName, setHoveredRepoFullName)}
-                      onMouseLeave={() => setHoveredRepoFullName(null)}
-                      style={{
-                        borderColor:
-                          hoveredKey === pr.repoFullName.toLowerCase() ? col : undefined,
-                      }}
-                      className="group flex flex-col justify-between gap-2 rounded-xl border border-zinc-800/85 bg-zinc-950/70 p-3.5 transition-colors hover:bg-zinc-900/70"
-                    >
-                      <div>
-                        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
-                          <span className="inline-flex items-center gap-1.5 font-mono font-semibold text-zinc-200">
-                            <span
-                              className="h-2 w-2 rounded-full"
-                              style={{ backgroundColor: col }}
-                            />
-                            {pr.repoShortName}
-                            <span className="text-zinc-500">#{pr.number}</span>
-                          </span>
-                          <div className="flex items-center gap-1.5">
-                            {pr.isDraft ? (
-                              <span className="rounded border border-zinc-700 bg-zinc-800 px-1.5 py-0.5 font-mono text-[10px] text-zinc-300">
-                                WIP / Draft
-                              </span>
-                            ) : (
-                              <span className="rounded border border-emerald-500/30 bg-emerald-500/15 px-1.5 py-0.5 font-mono text-[10px] text-emerald-300">
-                                PR abierto
-                              </span>
-                            )}
-                            <span className="font-mono text-[10px] text-zinc-500">
-                              {formatRelativeDate(pr.updatedAt)}
-                            </span>
-                          </div>
-                        </div>
+                <div className="rounded-xl border border-zinc-800/90 bg-[#111114] p-3.5">
+                  <div className="flex items-center justify-between text-[11px] text-zinc-400">
+                    <span>PRs mergeados</span>
+                    <GitMerge className="h-3.5 w-3.5 text-emerald-400" />
+                  </div>
+                  <div className="mt-1.5 font-mono text-2xl font-bold tabular-nums text-emerald-300">
+                    {formatCompactNumber(displayTotals.prsMerged)}
+                  </div>
+                  <div className="mt-0.5 font-mono text-[10px] text-zinc-500">
+                    {displayTotals.prsCreated > 0
+                      ? `${Math.round((displayTotals.prsMerged / displayTotals.prsCreated) * 100)}% merge / creados`
+                      : 'Sin PRs creados'}
+                  </div>
+                </div>
 
-                        <p className="mt-1.5 flex items-center gap-1 text-xs font-medium text-zinc-100 group-hover:text-indigo-300">
-                          <span className="line-clamp-1">{pr.title}</span>
-                          <ExternalLink className="h-3 w-3 shrink-0 opacity-60" />
-                        </p>
+                <div className="rounded-xl border border-zinc-800/90 bg-[#111114] p-3.5">
+                  <div className="flex items-center justify-between text-[11px] text-zinc-400">
+                    <span>Issues solucionados</span>
+                    <CheckCircle2 className="h-3.5 w-3.5 text-cyan-400" />
+                  </div>
+                  <div className="mt-1.5 font-mono text-2xl font-bold tabular-nums text-cyan-300">
+                    {formatCompactNumber(displayTotals.issuesSolved)}
+                  </div>
+                  <div className="mt-0.5 font-mono text-[10px] text-zinc-500">
+                    {report.samplingStrategy === 'stratified'
+                      ? 'cerrados con participación bot'
+                      : 'vía PRs y cierres del bot'}
+                  </div>
+                </div>
+
+                <div className="rounded-xl border border-zinc-800/90 bg-[#111114] p-3.5">
+                  <div className="flex items-center justify-between text-[11px] text-zinc-400">
+                    <span>Triage / Issues</span>
+                    <MessageSquare className="h-3.5 w-3.5 text-purple-400" />
+                  </div>
+                  <div className="mt-1.5 font-mono text-2xl font-bold tabular-nums text-purple-300">
+                    {formatCompactNumber(displayTotals.triageActions + displayTotals.issuesCreated)}
+                  </div>
+                  <div className="mt-0.5 font-mono text-[10px] text-zinc-500">
+                    {displayTotals.triageActions} triage · {displayTotals.issuesCreated} creados
+                  </div>
+                </div>
+
+                <div className="rounded-xl border border-zinc-800/90 bg-[#111114] p-3.5">
+                  <div className="flex items-center justify-between text-[11px] text-zinc-400">
+                    <span>Repos visitados</span>
+                    <Route className="h-3.5 w-3.5 text-amber-400" />
+                  </div>
+                  <div className="mt-1.5 font-mono text-2xl font-bold tabular-nums text-amber-300">
+                    {displayTotals.reposVisited}
+                  </div>
+                  <div className="mt-0.5 font-mono text-[10px] text-zinc-500">
+                    {displayTotals.repoSwitches}{' '}
+                    {displayTotals.repoSwitches === 1 ? 'salto' : 'saltos'}
+                    {report.samplingStrategy === 'stratified' ? ' (muestra)' : ' entre repos'}
+                  </div>
+                </div>
+
+                <div className="rounded-xl border border-zinc-800/90 bg-[#111114] p-3.5">
+                  <div className="flex items-center justify-between text-[11px] text-zinc-400">
+                    <span>{displayTotals.additions > 0 || displayTotals.deletions > 0 ? 'Código PRs' : 'Acciones'}</span>
+                    <Code2 className="h-3.5 w-3.5 text-zinc-400" />
+                  </div>
+                  {displayTotals.additions > 0 || displayTotals.deletions > 0 ? (
+                    <>
+                      <div className="mt-1.5 font-mono text-lg font-bold tabular-nums text-emerald-400">
+                        +{formatCompactNumber(displayTotals.additions)}
                       </div>
-
-                      <div className="flex flex-wrap items-center justify-between gap-2 text-[10px]">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          {pr.linkedIssues.slice(0, 2).map((iss) => (
-                            <span
-                              key={`active-iss-${iss.number}`}
-                              className="rounded border border-cyan-500/30 bg-cyan-500/10 px-1.5 py-0.5 font-mono text-cyan-200"
-                            >
-                              Apunta a #{iss.number}
-                            </span>
-                          ))}
-                          {pr.labels.slice(0, 2).map((lbl) => (
-                            <span
-                              key={`active-lbl-${lbl.name}`}
-                              className="rounded border border-zinc-800 bg-zinc-900 px-1.5 py-0.5 font-mono text-zinc-400"
-                            >
-                              {lbl.name}
-                            </span>
-                          ))}
-                        </div>
-
-                        {typeof pr.additions === 'number' && typeof pr.deletions === 'number' && (
-                          <span className="font-mono tabular-nums">
-                            <span className="text-emerald-400">+{pr.additions}</span>{' '}
-                            <span className="text-rose-400">-{pr.deletions}</span>
-                          </span>
-                        )}
+                      <div className="mt-0.5 font-mono text-[11px] tabular-nums text-rose-400">
+                        -{formatCompactNumber(displayTotals.deletions)} líneas
                       </div>
-                    </a>
-                  );
-                })}
-              </div>
-            ) : (
-              <p className="mt-2.5 text-xs text-zinc-400">
-                {latestEvent
-                  ? `No hay Pull Requests abiertos actualmente en este alcance. Su última acción registrada fue en ${latestEvent.repoFullName} (#${latestEvent.number}: «${latestEvent.title}»).`
-                  : 'No se encontró actividad para este bot en el rango seleccionado. Prueba ampliando la fecha «Desde» o comprobando el nombre del bot y la organización.'}
-              </p>
-            )}
-          </section>
+                    </>
+                  ) : (
+                    <>
+                      <div className="mt-1.5 font-mono text-2xl font-bold tabular-nums text-zinc-100">
+                        {formatCompactNumber(ribbonTotalActions)}
+                      </div>
+                      <div className="mt-0.5 font-mono text-[10px] text-zinc-500">
+                        acciones en ventana
+                      </div>
+                    </>
+                  )}
+                </div>
+                </div>
+              </section>
 
-          {/* Main Interactive Radar: Unified Repo Share Ribbon + 4 Visual Lens Tabs */}
-          {(fullRepoSummaries.length > 0 || sanitationReport !== null || activeTab === 'sanitation') && (
-            <section className="rounded-2xl border border-zinc-800/90 bg-[#111114] p-5 sm:p-6">
-              {/* 100% Stacked Repo Share Ribbon */}
-              {fullRepoSummaries.length > 0 && (
-              <div className="space-y-2.5">
-                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-zinc-400">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span>
-                      Reparto de actividad del bot por repositorio ({formatCompactNumber(ribbonTotalActions)}{' '}
-                      {ribbonTotalActions === 1 ? 'acción' : 'acciones'}
-                      {report.exactRepoSummaries ? ' exactas' : ''}
-                      {hiddenRepoCount > 0
-                        ? ` · ${hiddenRepoCount} ${hiddenRepoCount === 1 ? 'repo oculto' : 'repos ocultos'}`
-                        : ''}
-                      )
+              {/* Live "Trabajando ahora mismo" Banner + Currently Open PRs */}
+              <section className="rounded-2xl border border-zinc-800/90 bg-[#111114] p-5">
+                <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                  <div className="flex items-center gap-2">
+                    <span className="relative flex h-2.5 w-2.5">
+                      <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-60" />
+                      <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-emerald-400" />
                     </span>
-                    {hiddenRepoCount > 0 && (
-                      <button
-                        type="button"
-                        onClick={showAllRepos}
-                        className="inline-flex items-center gap-1 rounded-md border border-indigo-500/40 bg-indigo-500/15 px-2 py-0.5 text-[10px] font-medium text-indigo-200 transition-colors hover:bg-indigo-500/25"
-                      >
-                        <RotateCcw className="h-2.5 w-2.5" />
-                        Restaurar todos ({fullRepoSummaries.length})
-                      </button>
+                    <h2 className="text-sm font-semibold text-zinc-100">
+                      ¿En qué está trabajando ahora mismo?
+                    </h2>
+                    {visibleActiveOpenPrs.length > 6 && (
+                      <span className="rounded-full border border-zinc-800 bg-zinc-900 px-2 py-0.5 font-mono text-[10px] text-zinc-400">
+                        Mostrando 6 de {visibleActiveOpenPrs.length}
+                      </span>
                     )}
                   </div>
-                  <span className="text-zinc-500">
-                    Clic: filtrar repo · Doble clic: aislar · ↗ abrir radiografía
-                  </span>
+
+                  {latestEvent && (
+                    <div className="font-mono text-[11px] text-zinc-400">
+                      Último repo tocado:{' '}
+                      <strong className="text-zinc-100">{latestEvent.repoShortName}</strong> ·{' '}
+                      {formatEventDateTime(latestEvent.timestamp)}
+                    </div>
+                  )}
                 </div>
 
-                {/* 100% Bar */}
-                <div className="flex h-3.5 w-full overflow-hidden rounded-full bg-zinc-900 ring-1 ring-inset ring-zinc-800">
-                  {activeRepoSummaries.map((repo) => {
-                    const isHovered = hoveredKey === repo.repoFullName.toLowerCase();
-                    const isDimmed = hoveredKey !== null && isHoveredVisible && !isHovered;
-                    return (
-                      <button
-                        key={repo.repoFullName}
-                        type="button"
-                        onClick={() => toggleRepoVisibility(repo.repoFullName)}
-                        onDoubleClick={() => soloRepo(repo.repoFullName)}
-                        onMouseEnter={() => setHoveredRepoFullName(repo.repoFullName)}
-                        onMouseLeave={() => setHoveredRepoFullName(null)}
-                        title={`${repo.repoFullName}: ${repo.sharePct.toFixed(1)}% (${repo.totalActions} acciones · ${repo.prsCreated} PRs · ${repo.issuesSolved} issues resueltos)`}
-                        style={{
-                          width: `${Math.max(repo.sharePct, 2)}%`,
-                          backgroundColor: repo.color,
-                        }}
-                        className={`h-full border-r border-[#09090b]/80 transition-opacity duration-150 last:border-r-0 ${
-                          isHovered
-                            ? 'opacity-100 brightness-125 ring-1 ring-inset ring-white/75'
-                            : isDimmed
-                              ? 'opacity-30'
-                              : 'hover:opacity-90'
-                        }`}
-                      />
-                    );
-                  })}
-                </div>
+                {visibleActiveOpenPrs.length > 0 ? (
+                  <div className="mt-3.5 grid grid-cols-1 gap-2.5 md:grid-cols-2">
+                    {visibleActiveOpenPrs.slice(0, 6).map((pr) => {
+                      const col =
+                        stableColorMap.get(pr.repoFullName.toLowerCase()) ?? '#6366f1';
+                      return (
+                        <a
+                          key={`open-pr-${pr.repoFullName}-${pr.number}`}
+                          href={pr.url}
+                          target="_blank"
+                          rel="noreferrer"
+                          onMouseEnter={() => onHoverRepoSafe(pr.repoFullName, setHoveredRepoFullName)}
+                          onMouseLeave={() => setHoveredRepoFullName(null)}
+                          style={{
+                            borderColor:
+                              hoveredKey === pr.repoFullName.toLowerCase() ? col : undefined,
+                          }}
+                          className="group flex flex-col justify-between gap-2 rounded-xl border border-zinc-800/85 bg-zinc-950/70 p-3.5 transition-colors hover:bg-zinc-900/70"
+                        >
+                          <div>
+                            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                              <span className="inline-flex items-center gap-1.5 font-mono font-semibold text-zinc-200">
+                                <span
+                                  className="h-2 w-2 rounded-full"
+                                  style={{ backgroundColor: col }}
+                                />
+                                {pr.repoShortName}
+                                <span className="text-zinc-500">#{pr.number}</span>
+                              </span>
+                              <div className="flex items-center gap-1.5">
+                                {pr.isDraft ? (
+                                  <span className="rounded border border-zinc-700 bg-zinc-800 px-1.5 py-0.5 font-mono text-[10px] text-zinc-300">
+                                    WIP / Draft
+                                  </span>
+                                ) : (
+                                  <span className="rounded border border-emerald-500/30 bg-emerald-500/15 px-1.5 py-0.5 font-mono text-[10px] text-emerald-300">
+                                    PR abierto
+                                  </span>
+                                )}
+                                <span className="font-mono text-[10px] text-zinc-500">
+                                  {formatRelativeDate(pr.updatedAt)}
+                                </span>
+                              </div>
+                            </div>
 
-                {/* Zero-Flicker Repo Filter Pills */}
-                <div className="flex flex-wrap gap-2">
-                  {fullRepoSummaries.map((repo) => {
-                    const key = repo.repoFullName.toLowerCase();
-                    const isVisible = visibleRepos.has(key);
-                    const activeRepo = activeRepoSummaryMap.get(key);
-                    const isHovered = hoveredKey === key;
-                    const isDimmed = hoveredKey !== null && !isHovered;
+                            <p className="mt-1.5 flex items-center gap-1 text-xs font-medium text-zinc-100 group-hover:text-indigo-300">
+                              <span className="line-clamp-1">{pr.title}</span>
+                              <ExternalLink className="h-3 w-3 shrink-0 opacity-60" />
+                            </p>
+                          </div>
 
-                    return (
-                      <div
-                        key={repo.repoFullName}
-                        onMouseEnter={() => setHoveredRepoFullName(repo.repoFullName)}
-                        onMouseLeave={() => setHoveredRepoFullName(null)}
-                        style={{
-                          borderColor: isHovered ? repo.color : undefined,
-                          boxShadow: isHovered ? `0 0 12px ${repo.color}3b` : undefined,
-                        }}
-                        className={`inline-flex items-center rounded-lg border text-[11px] transition-colors duration-150 ${
-                          !isVisible
-                            ? isHovered
-                              ? 'bg-zinc-900/90 text-zinc-300 opacity-85'
-                              : 'border-zinc-800/70 bg-zinc-950/40 text-zinc-500 opacity-50 hover:opacity-80'
-                            : isHovered
-                              ? 'bg-zinc-900 text-white'
-                              : isDimmed
-                                ? 'border-zinc-800/70 bg-zinc-950/45 opacity-55'
-                                : 'border-zinc-800/80 bg-zinc-950/60 hover:border-zinc-700'
-                        }`}
-                      >
+                          <div className="flex flex-wrap items-center justify-between gap-2 text-[10px]">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              {pr.linkedIssues.slice(0, 2).map((iss) => (
+                                <span
+                                  key={`active-iss-${iss.number}`}
+                                  className="rounded border border-cyan-500/30 bg-cyan-500/10 px-1.5 py-0.5 font-mono text-cyan-200"
+                                >
+                                  Apunta a #{iss.number}
+                                </span>
+                              ))}
+                              {pr.labels.slice(0, 2).map((lbl) => (
+                                <span
+                                  key={`active-lbl-${lbl.name}`}
+                                  className="rounded border border-zinc-800 bg-zinc-900 px-1.5 py-0.5 font-mono text-zinc-400"
+                                >
+                                  {lbl.name}
+                                </span>
+                              ))}
+                            </div>
+
+                            {typeof pr.additions === 'number' && typeof pr.deletions === 'number' && (
+                              <span className="font-mono tabular-nums">
+                                <span className="text-emerald-400">+{pr.additions}</span>{' '}
+                                <span className="text-rose-400">-{pr.deletions}</span>
+                              </span>
+                            )}
+                          </div>
+                        </a>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <p className="mt-2.5 text-xs text-zinc-400">
+                    {latestEvent
+                      ? `No hay Pull Requests abiertos actualmente en este alcance. Su última acción registrada fue en ${latestEvent.repoFullName} (#${latestEvent.number}: «${latestEvent.title}»).`
+                      : 'No se encontró actividad para este bot en el rango seleccionado. Prueba ampliando la fecha «Desde» o comprobando el nombre del bot y la organización.'}
+                  </p>
+                )}
+              </section>
+
+            </div>
+          </details>
+          <section className="rp-panel">
+            <div className="rp-toolbar">
+              <h2 className="rp-label">
+                {activeTab === 'sanitation' ? 'Cola del proyecto · equipo y bot' : 'Actividad del bot por repositorio'}
+              </h2>
+              {hiddenRepoCount > 0 && (
+                <button type="button" className="rp-control" onClick={showAllRepos}>
+                  Restaurar todos ({hiddenRepoCount} ocultos)
+                </button>
+              )}
+            </div>
+            {/* 100% Stacked Repo Share Ribbon */}
+            {fullRepoSummaries.length > 0 && (
+              <details className="mt-2 text-xs">
+                <summary className="py-1 text-zinc-300">Filtrar repositorios · {activeRepoSummaries.length} de {fullRepoSummaries.length} con actividad</summary>
+                <div className="mt-2 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-zinc-400">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span>
+                        Reparto de actividad del bot por repositorio ({formatCompactNumber(ribbonTotalActions)}{' '}
+                        {ribbonTotalActions === 1 ? 'acción' : 'acciones'}
+                        {report.exactRepoSummaries ? ' exactas' : ''}
+                        {hiddenRepoCount > 0
+                          ? ` · ${hiddenRepoCount} ${hiddenRepoCount === 1 ? 'repo oculto' : 'repos ocultos'}`
+                          : ''}
+                        )
+                      </span>
+                      {hiddenRepoCount > 0 && (
                         <button
+                          type="button"
+                          onClick={showAllRepos}
+                          className="inline-flex items-center gap-1 rounded-md border border-indigo-500/40 bg-indigo-500/15 px-2 py-0.5 text-[10px] font-medium text-indigo-200 transition-colors hover:bg-indigo-500/25"
+                        >
+                          <RotateCcw className="h-2.5 w-2.5" />
+                          Restaurar todos ({fullRepoSummaries.length})
+                        </button>
+                      )}
+                    </div>
+                    <span className="text-zinc-500">
+                      Clic: filtrar repo · Doble clic: aislar · ↗ abrir radiografía
+                    </span>
+                  </div>
+
+                  {/* 100% Bar */}
+                  <div className="flex h-3.5 w-full overflow-hidden rounded-full bg-zinc-900 ring-1 ring-inset ring-zinc-800">
+                    {activeRepoSummaries.map((repo) => {
+                      const isHovered = hoveredKey === repo.repoFullName.toLowerCase();
+                      const isDimmed = hoveredKey !== null && isHoveredVisible && !isHovered;
+                      return (
+                        <button
+                          key={repo.repoFullName}
                           type="button"
                           onClick={() => toggleRepoVisibility(repo.repoFullName)}
                           onDoubleClick={() => soloRepo(repo.repoFullName)}
-                          aria-pressed={isVisible}
-                          className="inline-flex items-center gap-2 px-2.5 py-1.5 font-medium"
+                          onMouseEnter={() => setHoveredRepoFullName(repo.repoFullName)}
+                          onMouseLeave={() => setHoveredRepoFullName(null)}
+                          title={`${repo.repoFullName}: ${repo.sharePct.toFixed(1)}% (${repo.totalActions} acciones · ${repo.prsCreated} PRs · ${repo.issuesSolved} issues resueltos)`}
+                          style={{
+                            width: `${Math.max(repo.sharePct, 2)}%`,
+                            backgroundColor: repo.color,
+                          }}
+                          className={`h-full border-r border-[#09090b]/80 transition-opacity duration-150 last:border-r-0 ${
+                            isHovered
+                              ? 'opacity-100 brightness-125 ring-1 ring-inset ring-white/75'
+                              : isDimmed
+                                ? 'opacity-30'
+                                : 'hover:opacity-90'
+                          }`}
+                        />
+                      );
+                    })}
+                  </div>
+
+                  {/* Zero-Flicker Repo Filter Pills */}
+                  <div className="flex flex-wrap gap-2">
+                    {fullRepoSummaries.map((repo) => {
+                      const key = repo.repoFullName.toLowerCase();
+                      const isVisible = visibleRepos.has(key);
+                      const activeRepo = activeRepoSummaryMap.get(key);
+                      const isHovered = hoveredKey === key;
+                      const isDimmed = hoveredKey !== null && !isHovered;
+
+                      return (
+                        <div
+                          key={repo.repoFullName}
+                          onMouseEnter={() => setHoveredRepoFullName(repo.repoFullName)}
+                          onMouseLeave={() => setHoveredRepoFullName(null)}
+                          style={{
+                            borderColor: isHovered ? repo.color : undefined,
+                            boxShadow: isHovered ? `0 0 12px ${repo.color}3b` : undefined,
+                          }}
+                          className={`inline-flex max-w-full items-center rounded-lg border text-[11px] transition-colors duration-150 ${
+                            !isVisible
+                              ? isHovered
+                                ? 'bg-zinc-900/90 text-zinc-300 opacity-85'
+                                : 'border-zinc-800/70 bg-zinc-950/40 text-zinc-500 opacity-50 hover:opacity-80'
+                              : isHovered
+                                ? 'bg-zinc-900 text-white'
+                                : isDimmed
+                                  ? 'border-zinc-800/70 bg-zinc-950/45 opacity-55'
+                                  : 'border-zinc-800/80 bg-zinc-950/60 hover:border-zinc-700'
+                          }`}
                         >
-                          <span
-                            className="h-2.5 w-2.5 shrink-0 rounded-full"
-                            style={{
-                              backgroundColor: repo.color,
-                              opacity: isVisible ? 1 : 0.35,
-                            }}
-                          />
-                          <span
-                            className={`font-mono ${
-                              !isVisible
-                                ? 'line-through text-zinc-500'
-                                : isHovered
-                                  ? 'text-white'
-                                  : 'text-zinc-200'
-                            }`}
+                          <button
+                            type="button"
+                            onClick={() => toggleRepoVisibility(repo.repoFullName)}
+                            onDoubleClick={() => soloRepo(repo.repoFullName)}
+                            aria-pressed={isVisible}
+                            className="inline-flex min-w-0 flex-wrap items-center gap-1.5 break-all px-2 py-1.5 font-medium"
                           >
-                            {repo.repoShortName}
-                          </span>
-                          {isVisible && activeRepo ? (
-                            <>
-                              <span className="font-mono font-semibold tabular-nums text-zinc-100">
-                                {activeRepo.sharePct.toFixed(0)}%
-                              </span>
-                              <span className="font-mono text-[10px] text-zinc-500">
-                                ({formatCompactNumber(activeRepo.totalActions)})
-                              </span>
-                            </>
-                          ) : (
-                            <span className="font-mono text-[10px] text-zinc-500">oculto</span>
-                          )}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => onOpenRepoRadiography(repo.repoFullName, report.isDemo)}
-                          title={`Abrir radiografía completa de ${repo.repoFullName}`}
-                          aria-label={`Abrir radiografía de ${repo.repoShortName}`}
-                          className="flex items-center self-stretch border-l border-zinc-800/80 px-1.5 text-zinc-500 transition-colors hover:text-indigo-300"
-                        >
-                          <ArrowUpRight className="h-3 w-3" />
-                        </button>
-                      </div>
-                    );
-                  })}
+                            <span
+                              className="h-2.5 w-2.5 shrink-0 rounded-full"
+                              style={{
+                                backgroundColor: repo.color,
+                                opacity: isVisible ? 1 : 0.35,
+                              }}
+                            />
+                            <span
+                              className={`font-mono ${
+                                !isVisible
+                                  ? 'line-through text-zinc-500'
+                                  : isHovered
+                                    ? 'text-white'
+                                    : 'text-zinc-200'
+                              }`}
+                            >
+                              {repo.repoShortName}
+                            </span>
+                            {isVisible && activeRepo ? (
+                              <>
+                                <span className="font-mono font-semibold tabular-nums text-zinc-100">
+                                  {activeRepo.sharePct.toFixed(0)}%
+                                </span>
+                                <span className="font-mono text-[10px] text-zinc-500">
+                                  ({formatCompactNumber(activeRepo.totalActions)})
+                                </span>
+                              </>
+                            ) : (
+                              <span className="font-mono text-[10px] text-zinc-500">oculto</span>
+                            )}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => soloRepo(repo.repoFullName)}
+                            title={`Aislar ${repo.repoShortName}`}
+                            aria-label={`Aislar ${repo.repoShortName}`}
+                            className="flex items-center self-stretch border-l border-zinc-800 px-2 text-zinc-400 hover:text-indigo-300"
+                          >
+                            <Focus size={14} />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => onOpenRepoRadiography(repo.repoFullName, report.isDemo)}
+                            title={`Abrir radiografía completa de ${repo.repoFullName}`}
+                            aria-label={`Abrir radiografía de ${repo.repoShortName}`}
+                            className="flex items-center self-stretch border-l border-zinc-800/80 px-1.5 text-zinc-500 transition-colors hover:text-indigo-300"
+                          >
+                            <ArrowUpRight className="h-3 w-3" />
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
                 </div>
-              </div>
-              )}
+              </details>
+            )}
 
-              {/* 4 Visual Lens Tabs (Saneamiento del Backlog featured first) */}
-              <div
-                className={`${fullRepoSummaries.length > 0 ? 'mt-6' : ''} flex flex-wrap items-center gap-1.5 border-b border-zinc-800/80 pb-3 text-xs`}
-              >
-                <button
-                  type="button"
-                  onClick={() => setActiveTab('sanitation')}
-                  className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 font-medium transition-colors ${
-                    activeTab === 'sanitation'
-                      ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-200'
-                      : 'border-zinc-800 bg-zinc-950/60 text-zinc-300 hover:border-emerald-500/35 hover:text-emerald-200'
-                  }`}
-                >
-                  <ShieldCheck className="h-3.5 w-3.5" />
-                  Saneamiento del Backlog
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setActiveTab('route')}
-                  className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 font-medium transition-colors ${
-                    activeTab === 'route'
-                      ? 'border-indigo-500/50 bg-indigo-500/15 text-indigo-200'
-                      : 'border-zinc-800 bg-zinc-950/60 text-zinc-400 hover:text-zinc-200'
-                  }`}
-                >
-                  <Route className="h-3.5 w-3.5" />
-                  Mapa animado de ruta
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setActiveTab('timeline')}
-                  className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 font-medium transition-colors ${
-                    activeTab === 'timeline'
-                      ? 'border-indigo-500/50 bg-indigo-500/15 text-indigo-200'
-                      : 'border-zinc-800 bg-zinc-950/60 text-zinc-400 hover:text-zinc-200'
-                  }`}
-                >
-                  <BarChart3 className="h-3.5 w-3.5" />
-                  Actividad en el tiempo
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setActiveTab('worklog')}
-                  className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 font-medium transition-colors ${
-                    activeTab === 'worklog'
-                      ? 'border-indigo-500/50 bg-indigo-500/15 text-indigo-200'
-                      : 'border-zinc-800 bg-zinc-950/60 text-zinc-400 hover:text-zinc-200'
-                  }`}
-                >
-                  <ListChecks className="h-3.5 w-3.5" />
-                  Registro de trabajo ({visibleEvents.length})
-                </button>
-              </div>
+            <ModePanel active={activeTab === 'sanitation'}>
+              <BotBacklogSanitation
+                report={sanitationReport}
+                loading={loadingSanitation}
+                error={sanitationError}
+                hasToken={hasToken}
+                isDemo={report.isDemo}
+                batchPattern={batchPattern}
+                onApplyBatchPattern={handleApplyBatchPattern}
+                onRetryLive={() => {
+                  if (report && !report.isDemo) {
+                    void loadLiveSanitation(report, batchPattern, true);
+                  }
+                }}
+                onLoadDemo={handleQuickDemo}
+                onOpenTokenModal={onOpenTokenModal}
+                onSelectRangePreset={handleSelectPreset}
+                visibleRepos={visibleRepos}
+                hoveredRepoFullName={hoveredRepoFullName}
+                colorMap={stableColorMap}
+                subsetBuckets={activeSubsetBuckets}
+                loadingSubset={loadingSubset}
+                subsetError={subsetError}
+                onRetrySubset={() => setSubsetRetryTick((t) => t + 1)}
+                onHoverRepo={setHoveredRepoFullName}
+                onToggleRepo={toggleRepoVisibility}
+                onSoloRepo={soloRepo}
+                onShowAllRepos={showAllRepos}
+                onOpenRepoRadiography={(full) => onOpenRepoRadiography(full, report.isDemo)}
+              />
+            </ModePanel>
 
-              {activeTab === 'sanitation' && (
-                <BotBacklogSanitation
-                  report={sanitationReport}
-                  loading={loadingSanitation}
-                  error={sanitationError}
-                  hasToken={hasToken}
-                  isDemo={report.isDemo}
-                  batchPattern={batchPattern}
-                  onApplyBatchPattern={handleApplyBatchPattern}
-                  onRetryLive={() => {
-                    if (report && !report.isDemo) {
-                      void loadLiveSanitation(report, batchPattern, true);
-                    }
-                  }}
-                  onLoadDemo={handleQuickDemo}
-                  onOpenTokenModal={onOpenTokenModal}
-                  onSelectRangePreset={handleSelectPreset}
-                  visibleRepos={visibleRepos}
-                  hoveredRepoFullName={hoveredRepoFullName}
-                  colorMap={stableColorMap}
-                  subsetBuckets={activeSubsetBuckets}
-                  loadingSubset={loadingSubset}
-                  subsetError={subsetError}
-                  onRetrySubset={() => setSubsetRetryTick((t) => t + 1)}
-                  onHoverRepo={setHoveredRepoFullName}
-                  onToggleRepo={toggleRepoVisibility}
-                  onSoloRepo={soloRepo}
-                  onShowAllRepos={showAllRepos}
-                  onOpenRepoRadiography={(full) => onOpenRepoRadiography(full, report.isDemo)}
-                />
-              )}
+            {activeTab === 'route' && (
+              <BotRouteMap
+                botHandle={report.botHandle}
+                events={visibleEvents}
+                repoSummaries={activeRepoSummaries}
+                samplingStrategy={report.samplingStrategy}
+                hoveredRepoFullName={hoveredRepoFullName}
+                onHoverRepo={setHoveredRepoFullName}
+                onToggleRepo={toggleRepoVisibility}
+                onSoloRepo={soloRepo}
+              />
+            )}
 
-              {activeTab === 'route' && (
-                <BotRouteMap
-                  botHandle={report.botHandle}
-                  events={visibleEvents}
-                  repoSummaries={activeRepoSummaries}
-                  samplingStrategy={report.samplingStrategy}
-                  hoveredRepoFullName={hoveredRepoFullName}
-                  onHoverRepo={setHoveredRepoFullName}
-                  onToggleRepo={toggleRepoVisibility}
-                  onSoloRepo={soloRepo}
-                />
-              )}
+            {activeTab === 'timeline' && (
+              <BotTimelineChart
+                events={visibleEvents}
+                repoSummaries={activeRepoSummaries}
+                fromMs={report.fromMs}
+                toMs={report.toMs}
+                exactTimeline={report.exactTimeline}
+                samplingStrategy={report.samplingStrategy}
+                hasHiddenRepos={hiddenRepoCount > 0}
+                hoveredRepoFullName={hoveredRepoFullName}
+                onHoverRepo={setHoveredRepoFullName}
+                onOpenRepoRadiography={(full) => onOpenRepoRadiography(full, report.isDemo)}
+                onOpenTokenModal={onOpenTokenModal}
+              />
+            )}
 
-              {activeTab === 'timeline' && (
-                <BotTimelineChart
-                  events={visibleEvents}
-                  repoSummaries={activeRepoSummaries}
-                  fromMs={report.fromMs}
-                  toMs={report.toMs}
-                  exactTimeline={report.exactTimeline}
-                  samplingStrategy={report.samplingStrategy}
-                  hasHiddenRepos={hiddenRepoCount > 0}
-                  hoveredRepoFullName={hoveredRepoFullName}
-                  onHoverRepo={setHoveredRepoFullName}
-                  onOpenRepoRadiography={(full) => onOpenRepoRadiography(full, report.isDemo)}
-                  onOpenTokenModal={onOpenTokenModal}
-                />
-              )}
-
-              {activeTab === 'worklog' && (
-                <BotWorkLog
-                  events={visibleEvents}
-                  repoSummaries={activeRepoSummaries}
-                  samplingStrategy={report.samplingStrategy}
-                  hoveredRepoFullName={hoveredRepoFullName}
-                  onHoverRepo={setHoveredRepoFullName}
-                />
-              )}
-            </section>
-          )}
+            {activeTab === 'worklog' && (
+              <BotWorkLog
+                events={visibleEvents}
+                repoSummaries={activeRepoSummaries}
+                samplingStrategy={report.samplingStrategy}
+                hoveredRepoFullName={hoveredRepoFullName}
+                onHoverRepo={setHoveredRepoFullName}
+              />
+            )}
+          </section>
         </>
       )}
     </div>

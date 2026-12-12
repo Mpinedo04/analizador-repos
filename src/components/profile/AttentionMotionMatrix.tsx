@@ -1,3 +1,4 @@
+import { usePanelVisible } from '../ModePanel';
 import {
   AlertTriangle,
   Eye,
@@ -117,6 +118,7 @@ export function AttentionMotionMatrix({
   const [needsTokenHint, setNeedsTokenHint] = useState(false);
 
   const [frameProgress, setFrameProgress] = useState(0);
+  const panelVisible = usePanelVisible();
   const [isPlaying, setIsPlaying] = useState(false);
   const [localHoveredName, setLocalHoveredName] = useState<string | null>(null);
 
@@ -192,7 +194,7 @@ export function AttentionMotionMatrix({
 
   // 60fps smooth playback loop via requestAnimationFrame
   useEffect(() => {
-    if (!isPlaying || !motionBundle || maxFrameIndex <= 0) {
+    if (!panelVisible || !isPlaying || !motionBundle || maxFrameIndex <= 0) {
       if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
       lastTickRef.current = null;
       return;
@@ -224,7 +226,7 @@ export function AttentionMotionMatrix({
       if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
       lastTickRef.current = null;
     };
-  }, [isPlaying, motionBundle, maxFrameIndex, speed]);
+  }, [panelVisible, isPlaying, motionBundle, maxFrameIndex, speed]);
 
   // Fetch real GraphQL trajectories for visible repos (up to 10)
   const loadLiveMotion = useCallback(

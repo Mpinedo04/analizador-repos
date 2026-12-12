@@ -1,3 +1,4 @@
+import { usePanelVisible } from '../ModePanel';
 import {
   ArrowRight,
   Bot,
@@ -52,6 +53,7 @@ export function BotRouteMap({
   const [showTrails, setShowTrails] = useState(true);
   const [hopsOnlyPlayback, setHopsOnlyPlayback] = useState(false);
   const [speed, setSpeed] = useState<0.5 | 1 | 2 | 4>(1);
+  const panelVisible = usePanelVisible();
   const [isPlaying, setIsPlaying] = useState(false);
   const [progress, setProgress] = useState(0);
 
@@ -107,7 +109,7 @@ export function BotRouteMap({
 
   // 60fps smooth playback loop
   useEffect(() => {
-    if (!isPlaying || maxIdx <= 0) {
+    if (!panelVisible || !isPlaying || maxIdx <= 0) {
       if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
       lastTickRef.current = null;
       return;
@@ -139,7 +141,7 @@ export function BotRouteMap({
       if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
       lastTickRef.current = null;
     };
-  }, [isPlaying, maxIdx, speed]);
+  }, [panelVisible, isPlaying, maxIdx, speed]);
 
   // Per-repo total inside `filteredEvents` so station progress rings always reach 100% cleanly
   const sampledTotalByRepo = useMemo(() => {

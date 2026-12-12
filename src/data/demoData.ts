@@ -5,6 +5,7 @@ import type {
   RepoAnalysis,
   RepoMetadata,
 } from '../types/github';
+import { getDemoBotOrgRepos } from '../utils/botMonitor';
 import { calculateHealthScore } from '../utils/healthScore';
 
 export interface PresetRepoInfo {
@@ -39,6 +40,11 @@ interface DemoRepoSeed {
 const daysAgoISO = (days: number) =>
   new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString();
 
+const demoAvatar = (letter: string) =>
+  'data:image/svg+xml,' + encodeURIComponent(
+    `<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48"><rect width="48" height="48" fill="#312e65"/><text x="24" y="33" text-anchor="middle" fill="#c7d2fe" font-family="sans-serif" font-weight="bold" font-size="26">${letter}</text></svg>`
+  );
+
 const DEMO_SEEDS: DemoRepoSeed[] = [
   {
     metadata: {
@@ -48,7 +54,7 @@ const DEMO_SEEDS: DemoRepoSeed[] = [
       description:
         'Herramienta de edición y composición visual con pipeline de filtros GPU en tiempo real.',
       htmlUrl: 'https://github.com/storytold/photocraft',
-      avatarUrl: 'https://avatars.githubusercontent.com/u/9919?v=4',
+      avatarUrl: demoAvatar('S'),
       stars: 4820,
       forks: 312,
       language: 'TypeScript',
@@ -96,7 +102,7 @@ const DEMO_SEEDS: DemoRepoSeed[] = [
       description:
         'Arquitectura extensible de nodos y plugins impulsados por IA para flujos creativos.',
       htmlUrl: 'https://github.com/storytold/craft-anything',
-      avatarUrl: 'https://avatars.githubusercontent.com/u/9919?v=4',
+      avatarUrl: demoAvatar('S'),
       stars: 2940,
       forks: 465,
       language: 'TypeScript',
@@ -144,7 +150,7 @@ const DEMO_SEEDS: DemoRepoSeed[] = [
       description:
         'Suite comunitaria de herramientas, automatizaciones y utilidades para dispositivos PS5.',
       htmlUrl: 'https://github.com/boykopovar/AnyPS5',
-      avatarUrl: 'https://avatars.githubusercontent.com/u/583231?v=4',
+      avatarUrl: demoAvatar('B'),
       stars: 1650,
       forks: 198,
       language: 'C++',
@@ -191,7 +197,7 @@ const DEMO_SEEDS: DemoRepoSeed[] = [
       name: 'canvas-engine',
       description: 'Motor ligero de renderizado 2D/WebGL para editores colaborativos.',
       htmlUrl: 'https://github.com/storytold/canvas-engine',
-      avatarUrl: 'https://avatars.githubusercontent.com/u/9919?v=4',
+      avatarUrl: demoAvatar('S'),
       stars: 1240,
       forks: 88,
       language: 'Rust',
@@ -237,7 +243,7 @@ const DEMO_SEEDS: DemoRepoSeed[] = [
       name: 'legacy-exporter',
       description: 'CLI de exportación a formatos heredados PSD, EPS y PDF vectorial.',
       htmlUrl: 'https://github.com/storytold/legacy-exporter',
-      avatarUrl: 'https://avatars.githubusercontent.com/u/9919?v=4',
+      avatarUrl: demoAvatar('S'),
       stars: 760,
       forks: 112,
       language: 'Python',
@@ -283,7 +289,7 @@ const DEMO_SEEDS: DemoRepoSeed[] = [
       name: 'design-tokens',
       description: 'Sistema compartido de tokens de diseño, tipografía y temas accesibles.',
       htmlUrl: 'https://github.com/storytold/design-tokens',
-      avatarUrl: 'https://avatars.githubusercontent.com/u/9919?v=4',
+      avatarUrl: demoAvatar('S'),
       stars: 590,
       forks: 41,
       language: 'TypeScript',
@@ -353,6 +359,18 @@ export function getDemoRepoAnalysis(fullName?: string): RepoAnalysis {
       (s) => s.metadata.fullName.toLowerCase() === fullName.toLowerCase()
     );
     if (found) return seedToAnalysis(found);
+    const extra = getDemoBotOrgRepos().find(repo => repo.fullName.toLowerCase() === fullName.toLowerCase());
+    if (extra) {
+      // Additional projects that only appear in the bot demo.
+      return seedToAnalysis({
+        metadata: { ...DEMO_SEEDS[0].metadata, ...extra, latestRelease: null, updatedAt: extra.pushedAt },
+        metrics: {
+          ...DEMO_SEEDS[0].metrics,
+          openIssues: Math.ceil(extra.stars / 30),
+          openPrs: Math.ceil(extra.stars / 70),
+        },
+      });
+    }
   }
   return seedToAnalysis(DEMO_SEEDS[0]);
 }
@@ -383,7 +401,8 @@ export function getDemoProfileBundle(): {
   const profile: GitHubProfile = {
     login: 'storytold',
     name: 'Storytold (Demo)',
-    avatarUrl: 'https://avatars.githubusercontent.com/u/9919?v=4',
+    isDemo: true,
+    avatarUrl: demoAvatar('S'),
     bio: 'Ecosistema de herramientas creativas y motores open-source (datos de demostración).',
     htmlUrl: 'https://github.com/storytold',
     type: 'Organization',

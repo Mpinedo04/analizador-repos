@@ -71,7 +71,7 @@ export function WatchlistBar({
 
       <div>
         {saving ? (
-          <form onSubmit={handleSave} className="flex items-center gap-1.5">
+          <form onSubmit={handleSave} className="flex flex-wrap items-center gap-1.5">
             <input
               type="text"
               value={listName}

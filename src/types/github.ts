@@ -42,6 +42,7 @@ export interface BusFactorMetrics {
 }
 
 export interface RepoActivityMetrics {
+  partial?: boolean;
   openIssues: number;
   openPrs: number;
   created30d: number;
@@ -124,6 +125,7 @@ export interface Watchlist {
 export type AppMode = 'radiography' | 'profile' | 'comparator' | 'bot';
 
 export interface GitHubProfile {
+  isDemo?: boolean;
   login: string;
   name: string | null;
   avatarUrl: string;
@@ -440,6 +442,7 @@ export interface BotExactTimeline {
 }
 
 export interface BotMonitorReport {
+  fromCache?: boolean;
   botHandle: string;
   resolvedQueryAuthor: string;
   scope: string;

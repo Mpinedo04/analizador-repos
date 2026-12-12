@@ -1,3 +1,17 @@
+@font-face {
+  font-family: 'Inter';
+  font-weight: 100 900;
+  font-display: swap;
+  src: url('@fontsource-variable/inter/files/inter-latin-wght-normal.woff2') format('woff2');
+}
+
+@font-face {
+  font-family: 'JetBrains Mono';
+  font-weight: 100 800;
+  font-display: swap;
+  src: url('@fontsource-variable/jetbrains-mono/files/jetbrains-mono-latin-wght-normal.woff2') format('woff2');
+}
+
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
@@ -71,4 +85,55 @@ input[type='range'].rp-slider::-moz-range-thumb {
 }
 ::-webkit-scrollbar-thumb:hover {
   background: #3f3f46;
+}
+
+@layer components {
+  .rp-control {
+    @apply inline-flex min-h-9 items-center justify-center gap-1.5 rounded-lg border border-zinc-700/80 bg-zinc-900 px-3 py-1.5 text-xs font-medium text-zinc-200 transition-colors hover:border-indigo-400/60 hover:text-indigo-200 disabled:opacity-50;
+  }
+  .rp-label {
+    @apply text-sm font-semibold tracking-tight text-zinc-100;
+  }
+  .rp-panel {
+    @apply rounded-2xl border border-zinc-800 bg-surface p-4 sm:p-5;
+  }
+  .rp-toolbar {
+    @apply flex flex-wrap items-center justify-between gap-2;
+  }
+}
+
+html { scroll-padding-top: 78px; }
+:focus-visible { outline: 2px solid #a5b4fc !important; outline-offset: 3px; }
+.text-zinc-500 { color: #9696a3; }
+.text-\[11px\] { font-size: .75rem; }
+.text-\[10px\] { font-size: .6875rem; }
+button, summary { touch-action: manipulation; }
+summary { cursor: pointer; }
+@media (min-width: 640px) and (max-width: 1023px) {
+  html { scroll-padding-top: 124px; }
+}
+@media (max-width: 639px) {
+  html { scroll-padding-bottom: calc(80px + env(safe-area-inset-bottom)); }
+  .rp-nav {
+    position: fixed;
+    inset: auto 0 0;
+    border-top-width: 1px;
+    padding: 6px 4px calc(6px + env(safe-area-inset-bottom));
+    box-shadow: 0 -8px 20px #0004;
+  }
+  .rp-nav button {
+    flex-direction: column;
+    padding: 8px 0;
+    gap: 5px;
+    font-size: clamp(10px, 2.85vw, 12px);
+    min-width: 0;
+  }
+  .rp-nav button svg { width: 18px; height: 18px; }
+  .rp-nav button[aria-current] { color: #c7d2fe; background: #6366f126; }
+  main button { min-height: 34px; }
+  main input:not([type=checkbox],[type=range]) { font-size: 16px; }
+  main section { min-width: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition-duration: 0s !important; animation-duration: .01ms !important; }
 }

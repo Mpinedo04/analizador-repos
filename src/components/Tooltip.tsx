@@ -1,5 +1,7 @@
 import { HelpCircle } from 'lucide-react';
-import { useState } from 'react';
+import { useId, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { usePanelVisible } from './ModePanel';
 
 interface TooltipProps {
   text: string;
@@ -7,39 +9,88 @@ interface TooltipProps {
 }
 
 export function InfoTooltip({ text, align = 'center' }: TooltipProps) {
+  const id = useId();
+  const button = useRef<HTMLButtonElement>(null);
+  const tip = useRef<HTMLSpanElement>(null);
   const [open, setOpen] = useState(false);
+  const visible = usePanelVisible();
 
-  const alignClasses =
-    align === 'left'
-      ? 'left-0'
-      : align === 'right'
-        ? 'right-0'
-        : 'left-1/2 -translate-x-1/2';
+  useLayoutEffect(() => {
+    if (!open) return;
+    if (!visible || !button.current || !tip.current) {
+      setOpen(false);
+      return;
+    }
+    const rect = button.current.getBoundingClientRect();
+    const box = tip.current;
+    const left =
+      align === 'left'
+        ? rect.left
+        : align === 'right'
+          ? rect.right - box.offsetWidth
+          : rect.left + (rect.width - box.offsetWidth) / 2;
+    box.style.left = Math.max(8, Math.min(left, window.innerWidth - box.offsetWidth - 8)) + 'px';
+    box.style.top =
+      (rect.top >= box.offsetHeight + 10 ? rect.top - box.offsetHeight - 8 : rect.bottom + 8) +
+      'px';
+
+    const close = () => setOpen(false);
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.stopPropagation();
+        close();
+      }
+    };
+    const outside = (event: PointerEvent) => {
+      if (!button.current?.contains(event.target as Node)) close();
+    };
+    document.addEventListener('keydown', escape, true);
+    document.addEventListener('pointerdown', outside);
+    window.addEventListener('scroll', close, true);
+    window.addEventListener('resize', close);
+    return () => {
+      document.removeEventListener('keydown', escape, true);
+      document.removeEventListener('pointerdown', outside);
+      window.removeEventListener('scroll', close, true);
+      window.removeEventListener('resize', close);
+    };
+  }, [open, visible, align, text]);
 
   return (
-    <span
-      className="relative inline-flex items-center"
-      onMouseEnter={() => setOpen(true)}
-      onMouseLeave={() => setOpen(false)}
-    >
+    <>
       <button
+        ref={button}
         type="button"
-        onClick={() => setOpen((prev) => !prev)}
-        onFocus={() => setOpen(true)}
+        onPointerEnter={(event) => {
+          if (event.pointerType === 'mouse') setOpen(true);
+        }}
+        onPointerLeave={(event) => {
+          if (event.pointerType === 'mouse') setOpen(false);
+        }}
+        onFocus={(event) => {
+          if (event.target.matches(':focus-visible')) setOpen(true);
+        }}
+        onClick={() => setOpen(true)}
         onBlur={() => setOpen(false)}
-        aria-label={text}
-        className="inline-flex h-4 w-4 items-center justify-center rounded-full text-zinc-500 transition-colors hover:text-zinc-200 focus:outline-none focus:text-indigo-400"
+        aria-label="Más información"
+        aria-describedby={open ? id : undefined}
+        className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-zinc-400 hover:text-zinc-200 focus:text-indigo-300"
       >
-        <HelpCircle className="h-3.5 w-3.5" />
+        <HelpCircle size={15} />
       </button>
-      {open && (
-        <span
-          role="tooltip"
-          className={`pointer-events-none absolute bottom-full z-50 mb-2 w-64 rounded-lg border border-zinc-700/80 bg-zinc-900/95 px-3 py-2 text-xs font-normal leading-relaxed text-zinc-200 shadow-xl backdrop-blur-md ${alignClasses}`}
-        >
-          {text}
-        </span>
-      )}
-    </span>
+      {open &&
+        visible &&
+        createPortal(
+          <span
+            ref={tip}
+            id={id}
+            role="tooltip"
+            className="pointer-events-none fixed z-[70] w-72 max-w-[calc(100vw-16px)] rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-2 text-xs leading-relaxed text-zinc-200 shadow-xl"
+          >
+            {text}
+          </span>,
+          document.body
+        )}
+    </>
   );
 }

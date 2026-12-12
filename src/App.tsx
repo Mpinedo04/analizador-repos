@@ -1,5 +1,7 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { GuideSidebar } from './components/GuideSidebar';
+import { ModePanel } from './components/ModePanel';
+import { recordRepo, clearSnapshots } from './services/snapshots';
 import { Header } from './components/Header';
 import { TokenModal } from './components/TokenModal';
 import { BotMonitorView } from './components/bot/BotMonitorView';
@@ -7,7 +9,6 @@ import { ComparatorView } from './components/comparator/ComparatorView';
 import { ProfileExplorerView } from './components/profile/ProfileExplorerView';
 import { RadiographyView } from './components/radiography/RadiographyView';
 import {
-  getAllDemoAnalyses,
   getDemoOrgAnalyses,
   getDemoProfileBundle,
   getDemoRepoAnalysis,
@@ -51,6 +52,24 @@ import { calculateHealthScore } from './utils/healthScore';
 
 export default function App() {
   const [mode, setMode] = useState<AppMode>('radiography');
+  const lastMode = useRef(mode);
+  const positions = useRef<Partial<Record<AppMode, number>>>({});
+  const navigate = useCallback((next: AppMode, reset = false) => {
+    positions.current[lastMode.current] = window.scrollY;
+    if (reset) positions.current[next] = 0;
+    setMode(next);
+  }, []);
+  useLayoutEffect(() => {
+    lastMode.current = mode;
+    window.scrollTo(0, positions.current[mode] ?? 0);
+  }, [mode]);
+
+  const [, refreshHistory] = useState(0);
+  const handleClearHistory = () => {
+    const cleared = clearSnapshots();
+    refreshHistory(n => n + 1);
+    return cleared;
+  };
   const [rateLimit, setRateLimit] = useState<RateLimitState>(() => getRateLimitState());
   const [tokenModalOpen, setTokenModalOpen] = useState(false);
   const [storedToken, setStoredTokenState] = useState<string>(() => getStoredToken());
@@ -61,7 +80,7 @@ export default function App() {
     } catch {
       // Ignore storage errors
     }
-    return typeof window !== 'undefined' ? window.innerWidth >= 1024 : true;
+    return false;
   });
 
   const handleToggleGuide = useCallback(() => {
@@ -117,6 +136,7 @@ export default function App() {
   const profileAbortRef = useRef<AbortController | null>(null);
 
   // Mode 4: Bot Monitor shortcut context
+  const [botShortcutId, setBotShortcutId] = useState(0);
   const [botMonitorScope, setBotMonitorScope] = useState<string>('storytold');
   const [botMonitorHandle, setBotMonitorHandle] = useState<string>('autocraft-bot[bot]');
 
@@ -130,6 +150,7 @@ export default function App() {
   // Propagate any fresh completed RepoAnalysis across Radiography, Profile, and Comparator
   const syncRepoAcrossModes = useCallback((completed: RepoAnalysis) => {
     if (completed.loadingPhase !== 'complete' || completed.isDemo) return;
+    recordRepo(completed);
     const key = completed.fullName.toLowerCase();
 
     setRadiographyAnalysis((prev) =>
@@ -232,7 +253,7 @@ export default function App() {
   useEffect(() => {
     pruneExpiredCache();
     const unsubscribe = subscribeRateLimit(setRateLimit);
-    void syncRateLimit();
+    // Live requests update the quota from their response headers.
 
     // Auto-load repository from ?repo=owner/repo URL parameter if present
     try {
@@ -569,9 +590,8 @@ export default function App() {
   const handleOpenRadiographyFromComparator = useCallback((analysis: RepoAnalysis) => {
     radioAbortRef.current?.abort();
     setRadiographyAnalysis(analysis);
-    setMode('radiography');
-    window.scrollTo({ top: 0, behavior: 'smooth' });
-  }, []);
+    navigate('radiography', true);
+  }, [navigate]);
 
   const comparedRepoNames = useMemo(
     () => new Set(comparedRepos.map((r) => r.fullName.toLowerCase())),
@@ -586,11 +606,10 @@ export default function App() {
       // Always upsert so the comparator row gets the latest refreshed snapshot
       upsertComparedRepo(analysis);
       if (alreadyPresent) {
-        setMode('comparator');
-        window.scrollTo({ top: 0, behavior: 'smooth' });
+        navigate('comparator', true);
       }
     },
-    [comparedRepos, upsertComparedRepo]
+    [comparedRepos, upsertComparedRepo, navigate]
   );
 
   // Mode 3: Profile / User Explorer handlers
@@ -695,6 +714,12 @@ export default function App() {
       .map((r) => r.fullName);
 
     if (selectedFullNames.length === 0) return;
+    if (profileData?.isDemo) {
+      const results = selectedFullNames.map(getDemoRepoAnalysis);
+      setProfileAnalyses(Object.fromEntries(results.map(item => [item.fullName.toLowerCase(), item])));
+      setProfileActiveRepo(results[0].fullName);
+      return;
+    }
 
     profileAbortRef.current?.abort();
     const controller = new AbortController();
@@ -783,7 +808,7 @@ export default function App() {
       setIsProfileAnalyzing(false);
       setProfileProgress(null);
     }
-  }, [profileRepos, profileSelected, syncRepoAcrossModes]);
+  }, [profileData, profileRepos, profileSelected, syncRepoAcrossModes]);
 
   const handleCancelProfileAnalysis = useCallback(() => {
     profileAbortRef.current?.abort();
@@ -830,46 +855,40 @@ export default function App() {
       list.forEach((item) => map.set(item.fullName.toLowerCase(), item));
       return Array.from(map.values());
     });
-    setMode('comparator');
-    window.scrollTo({ top: 0, behavior: 'smooth' });
-  }, []);
+    navigate('comparator', true);
+  }, [navigate]);
 
   const handleOpenBotMonitorForOrg = useCallback((orgLogin: string) => {
+    setBotShortcutId(id => id + 1);
     setBotMonitorScope(orgLogin);
     setBotMonitorHandle(
       orgLogin.toLowerCase() === 'storytold' ? 'autocraft-bot[bot]' : 'dependabot[bot]'
     );
-    setMode('bot');
-    window.scrollTo({ top: 0, behavior: 'smooth' });
-  }, []);
+    navigate('bot', true);
+  }, [navigate]);
 
   const handleOpenRepoFromBotMonitor = useCallback(
     (fullName: string, fromDemo?: boolean) => {
-      setMode('radiography');
-      window.scrollTo({ top: 0, behavior: 'smooth' });
+      navigate('radiography', true);
       if (fromDemo) {
-        const hasExactDemo = getAllDemoAnalyses().some(
-          (d) => d.fullName.toLowerCase() === fullName.toLowerCase()
-        );
-        if (hasExactDemo) {
-          radioAbortRef.current?.abort();
-          setRadiographyAnalysis(getDemoRepoAnalysis(fullName));
-          return;
-        }
+        radioAbortRef.current?.abort();
+        setRadiographyAnalysis(getDemoRepoAnalysis(fullName));
+        return;
       }
       const parsed = parseRepoInput(fullName);
       if (parsed) {
         void handleAnalyzeSingle(parsed.owner, parsed.repo);
       }
     },
-    [handleAnalyzeSingle]
+    [handleAnalyzeSingle, navigate]
   );
 
   return (
-    <div className="flex min-h-screen flex-col">
+    <div className="flex min-h-screen flex-col pb-[calc(4.5rem+env(safe-area-inset-bottom))] sm:pb-0">
       <Header
         mode={mode}
-        onModeChange={setMode}
+        onModeChange={navigate}
+        onCheckQuota={() => void syncRateLimit()}
         rateLimit={rateLimit}
         onOpenTokenModal={() => setTokenModalOpen(true)}
         guideOpen={guideOpen}
@@ -878,8 +897,8 @@ export default function App() {
 
       <div className="flex flex-1 items-start">
         <div className="flex min-w-0 flex-1 flex-col">
-          <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-6 sm:px-6 sm:py-8">
-            {mode === 'radiography' ? (
+          <main className="mx-auto w-full max-w-6xl flex-1 px-3 py-4 sm:px-6 sm:py-6">
+            <ModePanel active={mode === 'radiography'}>
               <RadiographyView
                 analysis={radiographyAnalysis}
                 recentRepos={recentRepos}
@@ -890,7 +909,8 @@ export default function App() {
                 onOpenTokenModal={() => setTokenModalOpen(true)}
                 onAddToComparator={handleAddCurrentToComparator}
               />
-            ) : mode === 'profile' ? (
+            </ModePanel>
+            <ModePanel active={mode === 'profile'}>
               <ProfileExplorerView
                 profile={profileData}
                 repos={profileRepos}
@@ -916,15 +936,18 @@ export default function App() {
                 onOpenBotMonitor={handleOpenBotMonitorForOrg}
                 onOpenTokenModal={() => setTokenModalOpen(true)}
               />
-            ) : mode === 'bot' ? (
+            </ModePanel>
+            <ModePanel active={mode === 'bot'}>
               <BotMonitorView
                 hasToken={Boolean(storedToken)}
+                shortcutId={botShortcutId}
                 initialScope={botMonitorScope}
                 initialBotHandle={botMonitorHandle}
                 onOpenRepoRadiography={handleOpenRepoFromBotMonitor}
                 onOpenTokenModal={() => setTokenModalOpen(true)}
               />
-            ) : (
+            </ModePanel>
+            <ModePanel active={mode === 'comparator'}>
               <ComparatorView
                 items={comparedRepos}
                 watchlists={watchlists}
@@ -944,17 +967,18 @@ export default function App() {
                 onLoadDemoComparison={handleLoadDemoComparison}
                 onOpenTokenModal={() => setTokenModalOpen(true)}
               />
-            )}
+            </ModePanel>
           </main>
 
-          <footer className="border-t border-zinc-900 py-5 text-center text-xs text-zinc-600">
+          <footer className="border-t border-zinc-900 py-5 text-center text-xs text-zinc-500">
             <div className="mx-auto max-w-6xl px-4 sm:px-6">
-              RepoPulse · Análisis directo desde cliente con GitHub Search API (issues y PRs separados) · Caché local de 15 min
+              RepoPulse · Análisis local con GitHub · Caché local de 15 min
             </div>
           </footer>
         </div>
 
         <GuideSidebar
+          onClearHistory={handleClearHistory}
           isOpen={guideOpen}
           hasToken={Boolean(storedToken)}
           onClose={handleToggleGuide}

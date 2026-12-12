@@ -1,60 +1,70 @@
-# Guía rápida de RepoPulse v2.0
+# Guía rápida de RepoPulse 2.1
 
-Referencia corta y práctica para usar la app e interpretar la salud real de cualquier repositorio de GitHub.
+Arranca la aplicación con `npm install` y `npm run dev`. Abre [RepoPulse en local](http://localhost:5173).
 
----
+Para empezar sin consumir cuota de GitHub, pulsa **Ver radiografía de ejemplo**. La demo simula una semana de cambios en `storytold/craft-anything`. Abre **¿Qué ha cambiado?** para ver por qué la nota cae de 66 a 58. Prueba **Simular mejora** y comprueba qué sucede si el equipo cierra tantas tareas como recibe.
 
-## 1. Arrancar y flujo en 3 pasos
+## Las cuatro secciones
 
-```bash
-npm install
-npm run dev
-```
+La navegación aparece arriba en escritorio y abajo en móvil. Cada sección recuerda su posición y sus controles mientras la página siga abierta. Al obtener resultados, el formulario se pliega. Puedes volver a abrirlo desde la cabecera de la sección.
 
-1. **Analiza:** pega una URL de GitHub o escribe `owner/repo` (los repos que mires quedan en **Recientes** y en `?repo=...`). Solo ves datos ficticios si pulsas **Demo**.
-2. **Entiende en 3 segundos:** bajo el veredicto verás *Mayor fortaleza*, *Mayor freno de nota* (con botón directo **Probar mejora en What-If →**) y *Contexto clave*.
-3. **Compara:** cambia a **Comparador & Org** para analizar varios repos o una organización entera, ver su **resumen ejecutivo** y guardar listas en `localStorage`.
+### Radiografía
 
----
+Pega una URL de GitHub o escribe `propietario/repositorio` y pulsa **Analizar**. Los accesos de **Consultar en GitHub** usan datos reales. También puedes abrir un repositorio mediante `?repo=propietario/repositorio`.
 
-## 2. Índice de Salud (0–100) y los 5 pilares
+- **Resumen** reúne la nota, el diagnóstico, el cambio desde la medición anterior y el principal freno. **Simular mejora** indica la ganancia estimada.
+- **Pilares** muestra el peso de cada métrica y permite consultar las fórmulas.
+- **Evolución** reconstruye la salud, las métricas y el flujo de entradas y salidas con datos de GitHub. Puedes elegir desde 24 horas hasta toda la vida del proyecto. Comprueba los avisos de cobertura si hay una muestra limitada.
+- **Simulador** permite cambiar PRs, issues, absorción y cola estancada. Pulsa **Restablecer valores reales** para deshacer la simulación.
 
-Semáforo: **verde `≥70`** · **ámbar `40–69`** · **rojo `<40`** *(base mínima `100★` en repos pequeños)*.
+### Usuario / Org
 
-| Pilar | Peso | Qué significa en la práctica | Bien | Mal |
-| :--- | :---: | :--- | :---: | :---: |
-| **Absorción (30d)** | **35%** | ¿Cierran al mismo ritmo que entran tickets nuevos cada mes? | `≥ 85%` | `< 50%` |
-| **Carga de PRs** | **25%** | Cuánto código pendiente de revisar hay frente al tamaño del repo (PRs/1k★). | `< 18` | `> 45` |
-| **Carga de Issues** | **15%** | Bugs y peticiones abiertas reales sin mezclar con PRs (issues/1k★). | `< 35` | `> 85` |
-| **Equilibrio PR/Issue** | **15%** | Proporción PRs ÷ issues abiertos. Muchos PRs frente a issues delatan atasco en revisión/CI. | `≤ 0.5x` | `> 1.2x` |
-| **Frescura de cola** | **10%** | Qué parte de la cola sigue viva. Baja cuantos más tickets lleven `+60d` abandonados sin actividad. | `< 30% +60d` | `> 60% +60d` |
+Busca un perfil o pulsa **Probar perfil demo (storytold)**. Elige repositorios y analízalos juntos. El selector se pliega para dejar espacio al resumen y al **Radar de Atención del Equipo**.
 
-- **Entradas:** todos los issues + PRs creados en el periodo.
-- **Salidas (cerrados):** todos los issues y PRs cerrados (**incluye** PRs mergeados y rechazados).
-- **PRs mergeados:** subconjunto de Salidas que corresponde a código realmente aceptado e integrado.
+Pulsa un proyecto en **¿Qué ha cambiado?** para ver su radiografía. **Volver al Radar** o **Escape** recuperan tu posición y los filtros. Con dos o más proyectos en el análisis puedes ver la matriz de salud y atención, el flujo semanal y los desarrolladores compartidos. Usa **Aislar** para centrarte en un proyecto y **↗** para abrirlo.
 
-*(Pulsa **Ver fórmulas** dentro de la tarjeta de los 5 pilares para ver la aportación exacta en puntos de cada uno).*
+### Comparador
 
----
+Añade repositorios, escanea una organización o abre una lista guardada. **Cara a cara** centra la gráfica en dos proyectos y **Ver todos** recupera el conjunto. Pulsa una barra para abrir la radiografía.
 
-## 3. Diagnósticos automáticos
+Ordena la tabla por **Evolución** para localizar subidas o caídas. El guion indica que falta una comparación. **Columnas adicionales** permite elegir las métricas visibles y el nombre de cada repositorio despliega el detalle. En móvil, cada fila se presenta como una ficha con un selector de orden común.
 
-| Etiqueta | Significado |
-| :--- | :--- |
-| **Saludable y ágil** (`≥ 75`) | Ritmo de cierre sano y colas controladas. |
-| **Activo pero congestionado** (`50–74`) | Hay movimiento, pero entra algo más de lo que sale. |
-| **Cuello de botella en revisión / CI** | Ratio PR/Issue `> 1.2x` y `> 50` PRs abiertos esperando revisión/CI. |
-| **Estancado / Deuda acumulada** | `+60d > 60%` y absorción mensual `< 40%`. |
-| **Saturado** (`< 50`) | Alta presión de cola respecto a la capacidad actual de cierre. |
+### Monitor Bot
 
----
+Introduce un bot, una aplicación o un usuario y elige una organización, un repositorio o todo GitHub. En una organización puedes seleccionar hasta 12 repositorios. Elige una ventana móvil o **Personalizado** para fijar fechas y horas. **Probar Demo AutoCraft** permite explorar el informe sin conexión.
 
-## 4. Evolución temporal y GitHub Token (GraphQL 100%)
+- **Actividad directa del bot** incluye sus acciones, los lotes de integración y los PRs en curso.
+- **Saneamiento del Backlog** mide la cola de todo el proyecto, con trabajo del equipo y del bot. Excluye los lotes según el patrón configurado. Puedes ajustar los **Hitos** y ver el flujo o la cola acumulada. En vivo, esta vista requiere un token.
+- **Mapa animado de ruta**, **Actividad en el tiempo** y **Registro de trabajo** permiten explorar los movimientos y eventos del bot. El filtro por repositorios se comparte entre las vistas.
 
-La gráfica temporal ofrece **5 rangos** (`24h`, `3d`, `1 semana`, `1 mes`, `Desde creación`) y **3 vistas** (*Salud 0–100*, *Métricas brutas* y *Flujo por tramo*):
+## ¿Qué ha cambiado?
 
-- **Sin token (`60 req/h`, `10 search/min`):** usa una muestra reciente de eventos REST (ideal para repos pequeños/medianos; en repos masivos marca con una zona ámbar las fechas anteriores a la muestra).
-- **Con Classic Token sin scopes (`5.000 req/h`, recomendado):** activa automáticamente **GitHub GraphQL**, obteniendo **100% de cobertura real** en todo el mes o desde la creación del repo (incluso en repos con +10.000 tickets/mes como `storytold/photocraft`) gastando solo **~2 puntos de 5.000/h**, cacheado **15 min** en `localStorage`.
-- **¿Por qué una línea puede ir recta?**
-  - **Equilibrio en 100:** buena señal — el ratio PR/Issue se mantuvo `≤ 0.5x`.
-  - **Frescura en 100:** en repos con menos de 60 días es imposible tener deuda `+60d`.
+El navegador guarda las **dos últimas mediciones completas** por repositorio y por consulta comparable del bot. La primera sirve de referencia. Para obtener la segunda puedes usar **Actualizar** en un informe real o repetir la consulta cuando caduque la caché de 15 minutos. La comparación se calcula localmente y no requiere consultas adicionales.
+
+- Las lecturas de caché, los errores, las muestras parciales, las simulaciones y las demos quedan fuera del historial. Las demos llevan su propia referencia ficticia.
+- La radiografía desglosa las diferencias entre ambas fechas. Las aportaciones de los pilares son aproximadas por el redondeo de la nota.
+- El Monitor compara PRs creados y fusionados cuando coinciden el bot, el alcance, los repositorios, la fuente, la cobertura y el rango. Una ventana móvil se compara con otra del mismo tipo. Las fechas personalizadas deben coincidir exactamente. Restaura todos los repositorios para ver los cambios del bot.
+- Las mediciones se guardan en el almacenamiento local de ese navegador. **Guía → Usar → Borrar historial de cambios** elimina las mediciones tras confirmar y conserva las listas, el token y la caché. Si el almacenamiento está bloqueado o lleno, es posible que no se guarden los cambios.
+
+## Cómo interpretar la nota
+
+| Pilar | Peso | Qué mide |
+| --- | ---: | --- |
+| Absorción | 35 % | Cierres frente a entradas de los últimos 30 días. El pilar alcanza el máximo al 100 %. |
+| Carga de PRs | 25 % | PRs abiertos por cada 1.000 estrellas. |
+| Carga de issues | 15 % | Issues abiertos por cada 1.000 estrellas, excluyendo PRs. |
+| Equilibrio | 15 % | Relación entre PRs e issues abiertos. El valor óptimo es de 0,5 o menos. |
+| Frescura | 10 % | Porcentaje de la cola que mantiene actividad en los últimos 60 días. |
+
+Las densidades usan una base mínima de 100 estrellas. Los cierres incluyen issues cerrados y PRs tanto fusionados como descartados. Los PRs fusionados cuentan el código aceptado.
+
+La nota es verde a partir de 70, ámbar entre 40 y 69, y roja por debajo de 40. Dos alertas tienen prioridad en el diagnóstico aunque la nota sea mayor.
+
+- **Cuello de botella en revisión / CI** cuando hay más de 50 PRs abiertos y la proporción PR/issue supera 1,2.
+- **Estancado / Deuda acumulada** cuando más del 60 % de la cola lleva al menos 60 días sin actividad y la absorción es inferior al 40 %.
+
+Un repositorio sin cola abierta, entradas ni cierres recientes figura como **Estable / Sin actividad reciente**.
+
+## GitHub y cuota
+
+El botón **API** consulta la cuota. Las respuestas de GitHub también actualizan el indicador. Con **GitHub Token** puedes guardar o eliminar el token en este navegador. El token permite usar GraphQL en las vistas compatibles. La aplicación puede recurrir a REST y mostrar avisos si faltan datos.

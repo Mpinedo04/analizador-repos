@@ -83,14 +83,14 @@ export function VerdictHeader({
 
   return (
     <section className="rounded-2xl border border-zinc-800/90 bg-[#111114] p-5 sm:p-6">
-      <div className="flex flex-col gap-6 md:flex-row md:items-center md:justify-between">
+      <div className="relative flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
         {/* Left: Repo Info + Diagnosis */}
-        <div className="min-w-0 flex-1 space-y-4">
-          <div className="flex items-start gap-3.5">
+        <div className="min-w-0 flex-1 space-y-3">
+          <div className="flex min-h-[76px] items-center gap-3 pr-20 md:min-h-0 md:pr-0">
             <img
               src={metadata.avatarUrl}
               alt={metadata.owner}
-              className="h-11 w-11 shrink-0 rounded-xl border border-zinc-800 bg-zinc-900 object-cover"
+              className="hidden h-11 w-11 shrink-0 sm:block rounded-xl border border-zinc-800 bg-zinc-900 object-cover"
             />
             <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-center gap-2">
@@ -98,7 +98,7 @@ export function VerdictHeader({
                   href={metadata.htmlUrl}
                   target="_blank"
                   rel="noreferrer"
-                  className="inline-flex items-center gap-1.5 truncate text-lg font-semibold tracking-tight text-zinc-100 hover:text-indigo-300"
+                  className="inline-flex max-w-full flex-wrap items-center gap-x-1.5 break-all text-base sm:text-lg font-semibold tracking-tight text-zinc-100 hover:text-indigo-300"
                 >
                   <span className="font-normal text-zinc-400">{metadata.owner}/</span>
                   <span>{metadata.name}</span>
@@ -141,7 +141,7 @@ export function VerdictHeader({
               <div className="h-4 w-3/4 animate-pulse rounded bg-zinc-800/70" />
             </div>
           ) : health ? (
-            <div className="rounded-xl border border-zinc-800/80 bg-zinc-950/60 p-3.5">
+            <div className="space-y-1">
               <div className="flex flex-wrap items-center gap-2.5">
                 <span
                   className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-semibold ${badgeStyle}`}
@@ -255,7 +255,7 @@ export function VerdictHeader({
                 )}
               </button>
 
-              <button
+              {!isDemo && <button
                 type="button"
                 onClick={onRefresh}
                 disabled={isMetricsLoading}
@@ -264,13 +264,13 @@ export function VerdictHeader({
               >
                 <RefreshCw className={`h-3 w-3 ${isMetricsLoading ? 'animate-spin' : ''}`} />
                 Actualizar
-              </button>
+              </button>}
             </div>
           )}
         </div>
 
         {/* Right: Circular Health Score Gauge */}
-        <div className="flex shrink-0 flex-col items-center justify-center md:border-l md:border-zinc-800/80 md:pl-7">
+        <div className="absolute right-0 top-0 flex origin-top-right scale-[0.58] shrink-0 flex-col items-center justify-center md:static md:scale-100 md:border-l md:border-zinc-800/80 md:pl-7">
           <div
             className={`relative flex items-center justify-center rounded-full ${
               health ? glowClass : ''
@@ -315,7 +315,7 @@ export function VerdictHeader({
               )}
             </div>
           </div>
-          <span className="mt-2 text-xs font-medium text-zinc-400">
+          <span className="mt-2 hidden text-xs font-medium text-zinc-400 md:block">
             Índice de Salud
           </span>
         </div>

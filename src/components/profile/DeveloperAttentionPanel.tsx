@@ -1,4 +1,5 @@
 import {
+  Focus,
   AlertTriangle,
   ArrowUpRight,
   Compass,
@@ -501,7 +502,7 @@ export function DeveloperAttentionPanel({
                   borderColor: isHovered ? entry.color : undefined,
                   boxShadow: isHovered ? `0 0 12px ${entry.color}3b` : undefined,
                 }}
-                className={`inline-flex items-center rounded-lg border text-[11px] transition-colors duration-150 ${
+                className={`inline-flex max-w-full items-center rounded-lg border text-[11px] transition-colors duration-150 ${
                   !isVisible
                     ? isHovered
                       ? 'bg-zinc-900/90 text-zinc-300 opacity-85'
@@ -523,7 +524,7 @@ export function DeveloperAttentionPanel({
                       ? `Clic para quitar ${entry.shortName} de la barra y gráficas · Doble clic para aislar`
                       : `Clic para volver a mostrar ${entry.shortName} en el radar`
                   }
-                  className="inline-flex items-center gap-2 px-2.5 py-1.5 font-medium"
+                  className="inline-flex min-w-0 flex-wrap items-center gap-1.5 px-2 py-1.5 font-medium"
                 >
                   <span
                     className="h-2.5 w-2.5 shrink-0 rounded-full"
@@ -533,7 +534,7 @@ export function DeveloperAttentionPanel({
                     }}
                   />
                   <span
-                    className={`font-mono ${
+                    className={`break-all font-mono ${
                       !isVisible
                         ? 'line-through text-zinc-500'
                         : isHovered
@@ -563,6 +564,15 @@ export function DeveloperAttentionPanel({
                   ) : (
                     <span className="font-mono text-[10px] text-zinc-500">oculto</span>
                   )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => soloRepo(entry.fullName)}
+                  title={`Aislar ${entry.shortName}`}
+                  aria-label={`Aislar ${entry.shortName}`}
+                  className="flex items-center self-stretch border-l border-zinc-800 px-2 text-zinc-400 hover:text-indigo-300"
+                >
+                  <Focus size={14} />
                 </button>
                 <button
                   type="button"

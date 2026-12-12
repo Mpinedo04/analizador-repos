@@ -11,10 +11,11 @@ import {
   X,
   Zap,
 } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 interface GuideSidebarProps {
   isOpen: boolean;
+  onClearHistory: () => boolean;
   hasToken: boolean;
   onClose: () => void;
   onOpenTokenModal: () => void;
@@ -95,11 +96,29 @@ const DIAGNOSES = [
 
 export function GuideSidebar({
   isOpen,
+  onClearHistory,
   hasToken,
   onClose,
   onOpenTokenModal,
 }: GuideSidebarProps) {
   const [tab, setTab] = useState<GuideTab>('start');
+
+  const [clearStatus, setClearStatus] = useState('');
+  const closeRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!isOpen) return;
+    const source = document.activeElement;
+    closeRef.current?.focus();
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !document.querySelector('[aria-modal=true]')) onClose();
+    };
+    document.addEventListener('keydown', escape);
+    return () => {
+      document.removeEventListener('keydown', escape);
+      if (source instanceof HTMLElement) source.focus({ preventScroll: true });
+      setClearStatus('');
+    };
+  }, [isOpen, onClose]);
 
   if (!isOpen) return null;
 
@@ -114,7 +133,7 @@ export function GuideSidebar({
 
       <aside
         aria-label="Guía rápida de RepoPulse"
-        className="fixed bottom-0 right-0 top-[57px] z-50 flex w-[90vw] max-w-[350px] flex-col border-l border-zinc-800/90 bg-[#0d0d10]/95 backdrop-blur-md lg:sticky lg:top-[57px] lg:z-30 lg:h-[calc(100vh-57px)] lg:w-[330px] lg:max-w-none lg:shrink-0 xl:w-[356px]"
+        className="fixed bottom-0 right-0 top-0 z-50 flex w-[90vw] max-w-[350px] flex-col border-l border-zinc-800/90 bg-[#0d0d10]/95 backdrop-blur-md lg:sticky lg:top-[63px] lg:z-30 lg:h-[calc(100vh-63px)] lg:w-[330px] lg:max-w-none lg:shrink-0 xl:w-[356px]"
       >
         {/* Header */}
         <div className="flex items-center justify-between border-b border-zinc-800/80 px-4 py-3">
@@ -127,6 +146,7 @@ export function GuideSidebar({
           <button
             type="button"
             onClick={onClose}
+            ref={closeRef}
             aria-label="Cerrar guía"
             className="rounded-lg p-1 text-zinc-400 transition-colors hover:bg-zinc-800 hover:text-zinc-100"
           >
@@ -176,6 +196,18 @@ export function GuideSidebar({
         {/* Tab Body */}
         <div className="flex-1 overflow-y-auto px-4 py-4 text-xs leading-relaxed text-zinc-300">
           {tab === 'start' && (
+            <div className="mb-3 rounded-xl bg-indigo-500/10 p-3.5">
+              <strong className="text-indigo-200">¿Qué ha cambiado?</strong>
+              <p className="my-2">Este navegador guarda las dos últimas mediciones completas de cada repositorio y consulta del bot. Los ejemplos son simulados. Borrar el historial conserva las listas, el token y la caché.</p>
+              <button type="button" className="rp-control" onClick={() => {
+                if (window.confirm('¿Borrar todas las mediciones de cambios de este navegador?')) {
+                  setClearStatus(onClearHistory() ? 'Historial borrado.' : 'No se pudo borrar el historial.');
+                }
+              }}>Borrar historial de cambios</button>
+              <p role="status">{clearStatus}</p>
+            </div>
+          )}
+          {tab === 'start' && (
             <div className="space-y-3.5">
               <div className="rounded-xl border border-zinc-800/80 bg-zinc-950/60 p-3.5">
                 <div className="flex items-center gap-2 font-semibold text-zinc-100">
@@ -192,7 +224,7 @@ export function GuideSidebar({
                 </p>
                 <p className="mt-1.5 text-[11px] text-zinc-500">
                   <Sparkles className="mr-1 inline h-3 w-3 text-indigo-400" />
-                  Solo usa datos ficticios si pulsas <strong className="text-zinc-300">Demo</strong>.
+                  Los ejemplos marcados como <strong className="text-zinc-300">Demo</strong> usan datos ficticios.
                 </p>
               </div>
 
@@ -205,9 +237,8 @@ export function GuideSidebar({
                   <span>Detecta el freno y simula</span>
                 </div>
                 <p className="mt-2 text-[11px] text-zinc-400">
-                  Las 3 tarjetas bajo el veredicto te dicen al instante qué va bien y qué resta
-                  más puntos. Pulsa{' '}
-                  <strong className="text-indigo-300">Probar mejora en What-If</strong> para
+                  Consulta el freno principal y la mayor fortaleza del repo. Pulsa{' '}
+                  <strong className="text-indigo-300">Simular mejora</strong> para
                   ver cuántos puntos subiría el repo.
                 </p>
               </div>
@@ -222,9 +253,8 @@ export function GuideSidebar({
                 </div>
                 <p className="mt-2 text-[11px] text-zinc-400">
                   En <strong className="text-zinc-200">Usuario / Org</strong> eliges qué repos
-                  de una cuenta analizar en bloque y ves sus radiografías in-situ. En{' '}
-                  <strong className="text-zinc-200">Comparador</strong> los enfrentas en
-                  gráficas y guardas listas.
+                  analizar juntos. Abre una radiografía y vuelve al Radar sin perder los filtros. En{' '}
+                  <strong className="text-zinc-200">Comparador</strong> puedes ordenar por evolución, comparar dos proyectos cara a cara y guardar listas.
                 </p>
               </div>
 
@@ -391,11 +421,11 @@ export function GuideSidebar({
               <div className="rounded-xl border border-zinc-800/80 bg-zinc-950/60 p-3.5 space-y-1.5 text-[11px] text-zinc-400">
                 <div className="font-semibold text-zinc-200">3 vistas de la gráfica temporal</div>
                 <p>
-                  <strong className="text-zinc-200">Métricas brutas (por defecto):</strong>{' '}
+                  <strong className="text-zinc-200">Métricas brutas:</strong>{' '}
                   evolución de PRs e issues abiertos reales.
                 </p>
                 <p>
-                  <strong className="text-zinc-200">Salud (0–100):</strong> nota total + pilares
+                  <strong className="text-zinc-200">Salud (0–100, por defecto):</strong> nota total + pilares
                   (pulsa cada chip para ocultar o mostrar líneas).
                 </p>
                 <p>

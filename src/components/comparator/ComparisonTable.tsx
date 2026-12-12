@@ -1,17 +1,17 @@
 import {
-  AlertCircle,
   ArrowDown,
   ArrowUp,
   ArrowUpDown,
-  Loader2,
+  ChevronDown,
+  ChevronRight,
   Radar,
   Trash2,
 } from 'lucide-react';
-import { useMemo, useState } from 'react';
-import type { RepoAnalysis } from '../../types/github';
-import { formatCompactNumber, formatDecimal } from '../../utils/format';
-import { getScoreTone } from '../../utils/healthScore';
-import { InfoTooltip } from '../Tooltip';
+import { Fragment, useState } from 'react';
+import { getRepoChange } from '../../services/snapshots';
+import type { ComparisonMetricKey, RepoAnalysis } from '../../types/github';
+import { RepoChanges, ScoreChange } from '../Changes';
+import { METRIC_OPTIONS, type MetricOption } from './metrics';
 
 interface ComparisonTableProps {
   items: RepoAnalysis[];
@@ -19,380 +19,257 @@ interface ComparisonTableProps {
   onRemoveRepo: (fullName: string) => void;
 }
 
-type SortKey =
-  | 'name'
-  | 'stars'
-  | 'globalScore'
-  | 'openPrs'
-  | 'openIssues'
-  | 'prIssueRatio'
-  | 'weightedPressure1k'
-  | 'absorptionRate30d'
-  | 'stalePercentage';
+type SortKey = 'name' | 'delta' | ComparisonMetricKey;
+const columns = METRIC_OPTIONS.filter(
+  (metric) => !['globalScore', 'absorptionRate30d'].includes(metric.key)
+);
+const core: Array<[SortKey, string]> = [
+  ['name', 'Repositorio'],
+  ['globalScore', 'Salud'],
+  ['delta', 'Evolución'],
+  ['absorptionRate30d', 'Absorción'],
+];
+const scores = METRIC_OPTIONS.filter((metric) =>
+  ['globalScore', 'absorptionRate30d'].includes(metric.key)
+);
 
-function textToneClass(tone: 'emerald' | 'amber' | 'rose'): string {
-  if (tone === 'emerald') return 'text-emerald-300';
-  if (tone === 'amber') return 'text-amber-300';
-  return 'text-rose-300';
+function Metric({ metric, item }: { metric: MetricOption; item: RepoAnalysis }) {
+  return (
+    <span
+      className="whitespace-nowrap font-mono font-medium"
+      style={{ color: metric.getColor(item) }}
+    >
+      {metric.format(metric.getValue(item))}
+    </span>
+  );
 }
 
-export function ComparisonTable({
-  items,
-  onOpenRadiography,
-  onRemoveRepo,
-}: ComparisonTableProps) {
+export function ComparisonTable({ items, onOpenRadiography, onRemoveRepo }: ComparisonTableProps) {
   const [sortKey, setSortKey] = useState<SortKey>('globalScore');
-  const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc');
-
-  const toggleSort = (key: SortKey) => {
-    if (sortKey === key) {
-      setSortDir((prev) => (prev === 'desc' ? 'asc' : 'desc'));
-    } else {
-      setSortKey(key);
-      setSortDir(key === 'name' ? 'asc' : 'desc');
-    }
-  };
-
-  const sortedItems = useMemo(() => {
-    const completeRows = items.filter(
-      (item) => item.loadingPhase === 'complete' && item.health && item.metrics
-    );
-    const incompleteRows = items.filter(
-      (item) => !(item.loadingPhase === 'complete' && item.health && item.metrics)
-    );
-
-    const factor = sortDir === 'asc' ? 1 : -1;
-    completeRows.sort((a, b) => {
-      if (sortKey === 'name') {
-        return a.fullName.localeCompare(b.fullName) * factor;
-      }
-
-      const getNum = (item: RepoAnalysis): number => {
-        switch (sortKey) {
-          case 'stars':
-            return item.metadata?.stars ?? 0;
-          case 'globalScore':
-            return item.health?.globalScore ?? 0;
-          case 'openPrs':
-            return item.metrics?.openPrs ?? 0;
-          case 'openIssues':
-            return item.metrics?.openIssues ?? 0;
-          case 'prIssueRatio':
-            return item.health?.derived.prIssueRatio ?? 0;
-          case 'weightedPressure1k':
-            return item.health?.derived.weightedPressure1k ?? 0;
-          case 'absorptionRate30d':
-            return item.health?.derived.absorptionRate30d ?? 0;
-          case 'stalePercentage':
-            return item.health?.derived.stalePercentage ?? 0;
-          default:
-            return 0;
-        }
-      };
-
-      return (getNum(a) - getNum(b)) * factor;
-    });
-
-    // Always keep pending/loading/error rows cleanly pinned at the bottom regardless of sortDir
-    return [...completeRows, ...incompleteRows];
-  }, [items, sortKey, sortDir]);
+  const [asc, setAsc] = useState(false);
+  const [extras, setExtras] = useState<ComparisonMetricKey[]>([]);
+  const [expanded, setExpanded] = useState<string[]>([]);
 
   if (items.length === 0) return null;
-
-  const renderSortIcon = (key: SortKey) => {
-    if (sortKey !== key) return <ArrowUpDown className="h-3 w-3 opacity-40" />;
-    return sortDir === 'desc' ? (
-      <ArrowDown className="h-3 w-3 text-indigo-400" />
-    ) : (
-      <ArrowUp className="h-3 w-3 text-indigo-400" />
-    );
+  const toggleSort = (key: SortKey) => {
+    setAsc(key === sortKey ? !asc : key === 'name');
+    setSortKey(key);
   };
+  const enabled = columns.filter((metric) => extras.includes(metric.key));
+  const metric = METRIC_OPTIONS.find((entry) => entry.key === sortKey);
+  const rows = items
+    .map((item) => {
+      const ready = item.loadingPhase === 'complete' && !!item.health && !!item.metrics;
+      const delta = ready ? getRepoChange(item)?.delta : undefined;
+      const value = sortKey === 'delta' ? delta : metric?.getValue(item);
+      return { item, ready, delta, value };
+    })
+    .sort((a, b) => {
+      if (!a.ready || !b.ready) return Number(b.ready) - Number(a.ready);
+      const dir = asc ? 1 : -1;
+      if (sortKey === 'name') return a.item.fullName.localeCompare(b.item.fullName) * dir;
+      if (a.value === undefined || b.value === undefined) {
+        return Number(a.value === undefined) - Number(b.value === undefined);
+      }
+      return (a.value - b.value) * dir;
+    });
+
+  function heading(key: SortKey, label: string) {
+    const Icon = sortKey !== key ? ArrowUpDown : asc ? ArrowUp : ArrowDown;
+    return (
+      <th
+        key={key}
+        scope="col"
+        className="px-2 py-3 font-medium first:pl-4 first:text-left"
+        aria-sort={sortKey !== key ? undefined : asc ? 'ascending' : 'descending'}
+      >
+        <button
+          type="button"
+          className="inline-flex items-center gap-1 hover:text-white"
+          onClick={() => toggleSort(key)}
+        >
+          {label}
+          <Icon size={13} className={sortKey === key ? 'text-indigo-300' : 'opacity-60'} />
+        </button>
+      </th>
+    );
+  }
 
   return (
-    <section className="overflow-hidden rounded-2xl border border-zinc-800/80 bg-[#111114]">
-      <div className="flex items-center justify-between border-b border-zinc-800/80 px-5 py-3.5">
-        <div>
-          <h2 className="text-sm font-semibold text-zinc-100">
-            Tabla comparativa ({items.length})
-          </h2>
-          <p className="text-xs text-zinc-500">
-            Pulsa cualquier columna para ordenar · Abre la radiografía para el detalle y simulador
-          </p>
+    <section className="overflow-hidden rounded-2xl border border-zinc-800 bg-surface">
+      <div className="rp-toolbar p-4">
+        <h2 className="rp-label">Tabla comparativa ({items.length})</h2>
+        <div className="flex items-center gap-2 text-xs md:hidden">
+          <select
+            aria-label="Ordenar por"
+            value={sortKey}
+            className="rounded-lg bg-zinc-800 p-2"
+            onChange={(event) => toggleSort(event.target.value as SortKey)}
+          >
+            {core.map(([key, title]) => (
+              <option key={key} value={key}>
+                {title}
+              </option>
+            ))}
+            {columns.map((col) => (
+              <option key={col.key} value={col.key}>
+                {col.shortLabel}
+              </option>
+            ))}
+          </select>
+          <button
+            type="button"
+            aria-label="Invertir orden"
+            className="rp-control"
+            onClick={() => setAsc(!asc)}
+          >
+            {asc ? <ArrowUp size={15} /> : <ArrowDown size={15} />}
+          </button>
         </div>
+        <details className="text-xs text-zinc-300">
+          <summary className="py-2 text-indigo-300">Columnas adicionales ({extras.length})</summary>
+          <div className="mt-1 flex flex-wrap gap-3">
+            {columns.map((col) => (
+              <label key={col.key} className="inline-flex items-center gap-1.5">
+                <input
+                  type="checkbox"
+                  className="h-4 w-4 accent-indigo-500"
+                  checked={extras.includes(col.key)}
+                  onChange={(event) => {
+                    const add = event.target.checked;
+                    setExtras(add ? [...extras, col.key] : extras.filter((k) => k !== col.key));
+                    if (!add && col.key === sortKey) toggleSort('globalScore');
+                  }}
+                />
+                {col.shortLabel}
+              </label>
+            ))}
+          </div>
+        </details>
       </div>
-
       <div className="overflow-x-auto">
-        <table className="w-full min-w-[860px] border-collapse text-left text-xs">
-          <thead>
-            <tr className="border-b border-zinc-800/80 bg-zinc-950/50 text-[11px] font-medium uppercase tracking-wider text-zinc-400">
-              <th className="px-4 py-3">
-                <button
-                  type="button"
-                  onClick={() => toggleSort('name')}
-                  className="inline-flex items-center gap-1 hover:text-zinc-200"
-                >
-                  Repositorio {renderSortIcon('name')}
-                </button>
+        <table className="block w-full text-right text-xs md:table">
+          <thead className="hidden bg-zinc-950/60 text-zinc-300 md:table-header-group">
+            <tr>
+              {core.map(([key, title]) => heading(key, title))}
+              {enabled.map((col) => heading(col.key, col.shortLabel))}
+              <th className="pr-4 font-medium" scope="col">
+                Acciones
               </th>
-              <th className="px-3 py-3 text-right">
-                <button
-                  type="button"
-                  onClick={() => toggleSort('stars')}
-                  className="inline-flex items-center gap-1 hover:text-zinc-200"
-                >
-                  Estrellas {renderSortIcon('stars')}
-                </button>
-              </th>
-              <th className="px-3 py-3 text-right">
-                <button
-                  type="button"
-                  onClick={() => toggleSort('globalScore')}
-                  className="inline-flex items-center gap-1 hover:text-zinc-200"
-                >
-                  Salud {renderSortIcon('globalScore')}
-                </button>
-              </th>
-              <th className="px-3 py-3">Diagnóstico</th>
-              <th className="px-3 py-3 text-right">
-                <button
-                  type="button"
-                  onClick={() => toggleSort('openPrs')}
-                  className="inline-flex items-center gap-1 hover:text-zinc-200"
-                >
-                  PRs {renderSortIcon('openPrs')}
-                </button>
-              </th>
-              <th className="px-3 py-3 text-right">
-                <button
-                  type="button"
-                  onClick={() => toggleSort('openIssues')}
-                  className="inline-flex items-center gap-1 hover:text-zinc-200"
-                >
-                  Issues {renderSortIcon('openIssues')}
-                </button>
-              </th>
-              <th className="px-3 py-3 text-right">
-                <div className="inline-flex items-center gap-1">
-                  <button
-                    type="button"
-                    onClick={() => toggleSort('prIssueRatio')}
-                    className="inline-flex items-center gap-1 hover:text-zinc-200"
-                  >
-                    Ratio {renderSortIcon('prIssueRatio')}
-                  </button>
-                  <InfoTooltip
-                    text="Ratio PRs / Issues abiertos. ≤0.5x óptimo, ≤0.93x verde; >1.2x con >50 PRs alerta de cuello de botella."
-                    align="right"
-                  />
-                </div>
-              </th>
-              <th className="px-3 py-3 text-right">
-                <div className="inline-flex items-center gap-1">
-                  <button
-                    type="button"
-                    onClick={() => toggleSort('weightedPressure1k')}
-                    className="inline-flex items-center gap-1 hover:text-zinc-200"
-                  >
-                    Presión {renderSortIcon('weightedPressure1k')}
-                  </button>
-                  <InfoTooltip
-                    text="(PRs × 2 + Issues) / baseEstrellas × 1000. ≤60 verde, 61–150 ámbar, >150 rojo."
-                    align="right"
-                  />
-                </div>
-              </th>
-              <th className="px-3 py-3 text-right">
-                <div className="inline-flex items-center gap-1">
-                  <button
-                    type="button"
-                    onClick={() => toggleSort('absorptionRate30d')}
-                    className="inline-flex items-center gap-1 hover:text-zinc-200"
-                  >
-                    Absorción {renderSortIcon('absorptionRate30d')}
-                  </button>
-                  <InfoTooltip
-                    text="Cierres / entradas de los últimos 30 días. ≥100% drena la cola; ≥70% verde, 40–69% ámbar, <40% rojo."
-                    align="right"
-                  />
-                </div>
-              </th>
-              <th className="px-3 py-3 text-right">
-                <div className="inline-flex items-center gap-1">
-                  <button
-                    type="button"
-                    onClick={() => toggleSort('stalePercentage')}
-                    className="inline-flex items-center gap-1 hover:text-zinc-200"
-                  >
-                    +60d {renderSortIcon('stalePercentage')}
-                  </button>
-                  <InfoTooltip
-                    text="% de la cola abierta sin actividad en +60 días. ≤30% verde, 31–60% ámbar, >60% rojo."
-                    align="right"
-                  />
-                </div>
-              </th>
-              <th className="px-4 py-3 text-right">Acciones</th>
             </tr>
           </thead>
-
-          <tbody className="divide-y divide-zinc-800/60">
-            {sortedItems.map((item) => {
-              const isBusy =
-                item.loadingPhase === 'metadata' || item.loadingPhase === 'metrics';
-              const score = item.health?.globalScore ?? 0;
-              const tone = getScoreTone(score);
-
-              const scoreBadge =
-                tone === 'emerald'
-                  ? 'border-emerald-500/30 bg-emerald-500/15 text-emerald-300'
-                  : tone === 'amber'
-                    ? 'border-amber-500/30 bg-amber-500/15 text-amber-300'
-                    : 'border-rose-500/30 bg-rose-500/15 text-rose-300';
-
-              const diagBadge =
-                item.health?.diagnosis.severity === 'healthy'
-                  ? 'border-emerald-500/25 bg-emerald-500/10 text-emerald-300'
-                  : item.health?.diagnosis.severity === 'warning'
-                    ? 'border-amber-500/25 bg-amber-500/10 text-amber-300'
-                    : 'border-rose-500/25 bg-rose-500/10 text-rose-300';
-
+          <tbody className="block md:table-row-group">
+            {rows.map(({ item, ready, delta }) => {
+              const name = item.fullName;
+              const open = expanded.includes(name);
+              const diagnosis = item.health?.diagnosis;
+              const cells = [...scores.slice(0, 1), null, ...scores.slice(1), ...enabled];
               return (
-                <tr
-                  key={item.fullName}
-                  className="transition-colors hover:bg-zinc-900/50"
-                >
-                  <td className="px-4 py-3">
-                    <div className="flex items-center gap-2.5">
-                      {item.metadata?.avatarUrl ? (
-                        <img
-                          src={item.metadata.avatarUrl}
-                          alt={item.metadata.owner}
-                          className="h-6 w-6 rounded-md border border-zinc-800 bg-zinc-900"
-                        />
-                      ) : (
-                        <div className="h-6 w-6 rounded-md bg-zinc-800" />
-                      )}
-                      <div className="min-w-0">
-                        <div className="font-mono font-medium text-zinc-100">
-                          {item.fullName}
-                        </div>
-                        {item.metadata?.language && (
-                          <div className="text-[11px] text-zinc-500">
-                            {item.metadata.language}
-                            {item.isDemo ? ' · demo' : ''}
-                          </div>
-                        )}
+                <Fragment key={name}>
+                  <tr className="flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-zinc-800 p-4 text-left md:table-row md:text-right">
+                    <td className="w-full text-left md:w-auto md:max-w-[270px] md:px-4 md:py-3">
+                      <button
+                        type="button"
+                        disabled={!ready}
+                        aria-expanded={open}
+                        aria-label={`Detalles de ${name}`}
+                        className="flex w-full items-center gap-2 text-left hover:text-indigo-200"
+                        onClick={() =>
+                          setExpanded(
+                            open ? expanded.filter((n) => n !== name) : [...expanded, name]
+                          )
+                        }
+                      >
+                        {open ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
+                        <span className="min-w-0">
+                          <strong className="break-all font-mono font-medium">{name}</strong>
+                          {item.isDemo && (
+                            <span className="ml-1 text-[10px] text-indigo-300">Demo</span>
+                          )}
+                          {diagnosis && (
+                            <span
+                              className={`mt-1 block ${
+                                diagnosis.severity === 'danger'
+                                  ? 'text-rose-300'
+                                  : diagnosis.severity === 'warning'
+                                    ? 'text-amber-300'
+                                    : 'text-emerald-300'
+                              }`}
+                            >
+                              {diagnosis.label}
+                            </span>
+                          )}
+                        </span>
+                      </button>
+                    </td>
+                    {ready ? (
+                      cells.map((col) => (
+                        <td key={col?.key ?? 'delta'} className="md:px-2 md:py-3">
+                          <span className="mb-1 block text-zinc-400 md:hidden">
+                            {col?.shortLabel ?? 'Evolución'}
+                          </span>
+                          {col ? (
+                            <Metric metric={col} item={item} />
+                          ) : (
+                            <ScoreChange delta={delta} />
+                          )}
+                        </td>
+                      ))
+                    ) : (
+                      <td
+                        colSpan={cells.length}
+                        className={item.error ? 'text-rose-300' : 'text-zinc-400'}
+                      >
+                        {item.error || (item.loadingPhase === 'idle' ? 'En cola…' : 'Analizando…')}
+                      </td>
+                    )}
+                    <td className="ml-auto md:pr-4">
+                      <div className="flex items-center justify-end gap-2">
+                        <button
+                          type="button"
+                          className="rp-control"
+                          onClick={() => onOpenRadiography(item)}
+                          disabled={!ready}
+                        >
+                          <Radar size={14} /> Radiografía
+                        </button>
+                        <button
+                          type="button"
+                          aria-label={`Quitar ${name}`}
+                          onClick={() => onRemoveRepo(name)}
+                          className="rounded-lg p-2 text-zinc-400 hover:bg-rose-500/10 hover:text-rose-300"
+                        >
+                          <Trash2 size={15} />
+                        </button>
                       </div>
-                    </div>
-                  </td>
-
-                  <td className="px-3 py-3 text-right font-mono tabular-nums text-zinc-300">
-                    {item.metadata ? formatCompactNumber(item.metadata.stars) : '—'}
-                  </td>
-
-                  {isBusy ? (
-                    <td colSpan={8} className="px-3 py-3 text-zinc-400">
-                      <span className="inline-flex items-center gap-2 text-xs">
-                        <Loader2 className="h-3.5 w-3.5 animate-spin text-indigo-400" />
-                        {item.loadingPhase === 'metadata'
-                          ? 'Cargando repositorio...'
-                          : 'Calculando PRs, issues reales y flujo 30d...'}
-                      </span>
                     </td>
-                  ) : item.loadingPhase === 'error' ? (
-                    <td colSpan={8} className="px-3 py-3 text-rose-300">
-                      <span className="inline-flex items-center gap-1.5 text-xs">
-                        <AlertCircle className="h-3.5 w-3.5 shrink-0" />
-                        <span className="truncate max-w-md">{item.error}</span>
-                      </span>
-                    </td>
-                  ) : item.health && item.metrics ? (
-                    <>
-                      <td className="px-3 py-3 text-right">
-                        <span
-                          className={`inline-block rounded-md border px-2 py-0.5 font-mono font-semibold tabular-nums ${scoreBadge}`}
-                        >
-                          {score}
-                        </span>
+                  </tr>
+                  {open && ready && (
+                    <tr className="block bg-zinc-950/60 text-left md:table-row">
+                      <td colSpan={cells.length + 2} className="block space-y-3 p-4 md:table-cell">
+                        <dl className="flex flex-wrap gap-5">
+                          {item.metadata?.language && (
+                            <div>
+                              <dt className="text-zinc-400">Lenguaje</dt>
+                              <dd>{item.metadata.language}</dd>
+                            </div>
+                          )}
+                          {columns.map((col) => (
+                            <div key={col.key}>
+                              <dt title={col.tooltip} className="text-zinc-400">
+                                {col.shortLabel}
+                              </dt>
+                              <dd>
+                                <Metric item={item} metric={col} />
+                              </dd>
+                            </div>
+                          ))}
+                        </dl>
+                        <RepoChanges item={item} />
                       </td>
-                      <td className="px-3 py-3">
-                        <span
-                          className={`inline-block whitespace-nowrap rounded-full border px-2.5 py-0.5 text-[11px] font-medium ${diagBadge}`}
-                        >
-                          {item.health.diagnosis.label}
-                        </span>
-                      </td>
-                      <td className="px-3 py-3 text-right font-mono tabular-nums text-zinc-200">
-                        {formatCompactNumber(item.metrics.openPrs)}
-                      </td>
-                      <td className="px-3 py-3 text-right font-mono tabular-nums text-zinc-200">
-                        {formatCompactNumber(item.metrics.openIssues)}
-                      </td>
-                      <td
-                        className={`px-3 py-3 text-right font-mono tabular-nums ${
-                          item.health.derived.prIssueRatio > 1.2 && item.metrics.openPrs > 50
-                            ? 'text-rose-300'
-                            : textToneClass(
-                                getScoreTone(Math.round(item.health.pillars.scoreEquilibrio))
-                              )
-                        }`}
-                      >
-                        {formatDecimal(item.health.derived.prIssueRatio, 2)}x
-                      </td>
-                      <td
-                        className={`px-3 py-3 text-right font-mono tabular-nums ${
-                          item.health.derived.weightedPressure1k <= 60
-                            ? 'text-emerald-300'
-                            : item.health.derived.weightedPressure1k <= 150
-                              ? 'text-amber-300'
-                              : 'text-rose-300'
-                        }`}
-                      >
-                        {formatDecimal(item.health.derived.weightedPressure1k, 1)}
-                      </td>
-                      <td
-                        className={`px-3 py-3 text-right font-mono tabular-nums ${textToneClass(
-                          getScoreTone(Math.round(item.health.pillars.scoreAbsorcion))
-                        )}`}
-                      >
-                        {Math.round(item.health.derived.absorptionRate30d)}%
-                      </td>
-                      <td
-                        className={`px-3 py-3 text-right font-mono tabular-nums ${textToneClass(
-                          getScoreTone(Math.round(item.health.pillars.scoreFrescura))
-                        )}`}
-                      >
-                        {Math.round(item.health.derived.stalePercentage)}%
-                      </td>
-                    </>
-                  ) : (
-                    <td colSpan={8} className="px-3 py-3 text-zinc-500">
-                      En cola...
-                    </td>
+                    </tr>
                   )}
-
-                  <td className="px-4 py-3 text-right">
-                    <div className="inline-flex items-center gap-1.5">
-                      <button
-                        type="button"
-                        disabled={item.loadingPhase !== 'complete'}
-                        onClick={() => onOpenRadiography(item)}
-                        className="inline-flex items-center gap-1 rounded-lg border border-zinc-800 bg-zinc-900 px-2.5 py-1 text-[11px] font-medium text-zinc-200 transition-colors hover:border-indigo-500/40 hover:text-indigo-300 disabled:cursor-not-allowed disabled:opacity-40"
-                      >
-                        <Radar className="h-3 w-3" />
-                        Radiografía
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => onRemoveRepo(item.fullName)}
-                        aria-label={`Quitar ${item.fullName}`}
-                        className="rounded-lg p-1.5 text-zinc-500 transition-colors hover:bg-rose-500/10 hover:text-rose-400"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
-                    </div>
-                  </td>
-                </tr>
+                </Fragment>
               );
             })}
           </tbody>

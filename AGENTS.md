@@ -4,12 +4,12 @@
 
 ## 1. Overview & Commands
 
-- **Project:** **RepoPulse v2.0** — 100% client-side GitHub repository & org/family health analyzer (separates stars/hype from open PRs, open issues, 30-day absorption, stale +60d queue, Bus Factor, and cross-repo developer attention).
+- **Project:** **RepoPulse v2.1** — 100% client-side GitHub repository & org/family health analyzer (separates stars/hype from open PRs, open issues, 30-day absorption, stale +60d queue, Bus Factor, and cross-repo developer attention).
 - **Stack:** React 18 · TypeScript 5 · Vite 6 · Tailwind CSS 3 · Recharts 2 · Lucide React · Vitest 2.
 - **UI Language & Theme:** All user-facing copy, tooltips, and labels are in **Spanish**. Dark theme (`#09090b` page, `#111114` cards, `#27272a` borders, `JetBrains Mono` for metrics).
 - **Commands:**
   - `npm run dev` — Vite dev server (default `http://localhost:5173`)
-  - `npm test` — Vitest unit test suite (`vitest run`, 6 files / 45 tests)
+  - `npm test` — Vitest unit test suite (`vitest run`, 7 files / 52 tests)
   - `npm run build` — TypeScript check + production bundle (`tsc -b && vite build`)
 
 ---
@@ -20,7 +20,7 @@
 | File | Responsibility |
 | :--- | :--- |
 | `src/App.tsx` | Root state & 4-mode switcher (`radiography` \| `profile` \| `comparator` \| `bot`), repo loading, demo loaders, Token modal & Guide sidebar state. |
-| `src/index.css` | Tailwind layers + custom range slider styles (`.rp-slider`). |
+| `src/index.css` | Local Inter and JetBrains Mono fonts, shared controls, keyboard focus, mobile navigation, reduced motion and range slider styles. |
 | `src/types/github.ts` | All domain types (`RepoAnalysis`, `HealthPillars`, `HealthDerivedMetrics`, `HealthScoreResult`, `PortfolioAttentionTimeline`, `PortfolioMotionBundle`, `PortfolioDevelopersBundle`, `BotMonitorReport`, `BotActivityEvent`, `BotBacklogSanitationReport`, `SanitationTimeBucket`, `SanitationRepoEntry`, `TimeRangeKey`, `MotionRangeKey`, `DeveloperRangeKey`, `BotRangePreset`). |
 | `src/data/demoData.ts` | Built-in offline demo repos & `storytold` Craft family (`getAllDemoAnalyses`, `getDemoRepoAnalysis`, `getDemoProfileBundle`). |
 
@@ -29,6 +29,8 @@
 | :--- | :--- |
 | `src/services/githubApi.ts` | All GitHub REST + GraphQL calls, Search API throttle queue, rate-limit pub/sub (`subscribeRateLimit`, `getRateLimitState`, `syncRateLimit`), 422 fallback. Key fetchers: `analyzeRepository`, `analyzeRepositoriesBatchGraphQL` (3 repos/call), `fetchGitHubProfileAndRepos`, `fetchOrgTopRepos`, `fetchRepoHistoryEvents` (dual-stream REST), `fetchAggregatedHistoryGraphQL`, `fetchPortfolioAttentionTimelineGraphQL` (6-week flow), `fetchPortfolioMotionGraphQL` (6-frame 2D trajectories), `fetchPortfolioDevelopersByRange` (`24h/7d/30d/90d` via GraphQL + REST fallback; `all` via REST `/contributors`), `fetchBotActivityReport` (custom `[fromMs, toMs]` bot/app monitor via batched GraphQL + REST fallback & automatic `app/<slug>` fallback), `fetchBotBacklogSanitation` & `fetchSanitationSubsetBuckets` (GraphQL batched backlog sanitation excluding configurable merge-train batch titles). |
 | `src/services/githubApi.test.ts` | API utility & error-handling tests. |
+| `src/services/snapshots.ts` | Local measurement pairs for “¿Qué ha cambiado?” (`recordRepo`, `recordBot`, `getRepoChange`, `getBotChange`, `clearSnapshots`), weighted pillar contributions and isolated demo baselines. |
+| `src/services/snapshots.test.ts` | Pair rotation, freshness, eligibility, scope matching, weighted deltas, storage failures and selective clearing. |
 | `src/services/storage.ts` | `localStorage` persistence with 15-min TTL (`CACHE_TTL_MS`): PAT token, cached repos, REST/GraphQL histories, 2D motion bundles, time-ranged developer bundles, bot monitor reports, backlog sanitation reports & subsets, watchlists, recent repos. |
 
 ### Pure Domain Logic & Tests (`src/utils/`)
@@ -52,17 +54,21 @@
   - `GuideSidebar.tsx` — Collapsible 3-tab right drawer (`Usar`, `Métricas`, `Gráfica y API`).
   - `TokenModal.tsx` — PAT input/clear modal (saved only in browser `localStorage`).
   - `RateLimitBanner.tsx` — Friendly rate-limit/auth error banner.
-  - `Tooltip.tsx` — `InfoTooltip` hover popover.
+  - `ModePanel.tsx` — Keeps visited modes mounted and inactive panels inert. Use `usePanelVisible` to suspend animations and overlays in hidden panels. `App.tsx` saves scroll position per mode.
+  - `QueryPanel.tsx` — Collapsible query controls, with explicit reopening for profile-to-monitor shortcuts.
+  - `Changes.tsx` — `ScoreChange`, `RepoChanges`, `PortfolioChanges` and `BotChanges` for the four modes.
+  - `Tooltip.tsx` — `InfoTooltip` portal for hover, touch and keyboard focus. Escape dismisses it.
 - **Mode 1 — Radiografía (`src/components/radiography/`):**
-  - `RadiographyView.tsx` — Orchestrates single-repo view.
+  - `RadiographyView.tsx` — Single-repo query and offline example.
+  - `RepoReport.tsx` — Shared single-repo and profile detail report with sticky section navigation and controlled simulator.
   - `VerdictHeader.tsx`, `ActionableInsights.tsx`, `KpiGrid.tsx`, `PillarsBreakdown.tsx` (with 40/70 dividers), `FlowAndRiskPanel.tsx`, `HealthHistoryChart.tsx` (`24h/3d/7d/30d/all` GraphQL/REST chart), `WhatIfSimulator.tsx` (interactive score simulator).
 - **Mode 2 — Usuario / Org & Radar de Atención del Equipo (`src/components/profile/`):**
-  - `ProfileExplorerView.tsx` — Search any GitHub user/org, select repos, batch analyze, inspect summary cards & expandable radiography below, plus shortcut to `Monitor Bot`.
-  - `DeveloperAttentionPanel.tsx` — **Radar de Atención del Equipo**: owns unified `visibleRepos` (hiding/showing a repo recalculates the top 100% stacked ribbon, verdict banner, Matrix, Flow & Shared Devs simultaneously) and `hoveredRepoFullName` (cross-hover spotlight across all tabs); directly renders the 100% ribbon, share pills (click to toggle, double-click to solo, `↗` to open radiography), and Tab 2 (`Flujo en el tiempo` 6-week Recharts stacked `AreaChart`).
+  - `ProfileExplorerView.tsx` — Search any GitHub user/org, select repos, batch analyze, review movers and Radar, open full radiography and return with filters, focus and scroll preserved, plus shortcut to `Monitor Bot`.
+  - `DeveloperAttentionPanel.tsx` — **Radar de Atención del Equipo**: owns unified `visibleRepos` (hiding/showing a repo recalculates the top 100% stacked ribbon, verdict banner, Matrix, Flow & Shared Devs simultaneously) and `hoveredRepoFullName` (cross-hover spotlight across all tabs); directly renders the 100% ribbon, share pills (click to toggle, Aislar button or double-click to solo, `↗` to open radiography), and Tab 2 (`Flujo en el tiempo` 6-week Recharts stacked `AreaChart`).
   - `AttentionMotionMatrix.tsx` — Tab 1 (`Matriz Atención vs. Salud`): 60fps `requestAnimationFrame` SVG 2D motion chart (`viewBox 920x380`), Play/Pause/Reset, `0.5x/1x/2x`, timeframes (`7d/30d/90d/all`), scrubber, trails, smart filters (`Todos/Mejorando/Empeorando/Cambiaron de zona`), repo toggle chips, dynamic X-axis rescale, and bubble hover glow (`#rpBubbleGlow`). Bubble radius encodes `openTotal` (`openPrs + openIssues`) via sqrt scale (`7px..17px`, `+3.5px` on hover).
   - `SharedDevelopersPanel.tsx` — Tab 3 (`Desarrolladores compartidos`): 5 time ranges (`24h/7d/30d/90d/all`), sort by `repos` \| `commits` \| `repoPct` (any repo max % or specific visible project dropdown) + asc/desc toggle, `Solo compartidos (≥2 repos)` filter, per-developer proportional bar, and Radar visibility/hover sync.
 - **Mode 3 — Comparador (`src/components/comparator/`):**
-  - `ComparatorView.tsx`, `WatchlistBar.tsx`, `ComparisonChart.tsx`, `ComparisonTable.tsx`.
+  - `ComparatorView.tsx`, `WatchlistBar.tsx`, `ComparisonChart.tsx` (all repos or a pair), `ComparisonTable.tsx` (sortable changes, optional columns, mobile cards and row details). Both use metric definitions in `metrics.ts`.
 - **Mode 4 — Monitor Bot (`src/components/bot/`):**
   - `BotMonitorView.tsx` — Custom date/time range bot tracker (`6h..6m` + custom, pre-configured for `autocraft-bot[bot]` in `storytold` + offline Demo), manual pre-analysis org repo picker integration, 6 KPIs, live "En qué está trabajando ahora mismo" open PRs panel, unified repo visibility ribbon/pills (`visibleRepos` + `hoveredRepoFullName`), and 4 tabs (default: `Saneamiento del Backlog`).
   - `BotRepoPicker.tsx` — Collapsible pre-analysis checkbox selector for organization scopes (fetches org repos via `fetchGitHubProfileAndRepos` or offline `getDemoBotOrgRepos`), with search, sort (`Recientes` \| `Estrellas` \| `A–Z`), fork/archived toggles, `Top 6` / `Top 12` / `Limpiar`, up to 12 selected repos, and `Volver a automático`.
@@ -91,6 +97,10 @@
    - Avoid REST `/search/issues` (only 10 req/min unauthenticated) whenever GraphQL (5,000 pts/h with PAT) or Core REST works.
    - Cache any new multi-repo endpoint for 15 minutes in `src/services/storage.ts`.
    - Keep **Demo mode** (`storytold` profile + demo repos) fully working with zero network calls for fast local/browser testing.
+6. **Measurement history**
+   - Only persist complete, successful, fresh measurements. Skip cached reads, partial or truncated reports, demo data and What-If simulations. Keep at most two per repo or comparable bot query, independent of the 15-minute API cache.
+   - Match bot identity, resolved author, scope, normalized repo set, source, sampling strategy and range preset or exact custom dates. Hide bot deltas during subset filtering. Keep direct bot counters separate from project sanitation.
+   - Reuse `calculateHealthScore` and `PILLAR_WEIGHTS` for historical comparisons. Clear only the snapshot namespace from the Guide. Demo fonts, example avatars, reports and drill-downs must work offline.
 
 ---
 

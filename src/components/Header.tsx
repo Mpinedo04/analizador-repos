@@ -16,6 +16,7 @@ interface HeaderProps {
   onModeChange: (mode: AppMode) => void;
   rateLimit: RateLimitState;
   onOpenTokenModal: () => void;
+  onCheckQuota: () => void;
   guideOpen: boolean;
   onToggleGuide: () => void;
 }
@@ -25,6 +26,7 @@ export function Header({
   onModeChange,
   rateLimit,
   onOpenTokenModal,
+  onCheckQuota,
   guideOpen,
   onToggleGuide,
 }: HeaderProps) {
@@ -43,7 +45,7 @@ export function Header({
   const searchReset = formatResetCountdown(rateLimit.search.resetAt);
 
   return (
-    <header className="sticky top-0 z-40 border-b border-zinc-800/80 bg-[#09090b]/85 backdrop-blur-md">
+    <header className="sticky top-0 z-40 border-b border-zinc-800/80 bg-[#09090b]/95 sm:backdrop-blur-md">
       <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-2.5 px-4 py-3 sm:px-6 lg:flex-nowrap">
         {/* Brand */}
         <div className="flex shrink-0 items-center gap-2.5">
@@ -56,7 +58,7 @@ export function Header({
                 RepoPulse
               </span>
               <span className="hidden rounded border border-zinc-800 bg-zinc-900 px-1.5 py-0.5 font-mono text-[10px] text-zinc-400 sm:inline-block">
-                v2.0
+                v2.1
               </span>
             </div>
             <p className="hidden text-[11px] text-zinc-500 xl:block">
@@ -68,10 +70,11 @@ export function Header({
         {/* Mode Switcher */}
         <nav
           aria-label="Modos de análisis"
-          className="order-3 flex w-full shrink-0 items-center rounded-lg border border-zinc-800/90 bg-zinc-900/70 p-1 lg:order-2 lg:w-auto"
+          className="rp-nav order-3 flex w-full shrink-0 items-center border-zinc-800 bg-zinc-950 p-1 sm:rounded-lg sm:border sm:bg-zinc-900/70 lg:order-2 lg:w-auto"
         >
           <button
             type="button"
+            aria-current={mode === 'radiography' ? 'page' : undefined}
             onClick={() => onModeChange('radiography')}
             className={`flex flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-md px-2.5 py-1.5 text-xs font-medium transition-all lg:flex-initial ${
               mode === 'radiography'
@@ -84,6 +87,7 @@ export function Header({
           </button>
           <button
             type="button"
+            aria-current={mode === 'profile' ? 'page' : undefined}
             onClick={() => onModeChange('profile')}
             className={`flex flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-md px-2.5 py-1.5 text-xs font-medium transition-all lg:flex-initial ${
               mode === 'profile'
@@ -96,6 +100,7 @@ export function Header({
           </button>
           <button
             type="button"
+            aria-current={mode === 'comparator' ? 'page' : undefined}
             onClick={() => onModeChange('comparator')}
             className={`flex flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-md px-2.5 py-1.5 text-xs font-medium transition-all lg:flex-initial ${
               mode === 'comparator'
@@ -108,6 +113,7 @@ export function Header({
           </button>
           <button
             type="button"
+            aria-current={mode === 'bot' ? 'page' : undefined}
             onClick={() => onModeChange('bot')}
             className={`flex flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-md px-2.5 py-1.5 text-xs font-medium transition-all lg:flex-initial ${
               mode === 'bot'
@@ -122,21 +128,25 @@ export function Header({
 
         {/* Rate limit + Token */}
         <div className="order-2 flex shrink-0 items-center gap-2 lg:order-3">
-          <div
-            title={`API Core: ${rateLimit.core.remaining}/${rateLimit.core.limit} req/h | API Search: ${rateLimit.search.remaining}/${rateLimit.search.limit} req/min${searchReset ? ` (reset en ${searchReset})` : ''}`}
+          <button
+            type="button"
+            onClick={onCheckQuota}
+            aria-label="Consultar cuota de GitHub"
+            title={!rateLimit.core.resetAt ? 'Consultar cuota de GitHub' : `API Core: ${rateLimit.core.remaining}/${rateLimit.core.limit} req/h | API Search: ${rateLimit.search.remaining}/${rateLimit.search.limit} req/min${searchReset ? ` (reset en ${searchReset})` : ''}`}
             className={`flex items-center gap-1.5 whitespace-nowrap rounded-lg border px-2.5 py-1.5 font-mono text-[11px] tabular-nums transition-colors ${coreColor}`}
           >
             <Gauge className="h-3.5 w-3.5 shrink-0 opacity-80" />
             <span>
-              {rateLimit.core.remaining}/{rateLimit.core.limit}
+              {rateLimit.core.resetAt ? `${rateLimit.core.remaining}/${rateLimit.core.limit}` : 'API'}
             </span>
-            <span className="hidden text-zinc-500 2xl:inline">
-              · search {rateLimit.search.remaining}/{rateLimit.search.limit}
-            </span>
-          </div>
+            {rateLimit.search.resetAt && <span className="hidden text-zinc-500 2xl:inline">
+              · búsq. {rateLimit.search.remaining}/{rateLimit.search.limit}
+            </span>}
+          </button>
 
           <button
             type="button"
+            aria-label={rateLimit.hasToken ? "Token activo" : "GitHub Token"}
             onClick={onOpenTokenModal}
             className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors ${
               rateLimit.hasToken
@@ -156,6 +166,7 @@ export function Header({
           <button
             type="button"
             onClick={onToggleGuide}
+            aria-label="Guía"
             aria-pressed={guideOpen}
             title={guideOpen ? 'Ocultar guía lateral' : 'Mostrar guía lateral'}
             className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors ${

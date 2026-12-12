@@ -685,6 +685,29 @@ export function BotBacklogSanitation({
 
   return (
     <div className="mt-4 space-y-5">
+      {/* Section 1: Verdict Banner + 4 Comparative KPI Cards (Before vs. With Bot) */}
+      <div className={`rounded-xl border px-4 py-3.5 ${verdictStyle}`}>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <span
+              className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide ${verdictBadgeClass}`}
+            >
+              {comparison.verdictTone === 'draining' ? (
+                <TrendingDown className="h-3 w-3" />
+              ) : (
+                <TrendingUp className="h-3 w-3" />
+              )}
+              {comparison.verdictBadge}
+            </span>
+            <span className="text-xs font-semibold sm:text-base">{comparison.verdictTitle}</span>
+          </div>
+          <span className="font-mono text-[10px] opacity-80">
+            Comparativa: {comparison.beforeLabel} → {comparison.recentLabel}
+          </span>
+        </div>
+        <p className="mt-1.5 text-sm opacity-90">{comparison.verdictDescription}</p>
+      </div>
+
       {/* Control Strip: Global Entity Selector + Batch Exclusion + Milestones + GraphQL Cost */}
       <div className="space-y-2.5 rounded-xl border border-zinc-800/85 bg-zinc-950/70 p-3.5">
         <div className="flex flex-wrap items-center justify-between gap-2.5">
@@ -791,7 +814,7 @@ export function BotBacklogSanitation({
 
         <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] text-zinc-500">
           <span>
-            Alcance de esta pestaña: <strong className="text-zinc-300">flujo completo de la cola (humanos + bot, sin batches)</strong> — a diferencia de los 6 KPIs superiores, que miden solo la actividad directa de <span className="font-mono text-zinc-400">{report.botHandle}</span>.
+            La cola incluye el trabajo del <strong className="text-zinc-300">equipo y del bot</strong> y excluye los lotes configurados. En «Actividad directa del bot» puedes consultar las acciones de <span className="font-mono text-zinc-400">{report.botHandle}</span> con los lotes incluidos.
           </span>
         </div>
 
@@ -914,31 +937,8 @@ export function BotBacklogSanitation({
         )}
       </div>
 
-      {/* Section 1: Verdict Banner + 4 Comparative KPI Cards (Before vs. With Bot) */}
-      <div className={`rounded-xl border px-4 py-3.5 ${verdictStyle}`}>
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex flex-wrap items-center gap-2">
-            <span
-              className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide ${verdictBadgeClass}`}
-            >
-              {comparison.verdictTone === 'draining' ? (
-                <TrendingDown className="h-3 w-3" />
-              ) : (
-                <TrendingUp className="h-3 w-3" />
-              )}
-              {comparison.verdictBadge}
-            </span>
-            <span className="text-xs font-semibold sm:text-[13px]">{comparison.verdictTitle}</span>
-          </div>
-          <span className="font-mono text-[10px] opacity-80">
-            Comparativa: {comparison.beforeLabel} → {comparison.recentLabel}
-          </span>
-        </div>
-        <p className="mt-1.5 text-xs opacity-85">{comparison.verdictDescription}</p>
-      </div>
-
       {/* 4 Comparative KPI Cards */}
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="grid grid-cols-1 gap-2 min-[450px]:grid-cols-2 lg:grid-cols-4">
         {/* KPI 1: PR Absorption */}
         <div className="rounded-xl border border-zinc-800/90 bg-zinc-950/75 p-3.5">
           <div className="flex items-center justify-between text-[11px] text-zinc-400">
