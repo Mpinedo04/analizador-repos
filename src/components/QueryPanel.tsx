@@ -20,6 +20,10 @@ const intros = {
     'Monitor de bots',
     'Sigue la actividad de un bot y comprueba cómo evoluciona la cola del equipo.',
   ],
+  atlas: [
+    'Tamaño de repositorios',
+    'Explora varios repositorios como bolas flotantes en 2D y 3D según sus líneas exactas de código, carpetas y lenguajes.',
+  ],
 };
 
 interface QueryPanelProps {

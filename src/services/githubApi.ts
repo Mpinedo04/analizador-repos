@@ -12,9 +12,11 @@ import type {
   BotLinkedIssue,
   BotMonitorReport,
   BusFactorMetrics,
+  CachedGitTree,
   ContributorShare,
   DeveloperRangeKey,
   GitHubProfile,
+  GitTreeApiEntry,
   MotionFramePoint,
   MotionRangeKey,
   PortfolioAttentionTimeline,
@@ -64,6 +66,7 @@ import {
   getCachedAttentionTimeline,
   getCachedBotReport,
   getCachedDevelopersBundle,
+  getCachedGitTree,
   getCachedHistory,
   getCachedMotionBundle,
   getCachedPrData,
@@ -75,6 +78,7 @@ import {
   setCachedAttentionTimeline,
   setCachedBotReport,
   setCachedDevelopersBundle,
+  setCachedGitTree,
   setCachedHistory,
   setCachedMotionBundle,
   setCachedPrData,
@@ -5369,4 +5373,255 @@ export async function fetchSanitationSubsetBuckets(options: {
 
   setCachedSanitationSubset(sig, subset);
   return subset;
+}
+
+// ============================================================================
+// Mode 5: Tamaño repos — Recursive Git Tree & Exact Blob Line Fetchers
+// ============================================================================
+
+interface GitHubTreeApiResponse {
+  sha?: string;
+  truncated?: boolean;
+  tree?: Array<{
+    path?: string;
+    mode?: string;
+    type?: string;
+    sha?: string;
+    size?: number;
+  }>;
+}
+
+/**
+ * Fetches the full recursive Git tree for a repository (1–2 Core API calls, cached 15 min).
+ * Follows the exact same resolution strategy as the userscript (`default_branch` -> `/git/trees/{ref}?recursive=1`).
+ */
+export async function fetchRepoGitTree(
+  owner: string,
+  repo: string,
+  options: { ref?: string; forceRefresh?: boolean; signal?: AbortSignal } = {}
+): Promise<CachedGitTree> {
+  const { ref: explicitRef, forceRefresh = false, signal } = options;
+  const requestedFullName = `${owner}/${repo}`;
+
+  if (!forceRefresh) {
+    const cached = getCachedGitTree(requestedFullName, explicitRef);
+    if (cached) return cached;
+  }
+
+  let canonicalOwner = owner;
+  let canonicalRepo = repo;
+  let resolvedRef = explicitRef?.trim() || '';
+
+  if (!resolvedRef) {
+    const repoInfo = await githubFetch<GitHubRepoResponse>(
+      `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`,
+      'core',
+      signal
+    );
+    canonicalOwner = repoInfo.owner.login;
+    canonicalRepo = repoInfo.name;
+    resolvedRef = repoInfo.default_branch || 'main';
+  }
+
+  const canonicalFullName = `${canonicalOwner}/${canonicalRepo}`;
+  if (!forceRefresh && !explicitRef) {
+    const cachedCanonical = getCachedGitTree(canonicalFullName, resolvedRef);
+    if (cachedCanonical) return cachedCanonical;
+  }
+
+  const treeRes = await githubFetch<GitHubTreeApiResponse>(
+    `/repos/${encodeURIComponent(canonicalOwner)}/${encodeURIComponent(canonicalRepo)}/git/trees/${encodeURIComponent(resolvedRef)}?recursive=1`,
+    'core',
+    signal
+  );
+
+  const entries: GitTreeApiEntry[] = (Array.isArray(treeRes.tree) ? treeRes.tree : [])
+    .filter(
+      (item): item is { path: string; mode: string; type: 'blob' | 'tree' | 'commit'; sha: string; size?: number } =>
+        Boolean(item.path && item.sha && (item.type === 'blob' || item.type === 'tree' || item.type === 'commit'))
+    )
+    .map((item) => ({
+      path: item.path,
+      mode: item.mode ?? '100644',
+      type: item.type,
+      sha: item.sha,
+      size: typeof item.size === 'number' ? item.size : undefined,
+    }));
+
+  const result: CachedGitTree = {
+    fullName: canonicalFullName,
+    owner: canonicalOwner,
+    name: canonicalRepo,
+    ref: resolvedRef,
+    fetchedAt: Date.now(),
+    truncated: Boolean(treeRes.truncated),
+    entries,
+  };
+
+  setCachedGitTree(result, !explicitRef);
+  return result;
+}
+
+/**
+ * Fetches raw blob text directly via Core REST API (`Accept: application/vnd.github.raw`),
+ * matching the exact behavior of the userscript.
+ */
+export async function fetchBlobRawREST(
+  owner: string,
+  repo: string,
+  sha: string,
+  signal?: AbortSignal
+): Promise<string> {
+  const token = getStoredToken();
+  const headers: Record<string, string> = {
+    Accept: 'application/vnd.github.raw',
+    'X-GitHub-Api-Version': '2022-11-28',
+  };
+  if (token) {
+    headers.Authorization = `Bearer ${token}`;
+  }
+
+  let response: Response;
+  try {
+    response = await fetch(
+      `${API_BASE}/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/git/blobs/${encodeURIComponent(sha)}`,
+      { headers, signal }
+    );
+  } catch (err) {
+    if ((err as Error)?.name === 'AbortError') throw err;
+    throw new GitHubApiError('Error de red al descargar contenido de archivo.', 0, 'network');
+  }
+
+  updateBucketFromHeaders('core', response.headers);
+
+  if (response.status === 403 || response.status === 429) {
+    const resetHeader = response.headers.get('x-ratelimit-reset');
+    const resetAt = resetHeader ? Number(resetHeader) * 1000 : null;
+    throw new GitHubApiError(
+      'Límite de peticiones de GitHub API alcanzado al contar líneas de código.',
+      response.status,
+      'rate_limit',
+      resetAt,
+      'core'
+    );
+  }
+
+  if (!response.ok) {
+    throw new GitHubApiError(
+      `No se pudo leer el blob ${sha.slice(0, 7)} (HTTP ${response.status}).`,
+      response.status,
+      response.status === 404 ? 'not_found' : 'unknown'
+    );
+  }
+
+  return response.text();
+}
+
+export interface GraphQLBlobFetchItem {
+  sha: string;
+  isBinary: boolean;
+  text: string | null;
+}
+
+/**
+ * Fetches up to 20 Git blobs in a SINGLE GitHub GraphQL request (~1 pt out of 5,000/h)
+ * for 20x faster, quota-friendly exact line counting when a GitHub Token is configured.
+ */
+export async function fetchBlobsBatchGraphQL(
+  owner: string,
+  repo: string,
+  shas: string[],
+  signal?: AbortSignal
+): Promise<Map<string, GraphQLBlobFetchItem>> {
+  const token = getStoredToken();
+  if (!token) {
+    throw new GitHubApiError('GraphQL requiere un GitHub Token.', 401, 'unknown');
+  }
+
+  const cleanOwner = owner.replace(/"/g, '');
+  const cleanRepo = repo.replace(/"/g, '');
+  const aliases = shas.map(
+    (sha, idx) =>
+      `b${idx}: object(oid: "${sha.replace(/[^a-fA-F0-9]/g, '')}") { ... on Blob { isBinary text } }`
+  );
+
+  const query = `query {
+  repository(owner: "${cleanOwner}", name: "${cleanRepo}") {
+    ${aliases.join('\n    ')}
+  }
+}`;
+
+  let response: Response;
+  try {
+    response = await fetch(`${API_BASE}/graphql`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ query }),
+      signal,
+    });
+  } catch (err) {
+    if ((err as Error)?.name === 'AbortError') throw err;
+    throw new GitHubApiError('Error de red al consultar blobs vía GraphQL.', 0, 'network');
+  }
+
+  if (response.status === 403 || response.status === 429) {
+    const resetHeader = response.headers.get('x-ratelimit-reset');
+    throw new GitHubApiError(
+      'Límite de cuota de GitHub GraphQL alcanzado al contar líneas.',
+      response.status,
+      'rate_limit',
+      resetHeader ? Number(resetHeader) * 1000 : null,
+      'core'
+    );
+  }
+
+  if (!response.ok) {
+    throw new GitHubApiError(
+      `Error al obtener blobs vía GraphQL (HTTP ${response.status}).`,
+      response.status,
+      'unknown'
+    );
+  }
+
+  const payload = (await response.json()) as {
+    data?: {
+      repository?: Record<string, { isBinary?: boolean; text?: string | null } | null>;
+    };
+    errors?: Array<{ message?: string; type?: string }>;
+  };
+
+  if (payload.errors?.some((e) => e.type === 'RATE_LIMITED')) {
+    throw new GitHubApiError(
+      'Límite de cuota de GitHub GraphQL alcanzado al contar líneas.',
+      403,
+      'rate_limit',
+      null,
+      'core'
+    );
+  }
+
+  const repoObj = payload.data?.repository;
+  if (!repoObj) {
+    throw new GitHubApiError(
+      payload.errors?.[0]?.message ?? 'No se pudieron leer blobs vía GraphQL.',
+      422,
+      'unknown'
+    );
+  }
+
+  const out = new Map<string, GraphQLBlobFetchItem>();
+  shas.forEach((sha, idx) => {
+    const node = repoObj[`b${idx}`];
+    if (node) {
+      out.set(sha, {
+        sha,
+        isBinary: Boolean(node.isBinary),
+        text: typeof node.text === 'string' ? node.text : null,
+      });
+    }
+  });
+  return out;
 }

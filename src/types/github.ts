@@ -122,7 +122,7 @@ export interface Watchlist {
   createdAt: number;
 }
 
-export type AppMode = 'radiography' | 'profile' | 'comparator' | 'bot';
+export type AppMode = 'radiography' | 'profile' | 'comparator' | 'bot' | 'atlas';
 
 export interface GitHubProfile {
   isDemo?: boolean;
@@ -589,4 +589,99 @@ export interface BotBacklogSanitationReport {
   totalBatchPrsInRange: number;
   buckets: SanitationTimeBucket[];
   repos: SanitationRepoEntry[];
+}
+
+// ============================================================================
+// Mode 5: Tamaño repos (Interactive 2D/3D Code Structure Explorer)
+// ============================================================================
+
+export type AtlasViewDimension = '2d' | '3d';
+export type AtlasSizeMetric = 'lines' | 'nonBlank' | 'bytes';
+
+export interface GitTreeApiEntry {
+  path: string;
+  mode: string;
+  type: 'blob' | 'tree' | 'commit';
+  sha: string;
+  size?: number;
+}
+
+export interface CachedGitTree {
+  fullName: string;
+  owner: string;
+  name: string;
+  ref: string;
+  fetchedAt: number;
+  truncated: boolean;
+  entries: GitTreeApiEntry[];
+}
+
+/** Exact counted lines for a blob SHA; `null` explicitly means confirmed binary/NUL file */
+export type AtlasLineCountResult = {
+  lines: number;
+  nonBlank: number;
+} | null;
+
+export interface AtlasLanguageAccum {
+  language: string;
+  color: string;
+  lines: number;
+  nonBlank: number;
+  bytes: number;
+  files: number;
+  countedFiles: number;
+}
+
+export interface AtlasLanguageStat extends AtlasLanguageAccum {
+  /** Percentage (0–100) over the chosen metric within this repo/folder */
+  percentage: number;
+}
+
+export interface AtlasFileEntry {
+  path: string;
+  name: string;
+  dir: string;
+  depth: number;
+  size: number;
+  sha: string;
+  text: boolean;
+  symlink: boolean;
+  binary: boolean;
+  done: boolean;
+  lines: number;
+  nonBlank: number;
+  language: string;
+  languageColor: string;
+}
+
+export interface AtlasDirAgg {
+  path: string;
+  name: string;
+  parentPath: string | null;
+  depth: number;
+  size: number;
+  files: number;
+  lines: number;
+  nonBlank: number;
+  pending: number;
+  textFiles: number;
+  binaryFiles: number;
+  childDirs: string[];
+  childFiles: string[];
+  languages: Record<string, AtlasLanguageAccum>;
+}
+
+export interface AtlasRepoModel {
+  fullName: string;
+  owner: string;
+  name: string;
+  ref: string;
+  fetchedAt: number;
+  truncated: boolean;
+  isDemo: boolean;
+  files: Map<string, AtlasFileEntry>;
+  dirs: Map<string, AtlasDirAgg>;
+  bySha: Map<string, string[]>;
+  /** Incremented whenever blobs complete so UI selectors know to recompute cleanly */
+  revision: number;
 }

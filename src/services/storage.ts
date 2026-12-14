@@ -1,7 +1,9 @@
 import type {
   AggregatedHistoryBundle,
+  AtlasLineCountResult,
   BotBacklogSanitationReport,
   BotMonitorReport,
+  CachedGitTree,
   DeveloperRangeKey,
   MotionRangeKey,
   PortfolioAttentionTimeline,
@@ -28,8 +30,12 @@ const DEV_RANGE_CACHE_PREFIX = 'repopulse_devs_v1:';
 const BOT_MONITOR_CACHE_PREFIX = 'repopulse_bot_v2:';
 const SANITATION_CACHE_PREFIX = 'repopulse_sanitation_v1:';
 const SANITATION_SUBSET_CACHE_PREFIX = 'repopulse_sanitation_sub_v1:';
+const TREE_CACHE_PREFIX = 'repopulse_tree_v1:';
+const LOC_SHA_CACHE_KEY = 'repopulse_loc_sha_v1';
 const WATCHLISTS_KEY = 'repopulse_watchlists_v1';
 const RECENT_REPOS_KEY = 'repopulse_recent_repos_v1';
+
+const MAX_LOC_SHA_ENTRIES = 6000;
 
 const ALL_CACHE_PREFIXES = [
   CACHE_PREFIX,
@@ -43,6 +49,7 @@ const ALL_CACHE_PREFIXES = [
   BOT_MONITOR_CACHE_PREFIX,
   SANITATION_CACHE_PREFIX,
   SANITATION_SUBSET_CACHE_PREFIX,
+  TREE_CACHE_PREFIX,
 ];
 
 export const CACHE_TTL_MS = 15 * 60 * 1000; // 15 minutes
@@ -566,4 +573,124 @@ export function addRecentRepo(fullName: string): string[] {
     // Ignore
   }
   return next;
+}
+
+// ============================================================================
+// Git Tree Cache (15-min TTL) & Immutable Blob SHA Line-Count Cache
+// ============================================================================
+
+export function getCachedGitTree(fullName: string, ref?: string): CachedGitTree | null {
+  try {
+    const suffix = ref ? `${fullName.toLowerCase()}@${ref}` : `${fullName.toLowerCase()}@default`;
+    const key = `${TREE_CACHE_PREFIX}${suffix}`;
+    const raw = localStorage.getItem(key);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as CachedGitTree;
+    if (!parsed || typeof parsed.fetchedAt !== 'number' || !Array.isArray(parsed.entries)) {
+      localStorage.removeItem(key);
+      return null;
+    }
+    if (Date.now() - parsed.fetchedAt > CACHE_TTL_MS) {
+      localStorage.removeItem(key);
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+export function setCachedGitTree(tree: CachedGitTree, asDefault = true): void {
+  safeSetCacheItem(`${TREE_CACHE_PREFIX}${tree.fullName.toLowerCase()}@${tree.ref}`, tree);
+  if (asDefault) {
+    safeSetCacheItem(`${TREE_CACHE_PREFIX}${tree.fullName.toLowerCase()}@default`, tree);
+  }
+}
+
+type RawLocShaMap = Record<string, [number, number] | 0>;
+
+let memLocShaCache: RawLocShaMap | null = null;
+
+function readLocShaMap(): RawLocShaMap {
+  if (memLocShaCache) return memLocShaCache;
+  try {
+    const raw = localStorage.getItem(LOC_SHA_CACHE_KEY);
+    if (!raw) {
+      memLocShaCache = {};
+      return memLocShaCache;
+    }
+    const parsed = JSON.parse(raw) as unknown;
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      memLocShaCache = parsed as RawLocShaMap;
+      return memLocShaCache;
+    }
+  } catch {
+    // Ignore corrupt cache
+  }
+  memLocShaCache = {};
+  return memLocShaCache;
+}
+
+function persistLocShaMap(map: RawLocShaMap): void {
+  const keys = Object.keys(map);
+  if (keys.length > MAX_LOC_SHA_ENTRIES) {
+    const excess = keys.length - MAX_LOC_SHA_ENTRIES;
+    for (let i = 0; i < excess; i += 1) {
+      delete map[keys[i]];
+    }
+  }
+  try {
+    localStorage.setItem(LOC_SHA_CACHE_KEY, JSON.stringify(map));
+  } catch {
+    pruneExpiredCache(8);
+    try {
+      localStorage.setItem(LOC_SHA_CACHE_KEY, JSON.stringify(map));
+    } catch {
+      // Keep in-memory cache working even if storage is full
+    }
+  }
+}
+
+/**
+ * Returns cached exact line count for an immutable Git blob SHA:
+ * - `{ lines, nonBlank }` for counted text blobs
+ * - `null` for confirmed binary blobs
+ * - `undefined` when not yet cached
+ */
+export function getCachedBlobLines(sha: string): AtlasLineCountResult | undefined {
+  const map = readLocShaMap();
+  const val = map[sha];
+  if (val === undefined) return undefined;
+  if (val === 0) return null;
+  if (Array.isArray(val) && val.length >= 2) {
+    return { lines: val[0], nonBlank: val[1] };
+  }
+  return undefined;
+}
+
+export function setCachedBlobLinesBatch(
+  entries: Array<{ sha: string; result: AtlasLineCountResult }>
+): void {
+  if (entries.length === 0) return;
+  const map = readLocShaMap();
+  for (const { sha, result } of entries) {
+    map[sha] = result ? [result.lines, result.nonBlank] : 0;
+  }
+  persistLocShaMap(map);
+}
+
+export function getLocCacheCount(): number {
+  return Object.keys(readLocShaMap()).length;
+}
+
+export function clearLocCache(): number {
+  const map = readLocShaMap();
+  const count = Object.keys(map).length;
+  memLocShaCache = {};
+  try {
+    localStorage.removeItem(LOC_SHA_CACHE_KEY);
+  } catch {
+    // Ignore
+  }
+  return count;
 }

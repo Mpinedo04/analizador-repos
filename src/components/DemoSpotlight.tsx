@@ -1,9 +1,11 @@
 import { ArrowRight, GitMerge, GitPullRequest, RadioTower, Sparkles } from 'lucide-react';
 import { useMemo } from 'react';
+import { buildDemoAtlasFamily } from '../data/demoAtlasData';
 import { getDemoRepoAnalysis, getDemoOrgAnalyses } from '../data/demoData';
 import { getRepoChange } from '../services/snapshots';
 import type { AppMode } from '../types/github';
 import { buildDemoBotMonitorReport, getPresetWindowMs } from '../utils/botMonitor';
+import { formatExactInt, getLanguageBreakdown, mergeRepoLanguages } from '../utils/codeAtlas';
 import { getScoreTone } from '../utils/healthScore';
 import { ScoreChange } from './Changes';
 import { ScoreDial } from './ScoreDial';
@@ -32,6 +34,12 @@ const examples = {
     text: 'Sigue la ruta de AutoCraft entre proyectos y compara las entradas y los cierres antes y después de su llegada.',
     link: 'Ver informe de ejemplo',
     label: 'autocraft-bot[bot]',
+  },
+  atlas: {
+    title: '¿De qué está hecho cada proyecto?',
+    text: 'Compara el tamaño real en líneas de código de los cinco repos de Storytold, despliega sus carpetas y explora sus lenguajes en 2D y 3D.',
+    link: 'Explorar mapa de ejemplo',
+    label: '5 repos · storytold',
   },
 };
 
@@ -150,6 +158,77 @@ function ExampleBot() {
   );
 }
 
+function ExampleAtlas() {
+  const summary = useMemo(() => {
+    const family = buildDemoAtlasFamily();
+    const merged = mergeRepoLanguages(family, 'lines');
+    const maxLines = Math.max(1, ...family.map((r) => r.dirs.get('')?.lines ?? 0));
+    const rows = family
+      .map((repo) => {
+        const root = repo.dirs.get('')!;
+        const { stats } = getLanguageBreakdown(root, 'lines');
+        return {
+          name: repo.name,
+          lines: root.lines,
+          pctOfMax: Math.max(8, Math.round((root.lines / maxLines) * 100)),
+          langs: stats.slice(0, 4),
+        };
+      })
+      .sort((a, b) => b.lines - a.lines);
+    return {
+      rows,
+      totalLines: merged.totalLines,
+      topLangs: merged.stats.slice(0, 4),
+    };
+  }, []);
+
+  return (
+    <div className="space-y-2.5">
+      <div className="flex items-center justify-between gap-2 text-xs">
+        <span className="font-medium text-zinc-400">Líneas exactas · escala compartida</span>
+        <span className="font-mono text-emerald-300">
+          {formatExactInt(summary.totalLines)} líneas
+        </span>
+      </div>
+      {summary.rows.map((row) => (
+        <div
+          key={row.name}
+          className="grid grid-cols-[7.5rem_1fr_3.75rem] items-center gap-2 font-mono text-xs"
+        >
+          <span className="truncate text-zinc-200">{row.name}</span>
+          <div className="h-2 overflow-hidden rounded-full bg-white/10">
+            <div className="flex h-full overflow-hidden rounded-full" style={{ width: `${row.pctOfMax}%` }}>
+              {row.langs.map((l) => (
+                <div
+                  key={l.language}
+                  style={{
+                    width: `${Math.max(4, l.percentage)}%`,
+                    backgroundColor: l.color,
+                  }}
+                />
+              ))}
+            </div>
+          </div>
+          <span className="text-right tabular-nums text-zinc-300">
+            {formatExactInt(row.lines)}
+          </span>
+        </div>
+      ))}
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pt-1 text-[11px] text-zinc-400">
+        {summary.topLangs.map((lang) => (
+          <span key={lang.language} className="inline-flex items-center gap-1.5 font-mono">
+            <span
+              className="h-2 w-2 rounded-sm"
+              style={{ backgroundColor: lang.color }}
+            />
+            {lang.language} {lang.percentage.toFixed(0)}%
+          </span>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 export function DemoSpotlight({ mode, onOpen }: { mode: AppMode; onOpen: () => void }) {
   const item = examples[mode];
   return (
@@ -174,6 +253,8 @@ export function DemoSpotlight({ mode, onOpen }: { mode: AppMode; onOpen: () => v
           <ExampleChange />
         ) : mode === 'bot' ? (
           <ExampleBot />
+        ) : mode === 'atlas' ? (
+          <ExampleAtlas />
         ) : (
           <ExampleBars profile={mode === 'profile'} />
         )}

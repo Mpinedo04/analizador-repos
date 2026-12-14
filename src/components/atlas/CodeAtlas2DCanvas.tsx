@@ -1,0 +1,799 @@
+import { Maximize2, Minus, Plus } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type { AtlasRepoModel, AtlasSizeMetric } from '../../types/github';
+import { formatBytes } from '../../utils/codeAtlas';
+import type { AtlasGraphNode, AtlasVisibleGraph, PhysicsBody } from '../../utils/codeAtlasPhysics';
+import { stepAtlasPhysics, syncPhysicsBodies } from '../../utils/codeAtlasPhysics';
+import { formatCompactNumber } from '../../utils/format';
+import { usePanelVisible } from '../ModePanel';
+import { AtlasHoverHud } from './AtlasHoverHud';
+
+interface CodeAtlas2DCanvasProps {
+  graph: AtlasVisibleGraph;
+  reposByFullName: Map<string, AtlasRepoModel>;
+  metric: AtlasSizeMetric;
+  selectedKey: string | null;
+  languageFilter: string | null;
+  searchQuery: string;
+  showLabels: boolean;
+  focusRequest: { key: string; seq: number } | null;
+  fitSignal: number;
+  onNodeClick: (node: AtlasGraphNode) => void;
+}
+
+function nodeMatchesFilters(
+  node: AtlasGraphNode,
+  languageFilter: string | null,
+  searchQuery: string
+): boolean {
+  const q = searchQuery.trim().toLowerCase();
+  const matchesSearch =
+    !q ||
+    node.name.toLowerCase().includes(q) ||
+    node.path.toLowerCase().includes(q) ||
+    node.repoFullName.toLowerCase().includes(q);
+
+  if (!matchesSearch) return false;
+  if (!languageFilter) return true;
+
+  if (node.kind === 'file' && node.fileEntry) {
+    return node.fileEntry.language === languageFilter;
+  }
+  if ((node.kind === 'repo' || node.kind === 'dir') && node.dirAgg) {
+    return Boolean(node.dirAgg.languages[languageFilter]?.files);
+  }
+  return false;
+}
+
+function shortNodeMetric(node: AtlasGraphNode, metric: AtlasSizeMetric): string {
+  if (metric === 'bytes') {
+    const b = node.dirAgg?.size ?? node.fileEntry?.size ?? 0;
+    return formatBytes(b);
+  }
+  if (node.kind === 'file' && node.fileEntry) {
+    if (node.fileEntry.binary) return 'bin';
+    if (node.fileEntry.symlink) return 'link';
+    if (!node.fileEntry.done) return '…';
+  }
+  const suffix = node.dirAgg && node.dirAgg.pending > 0 ? '+' : '';
+  return `${formatCompactNumber(node.metricValue)}${suffix}`;
+}
+
+export function CodeAtlas2DCanvas({
+  graph,
+  reposByFullName,
+  metric,
+  selectedKey,
+  languageFilter,
+  searchQuery,
+  showLabels,
+  focusRequest,
+  fitSignal,
+  onNodeClick,
+}: CodeAtlas2DCanvasProps) {
+  const panelVisible = usePanelVisible();
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+
+  const bodiesRef = useRef<Map<string, PhysicsBody>>(new Map());
+  const graphRef = useRef<AtlasVisibleGraph>(graph);
+  const cameraRef = useRef({
+    x: 0,
+    y: 0,
+    zoom: 1,
+    targetX: 0,
+    targetY: 0,
+    targetZoom: 1,
+  });
+
+  const dragRef = useRef<{
+    active: boolean;
+    moved: boolean;
+    startX: number;
+    startY: number;
+    camStartX: number;
+    camStartY: number;
+  }>({
+    active: false,
+    moved: false,
+    startX: 0,
+    startY: 0,
+    camStartX: 0,
+    camStartY: 0,
+  });
+
+  const hoveredKeyRef = useRef<string | null>(null);
+  const [hoveredNode, setHoveredNode] = useState<AtlasGraphNode | null>(null);
+  const [hudRight, setHudRight] = useState(false);
+
+  const propsRef = useRef({
+    metric,
+    selectedKey,
+    languageFilter,
+    searchQuery,
+    showLabels,
+    onNodeClick,
+  });
+  propsRef.current = {
+    metric,
+    selectedKey,
+    languageFilter,
+    searchQuery,
+    showLabels,
+    onNodeClick,
+  };
+
+  // Sync physics bodies whenever visible graph changes
+  useEffect(() => {
+    graphRef.current = graph;
+    syncPhysicsBodies(graph, bodiesRef.current, false);
+    // Warm up a few frames synchronously so newly opened children settle swiftly without explosive jump
+    for (let i = 0; i < 6; i += 1) {
+      stepAtlasPhysics(graph, bodiesRef.current, { is3D: false, dt: 0.9 });
+    }
+    if (hoveredKeyRef.current && !graph.nodeByKey.has(hoveredKeyRef.current)) {
+      hoveredKeyRef.current = null;
+      setHoveredNode(null);
+    } else if (hoveredKeyRef.current) {
+      setHoveredNode(graph.nodeByKey.get(hoveredKeyRef.current) ?? null);
+    }
+  }, [graph]);
+
+  const fitView = useCallback(() => {
+    const container = containerRef.current;
+    const bodies = bodiesRef.current;
+    const nodes = graphRef.current.nodes;
+    if (!container || nodes.length === 0) return;
+
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minY = Infinity;
+    let maxY = -Infinity;
+
+    for (const node of nodes) {
+      const b = bodies.get(node.key);
+      if (!b) continue;
+      const pad = node.radius + 36;
+      minX = Math.min(minX, b.x - pad);
+      maxX = Math.max(maxX, b.x + pad);
+      minY = Math.min(minY, b.y - pad);
+      maxY = Math.max(maxY, b.y + pad);
+    }
+
+    if (!Number.isFinite(minX)) return;
+    const rect = container.getBoundingClientRect();
+    const spanX = Math.max(180, maxX - minX);
+    const spanY = Math.max(180, maxY - minY);
+    const nextZoom = Math.min(1.65, Math.max(0.22, Math.min((rect.width - 70) / spanX, (rect.height - 70) / spanY)));
+
+    cameraRef.current.targetX = (minX + maxX) / 2;
+    cameraRef.current.targetY = (minY + maxY) / 2;
+    cameraRef.current.targetZoom = nextZoom;
+  }, []);
+
+  useEffect(() => {
+    if (fitSignal > 0) {
+      fitView();
+    }
+  }, [fitSignal, fitView]);
+
+  // Auto-fit once on initial repo load
+  const initialCountRef = useRef(0);
+  useEffect(() => {
+    const repoCount = graph.nodes.filter((n) => n.kind === 'repo').length;
+    if (repoCount > 0 && initialCountRef.current === 0) {
+      const timer = setTimeout(fitView, 120);
+      initialCountRef.current = repoCount;
+      return () => clearTimeout(timer);
+    }
+    initialCountRef.current = repoCount;
+  }, [graph.nodes, fitView]);
+
+  // Smooth fly-to when Inspector or Search requests focusing a node
+  useEffect(() => {
+    if (!focusRequest) return;
+    const b = bodiesRef.current.get(focusRequest.key);
+    if (!b) return;
+    cameraRef.current.targetX = b.x;
+    cameraRef.current.targetY = b.y;
+    cameraRef.current.targetZoom = Math.max(cameraRef.current.targetZoom, 1.15);
+  }, [focusRequest]);
+
+  // Hit test world coords against rendered nodes (topmost drawn wins)
+  const hitTest = useCallback((clientX: number, clientY: number): AtlasGraphNode | null => {
+    const canvas = canvasRef.current;
+    if (!canvas) return null;
+    const rect = canvas.getBoundingClientRect();
+    const sx = clientX - rect.left;
+    const sy = clientY - rect.top;
+    const cam = cameraRef.current;
+    const wx = (sx - rect.width / 2) / cam.zoom + cam.x;
+    const wy = (sy - rect.height / 2) / cam.zoom + cam.y;
+
+    const nodes = graphRef.current.nodes;
+    const bodies = bodiesRef.current;
+    for (let i = nodes.length - 1; i >= 0; i -= 1) {
+      const node = nodes[i];
+      const b = bodies.get(node.key);
+      if (!b) continue;
+      if (node.kind === 'file' || node.kind === 'cluster') {
+        const half = node.radius + 4 / cam.zoom;
+        if (Math.abs(wx - b.x) <= half && Math.abs(wy - b.y) <= half) {
+          return node;
+        }
+      } else {
+        const dx = wx - b.x;
+        const dy = wy - b.y;
+        const hitR = node.radius * 1.18 + 3 / cam.zoom;
+        if (dx * dx + dy * dy <= hitR * hitR) {
+          return node;
+        }
+      }
+    }
+    return null;
+  }, []);
+
+  // Main 60fps canvas animation loop (suspended automatically when tab is hidden)
+  useEffect(() => {
+    if (!panelVisible) return;
+    const canvas = canvasRef.current;
+    const container = containerRef.current;
+    if (!canvas || !container) return;
+
+    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    let rafId = 0;
+    let frameTime = 0;
+
+    const resize = () => {
+      const rect = container.getBoundingClientRect();
+      const dpr = Math.min(2, window.devicePixelRatio || 1);
+      canvas.width = Math.max(1, Math.round(rect.width * dpr));
+      canvas.height = Math.max(1, Math.round(rect.height * dpr));
+    };
+
+    resize();
+    const ro = new ResizeObserver(resize);
+    ro.observe(container);
+
+    const draw = (ts: number) => {
+      frameTime = ts * 0.001;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
+
+      const dpr = Math.min(2, window.devicePixelRatio || 1);
+      const width = canvas.width / dpr;
+      const height = canvas.height / dpr;
+      const currentGraph = graphRef.current;
+      const bodies = bodiesRef.current;
+      const cam = cameraRef.current;
+      const {
+        metric: activeMetric,
+        selectedKey: activeSelected,
+        languageFilter: activeLang,
+        searchQuery: activeSearch,
+        showLabels: activeLabels,
+      } = propsRef.current;
+
+      // Advance floating physics gently
+      stepAtlasPhysics(currentGraph, bodies, {
+        is3D: false,
+        pinnedKey: hoveredKeyRef.current,
+        reducedMotion,
+      });
+
+      // Smooth camera interpolation
+      cam.x += (cam.targetX - cam.x) * 0.14;
+      cam.y += (cam.targetY - cam.y) * 0.14;
+      cam.zoom += (cam.targetZoom - cam.zoom) * 0.14;
+
+      ctx.save();
+      ctx.scale(dpr, dpr);
+
+      // Deep dark cosmic backdrop
+      const bgGrad = ctx.createRadialGradient(
+        width * 0.5,
+        height * 0.45,
+        20,
+        width * 0.5,
+        height * 0.5,
+        Math.max(width, height) * 0.78
+      );
+      bgGrad.addColorStop(0, '#121222');
+      bgGrad.addColorStop(1, '#08080c');
+      ctx.fillStyle = bgGrad;
+      ctx.fillRect(0, 0, width, height);
+
+      // Subtle parallax dot grid
+      const gridStep = 42 * cam.zoom;
+      if (gridStep >= 14) {
+        ctx.fillStyle = 'rgba(148, 163, 184, 0.12)';
+        const offX = ((width / 2 - cam.x * cam.zoom) % gridStep + gridStep) % gridStep;
+        const offY = ((height / 2 - cam.y * cam.zoom) % gridStep + gridStep) % gridStep;
+        for (let gx = offX; gx < width; gx += gridStep) {
+          for (let gy = offY; gy < height; gy += gridStep) {
+            ctx.fillRect(gx, gy, 1.25, 1.25);
+          }
+        }
+      }
+
+      // Apply world camera transform
+      ctx.translate(width / 2, height / 2);
+      ctx.scale(cam.zoom, cam.zoom);
+      ctx.translate(-cam.x, -cam.y);
+
+      const hasFilter = Boolean(activeLang || activeSearch.trim());
+
+      // Collect ancestor highlight set for selected or hovered node
+      const focusPathSet = new Set<string>();
+      const traceKey = hoveredKeyRef.current ?? activeSelected;
+      if (traceKey) {
+        let cursor: string | null = traceKey;
+        while (cursor) {
+          focusPathSet.add(cursor);
+          cursor = currentGraph.nodeByKey.get(cursor)?.parentKey ?? null;
+        }
+      }
+
+      // Compute gentle organic bob offset per body (0 when reduced motion)
+      const visualPos = (b: PhysicsBody) => {
+        if (reducedMotion || hoveredKeyRef.current === b.key) {
+          return { x: b.x, y: b.y };
+        }
+        return {
+          x: b.x + Math.cos(frameTime * 0.85 + b.phase) * 1.8,
+          y: b.y + Math.sin(frameTime * 1.15 + b.phase * 1.3) * 2.1,
+        };
+      };
+
+      // 1. Draw parent -> child glowing filaments
+      for (const edge of currentGraph.edges) {
+        const bSrc = bodies.get(edge.sourceKey);
+        const bDst = bodies.get(edge.targetKey);
+        if (!bSrc || !bDst) continue;
+        const pSrc = visualPos(bSrc);
+        const pDst = visualPos(bDst);
+
+        const isHighlightedEdge =
+          focusPathSet.has(edge.targetKey) && focusPathSet.has(edge.sourceKey);
+        const dstNode = currentGraph.nodeByKey.get(edge.targetKey);
+        const matches = dstNode ? nodeMatchesFilters(dstNode, activeLang, activeSearch) : true;
+
+        ctx.beginPath();
+        ctx.moveTo(pSrc.x, pSrc.y);
+        ctx.lineTo(pDst.x, pDst.y);
+        ctx.strokeStyle = edge.color;
+        ctx.globalAlpha = isHighlightedEdge
+          ? 0.82
+          : hasFilter && !matches
+            ? 0.06
+            : 0.28;
+        ctx.lineWidth = isHighlightedEdge ? 2.1 / Math.sqrt(cam.zoom) : 1.15 / Math.sqrt(cam.zoom);
+        ctx.stroke();
+      }
+      ctx.globalAlpha = 1;
+
+      // 2. Draw Nodes: file squares first, then folder/repo spheres above so labels stay legible
+      const sortedNodes = [...currentGraph.nodes].sort((a, b) => {
+        const aPriority =
+          a.key === hoveredKeyRef.current
+            ? 3
+            : a.key === activeSelected
+              ? 2
+              : a.kind === 'file' || a.kind === 'cluster'
+                ? 0
+                : 1;
+        const bPriority =
+          b.key === hoveredKeyRef.current
+            ? 3
+            : b.key === activeSelected
+              ? 2
+              : b.kind === 'file' || b.kind === 'cluster'
+                ? 0
+                : 1;
+        return aPriority - bPriority;
+      });
+
+      for (const node of sortedNodes) {
+        const b = bodies.get(node.key);
+        if (!b) continue;
+        const pos = visualPos(b);
+        const isHovered = hoveredKeyRef.current === node.key;
+        const isSelected = activeSelected === node.key;
+        const matches = nodeMatchesFilters(node, activeLang, activeSearch);
+        const alpha = hasFilter && !matches && !isHovered && !isSelected ? 0.16 : 1;
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+
+        if (node.kind === 'file' || node.kind === 'cluster') {
+          // ---- FILE: Rounded Square colored by programming language ----
+          const half = node.radius * (isHovered ? 1.18 : isSelected ? 1.1 : 1);
+          const size = half * 2;
+          const corner = Math.max(2.5, Math.min(6, half * 0.32));
+
+          if (isHovered || isSelected) {
+            ctx.shadowColor = node.color;
+            ctx.shadowBlur = isHovered ? 18 : 12;
+          }
+
+          ctx.beginPath();
+          ctx.roundRect(pos.x - half, pos.y - half, size, size, corner);
+          const sqGrad = ctx.createLinearGradient(
+            pos.x - half,
+            pos.y - half,
+            pos.x + half,
+            pos.y + half
+          );
+          sqGrad.addColorStop(0, node.color);
+          sqGrad.addColorStop(1, '#181822');
+          ctx.fillStyle = sqGrad;
+          ctx.fill();
+
+          ctx.shadowBlur = 0;
+          ctx.lineWidth = isHovered || isSelected ? 2 : 1.1;
+          ctx.strokeStyle = isHovered || isSelected ? '#ffffff' : `${node.color}dd`;
+          ctx.stroke();
+
+          // Diagonal subtle hatch on binary files so they stand apart visually
+          if (node.fileEntry?.binary) {
+            ctx.save();
+            ctx.clip();
+            ctx.strokeStyle = 'rgba(255,255,255,0.22)';
+            ctx.lineWidth = 1;
+            ctx.beginPath();
+            ctx.moveTo(pos.x - half, pos.y + half);
+            ctx.lineTo(pos.x + half, pos.y - half);
+            ctx.stroke();
+            ctx.restore();
+          }
+        } else {
+          // ---- REPO / FOLDER: Floating Glossy Sphere colored by Depth Level + Segmented Language Ring ----
+          const r = node.radius * (isHovered ? 1.07 : isSelected ? 1.04 : 1);
+
+          // Soft ambient outer aura
+          const aura = ctx.createRadialGradient(pos.x, pos.y, r * 0.6, pos.x, pos.y, r * 1.75);
+          aura.addColorStop(0, `${node.glowColor}${isHovered || isSelected ? '55' : '2c'}`);
+          aura.addColorStop(1, `${node.glowColor}00`);
+          ctx.fillStyle = aura;
+          ctx.beginPath();
+          ctx.arc(pos.x, pos.y, r * 1.75, 0, Math.PI * 2);
+          ctx.fill();
+
+          // Segmented outer ring encoding exact % of programming languages inside this repo/folder!
+          if (node.languageRing.length > 0) {
+            const ringR = r + Math.max(3.5, Math.min(6.5, r * 0.14));
+            const ringW = Math.max(2.6, Math.min(4.8, r * 0.11));
+            let angle = -Math.PI / 2;
+            const totalPct = node.languageRing.reduce((s, l) => s + l.percentage, 0) || 100;
+            const gap = node.languageRing.length > 1 ? 0.055 : 0;
+
+            ctx.lineWidth = ringW;
+            ctx.lineCap = 'butt';
+            for (const lang of node.languageRing) {
+              const slice = (lang.percentage / totalPct) * (Math.PI * 2);
+              const arcLen = Math.max(0.03, slice - gap);
+              ctx.beginPath();
+              ctx.arc(pos.x, pos.y, ringR, angle, angle + arcLen);
+              ctx.strokeStyle = lang.color;
+              ctx.stroke();
+              angle += slice;
+            }
+          }
+
+          // Glossy 3D-like radial sphere body colored strictly by depth level
+          const sphereGrad = ctx.createRadialGradient(
+            pos.x - r * 0.34,
+            pos.y - r * 0.36,
+            r * 0.08,
+            pos.x,
+            pos.y,
+            r
+          );
+          sphereGrad.addColorStop(0, '#ffffff');
+          sphereGrad.addColorStop(0.24, node.color);
+          sphereGrad.addColorStop(0.84, node.glowColor);
+          sphereGrad.addColorStop(1, '#12121c');
+
+          ctx.beginPath();
+          ctx.arc(pos.x, pos.y, r, 0, Math.PI * 2);
+          ctx.fillStyle = sphereGrad;
+          ctx.fill();
+
+          ctx.lineWidth = isHovered || isSelected ? 2.4 : 1.1;
+          ctx.strokeStyle = isHovered || isSelected ? '#ffffff' : 'rgba(255,255,255,0.28)';
+          ctx.stroke();
+
+          // Subtle expand/collapse badge (+ / -) in top-right corner of sphere
+          if (node.expandable) {
+            const bx = pos.x + r * 0.72;
+            const by = pos.y - r * 0.72;
+            const br = Math.max(6, Math.min(8.5, r * 0.24));
+            ctx.beginPath();
+            ctx.arc(bx, by, br, 0, Math.PI * 2);
+            ctx.fillStyle = '#0c0c14';
+            ctx.fill();
+            ctx.lineWidth = 1.2;
+            ctx.strokeStyle = node.color;
+            ctx.stroke();
+
+            ctx.fillStyle = '#f4f4f5';
+            ctx.font = `700 ${Math.round(br * 1.45)}px "JetBrains Mono", monospace`;
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(node.expanded ? '−' : '+', bx, by + 0.5);
+          }
+        }
+
+        ctx.restore();
+      }
+
+      ctx.restore();
+
+      // 3. Pass 3 — Screen-space non-overlapping crisp pill labels
+      interface Label2DCandidate {
+        node: AtlasGraphNode;
+        sx: number;
+        sy: number;
+        isHovered: boolean;
+        isSelected: boolean;
+        matches: boolean;
+        primary: string;
+        secondary: string | null;
+      }
+
+      const labelCandidates: Label2DCandidate[] = [];
+      for (const node of currentGraph.nodes) {
+        const b = bodies.get(node.key);
+        if (!b) continue;
+        const pos = visualPos(b);
+        const isHovered = hoveredKeyRef.current === node.key;
+        const isSelected = activeSelected === node.key;
+        const matches = nodeMatchesFilters(node, activeLang, activeSearch);
+
+        const isShape = node.kind === 'file' || node.kind === 'cluster';
+        const wantsLabel = isShape
+          ? node.kind === 'cluster' ||
+            isHovered ||
+            isSelected ||
+            (hasFilter && matches) ||
+            (activeLabels && (cam.zoom >= 1.1 || node.radius >= 11))
+          : activeLabels || node.kind === 'repo' || isHovered || isSelected;
+
+        if (!wantsLabel) continue;
+
+        const rScreen = node.radius * cam.zoom;
+        const sx = (pos.x - cam.x) * cam.zoom + width / 2;
+        const sy =
+          (pos.y - cam.y) * cam.zoom +
+          height / 2 +
+          rScreen +
+          (isShape ? 6 : node.languageRing.length > 0 ? Math.max(8, 10 * Math.min(1.2, cam.zoom)) : 7);
+
+        if (!isHovered && !isSelected && (sx < 34 || sx > width - 34 || sy < 30 || sy > height - 24)) {
+          continue;
+        }
+
+        labelCandidates.push({
+          node,
+          sx,
+          sy,
+          isHovered,
+          isSelected,
+          matches,
+          primary: node.name,
+          secondary: isShape ? null : shortNodeMetric(node, activeMetric),
+        });
+      }
+
+      labelCandidates.sort((a, b) => {
+        if (a.isHovered !== b.isHovered) return a.isHovered ? -1 : 1;
+        if (a.isSelected !== b.isSelected) return a.isSelected ? -1 : 1;
+        const aRepo = a.node.kind === 'repo' ? 0 : a.node.kind === 'dir' ? 1 : 2;
+        const bRepo = b.node.kind === 'repo' ? 0 : b.node.kind === 'dir' ? 1 : 2;
+        if (aRepo !== bRepo) return aRepo - bRepo;
+        if (a.node.depth !== b.node.depth) return a.node.depth - b.node.depth;
+        return b.node.metricValue - a.node.metricValue;
+      });
+
+      const placedBoxes: Array<{ x1: number; y1: number; x2: number; y2: number }> = [];
+      ctx.save();
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'top';
+
+      for (const c of labelCandidates) {
+        const isRepo = c.node.kind === 'repo';
+        const isShape = c.node.kind === 'file' || c.node.kind === 'cluster';
+        const fontSize = isRepo ? 12 : isShape ? 10 : 10.5;
+        const text = c.secondary ? `${c.primary} · ${c.secondary}` : c.primary;
+
+        ctx.font = `${isRepo || c.isHovered ? 700 : 500} ${fontSize}px "JetBrains Mono", monospace`;
+        const measuredW = ctx.measureText(text).width;
+        const pillW = measuredW + 12;
+        const pillH = fontSize + 7;
+
+        const padX = 5;
+        const padY = 4;
+        const x1 = c.sx - pillW / 2 - padX;
+        const x2 = c.sx + pillW / 2 + padX;
+        const y1 = c.sy - padY;
+        const y2 = c.sy + pillH + padY;
+
+        if (!c.isHovered && !c.isSelected) {
+          let overlaps = false;
+          for (const box of placedBoxes) {
+            if (x1 < box.x2 && x2 > box.x1 && y1 < box.y2 && y2 > box.y1) {
+              overlaps = true;
+              break;
+            }
+          }
+          if (overlaps) continue;
+        }
+        placedBoxes.push({ x1, y1, x2, y2 });
+
+        const dimmed = hasFilter && !c.matches && !c.isHovered && !c.isSelected;
+        ctx.globalAlpha = dimmed ? 0.18 : 1;
+
+        ctx.beginPath();
+        ctx.roundRect(c.sx - pillW / 2, c.sy, pillW, pillH, 5);
+        ctx.fillStyle = c.isHovered || c.isSelected ? 'rgba(17,17,26,0.95)' : 'rgba(9,9,14,0.78)';
+        ctx.fill();
+        ctx.lineWidth = 1;
+        ctx.strokeStyle =
+          c.isHovered || c.isSelected ? c.node.color : 'rgba(255,255,255,0.1)';
+        ctx.stroke();
+
+        ctx.fillStyle = c.isHovered || c.isSelected ? '#ffffff' : isRepo ? '#f4f4f5' : '#e4e4e7';
+        ctx.fillText(text, c.sx, c.sy + 3.5);
+      }
+
+      ctx.restore();
+      rafId = requestAnimationFrame(draw);
+    };
+
+    rafId = requestAnimationFrame(draw);
+    return () => {
+      cancelAnimationFrame(rafId);
+      ro.disconnect();
+    };
+  }, [panelVisible]);
+
+  // Pointer handlers (pan + click distinction + hover)
+  const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (e.button !== 0) return;
+    e.currentTarget.setPointerCapture(e.pointerId);
+    dragRef.current = {
+      active: true,
+      moved: false,
+      startX: e.clientX,
+      startY: e.clientY,
+      camStartX: cameraRef.current.targetX,
+      camStartY: cameraRef.current.targetY,
+    };
+  };
+
+  const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const drag = dragRef.current;
+    if (drag.active) {
+      const dx = e.clientX - drag.startX;
+      const dy = e.clientY - drag.startY;
+      if (Math.hypot(dx, dy) > 5) {
+        drag.moved = true;
+      }
+      if (drag.moved) {
+        const z = cameraRef.current.zoom;
+        cameraRef.current.targetX = drag.camStartX - dx / z;
+        cameraRef.current.targetY = drag.camStartY - dy / z;
+        cameraRef.current.x = cameraRef.current.targetX;
+        cameraRef.current.y = cameraRef.current.targetY;
+      }
+      return;
+    }
+
+    const hit = hitTest(e.clientX, e.clientY);
+    const nextKey = hit?.key ?? null;
+    if (nextKey !== hoveredKeyRef.current) {
+      hoveredKeyRef.current = nextKey;
+      setHoveredNode(hit);
+    }
+    if (hit && canvasRef.current) {
+      const rect = canvasRef.current.getBoundingClientRect();
+      setHudRight(e.clientX - rect.left < rect.width * 0.48);
+    }
+  };
+
+  const handlePointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const drag = dragRef.current;
+    const wasMoved = drag.moved;
+    drag.active = false;
+    drag.moved = false;
+    try {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    } catch {
+      // Ignore
+    }
+    if (!wasMoved) {
+      const hit = hitTest(e.clientX, e.clientY);
+      if (hit) {
+        propsRef.current.onNodeClick(hit);
+      }
+    }
+  };
+
+  const handleWheel = (e: React.WheelEvent<HTMLCanvasElement>) => {
+    e.preventDefault();
+    const factor = e.deltaY < 0 ? 1.16 : 0.86;
+    const cam = cameraRef.current;
+    cam.targetZoom = Math.min(3.5, Math.max(0.18, cam.targetZoom * factor));
+  };
+
+  return (
+    <div
+      ref={containerRef}
+      className="relative h-[540px] w-full overflow-hidden rounded-2xl border border-zinc-800/90 bg-[#08080c] sm:h-[600px]"
+    >
+      <canvas
+        ref={canvasRef}
+        onPointerDown={handlePointerDown}
+        onPointerMove={handlePointerMove}
+        onPointerUp={handlePointerUp}
+        onPointerLeave={() => {
+          dragRef.current.active = false;
+          hoveredKeyRef.current = null;
+          setHoveredNode(null);
+        }}
+        onWheel={handleWheel}
+        className={`block h-full w-full touch-none ${
+          hoveredNode ? 'cursor-pointer' : 'cursor-grab active:cursor-grabbing'
+        }`}
+        aria-label="Mapa flotante 2D de repositorios, carpetas y archivos"
+      />
+
+      {/* Top-left subtle interaction hint */}
+      <div className="pointer-events-none absolute left-3 top-3 z-10 rounded-lg border border-zinc-800/80 bg-zinc-950/75 px-2.5 py-1 text-[10px] text-zinc-400 backdrop-blur-sm">
+        2D · Clic en bola: desplegar/colapsar · Arrastrar: mover · Rueda: zoom
+      </div>
+
+      {/* Top-right zoom & fit buttons */}
+      <div className="absolute right-3 top-3 z-10 flex items-center gap-1 rounded-xl border border-zinc-800/90 bg-zinc-950/85 p-1 backdrop-blur-sm">
+        <button
+          type="button"
+          onClick={() => {
+            cameraRef.current.targetZoom = Math.min(3.5, cameraRef.current.targetZoom * 1.25);
+          }}
+          title="Acercar"
+          aria-label="Acercar vista 2D"
+          className="rounded-lg p-1.5 text-zinc-300 transition-colors hover:bg-zinc-800 hover:text-white"
+        >
+          <Plus className="h-3.5 w-3.5" />
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            cameraRef.current.targetZoom = Math.max(0.18, cameraRef.current.targetZoom * 0.8);
+          }}
+          title="Alejar"
+          aria-label="Alejar vista 2D"
+          className="rounded-lg p-1.5 text-zinc-300 transition-colors hover:bg-zinc-800 hover:text-white"
+        >
+          <Minus className="h-3.5 w-3.5" />
+        </button>
+        <button
+          type="button"
+          onClick={fitView}
+          title="Centrar y encuadrar todo"
+          aria-label="Centrar vista 2D"
+          className="rounded-lg p-1.5 text-zinc-300 transition-colors hover:bg-zinc-800 hover:text-white"
+        >
+          <Maximize2 className="h-3.5 w-3.5" />
+        </button>
+      </div>
+
+      <AtlasHoverHud
+        node={hoveredNode}
+        reposByFullName={reposByFullName}
+        metric={metric}
+        alignRight={hudRight}
+      />
+    </div>
+  );
+}

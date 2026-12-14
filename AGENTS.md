@@ -5,11 +5,11 @@
 ## 1. Overview & Commands
 
 - **Project:** **RepoPulse v2.1** — 100% client-side GitHub repository & org/family health analyzer (separates stars/hype from open PRs, open issues, 30-day absorption, stale +60d queue, Bus Factor, and cross-repo developer attention).
-- **Stack:** React 18 · TypeScript 5 · Vite 6 · Tailwind CSS 3 · Recharts 2 · Lucide React · Vitest 2.
+- **Stack:** React 18 · TypeScript 5 · Vite 6 · Tailwind CSS 3 · Recharts 2 · Three.js · Lucide React · Vitest 2.
 - **UI Language & Theme:** All user-facing copy, tooltips, and labels are in **Spanish**. Dark theme (`#09090b` page, `#111114` cards, `#27272a` borders, `JetBrains Mono` for metrics).
 - **Commands:**
   - `npm run dev` — Vite dev server (default `http://localhost:5173`)
-  - `npm test` — Vitest unit test suite (`vitest run`, 9 files / 65 tests)
+  - `npm test` — Vitest unit test suite (`vitest run`, 11 files / 71 tests)
   - `npm run build` — TypeScript check + production bundle (`tsc -b && vite build`)
 
 ---
@@ -19,20 +19,22 @@
 ### Entry & Core Shell
 | File | Responsibility |
 | :--- | :--- |
-| `src/App.tsx` | Root state & 4-mode switcher (`radiography` \| `profile` \| `comparator` \| `bot`), repo loading, demo loaders, Token modal & Guide sidebar state. |
+| `src/App.tsx` | Root state & 5-mode switcher (`radiography` \| `profile` \| `comparator` \| `bot` \| `atlas`), repo loading, demo loaders, Token modal & Guide sidebar state. |
 | `src/index.css` | Local Inter and JetBrains Mono fonts, responsive report styles, shared controls, keyboard focus, mobile navigation, reduced motion and range slider styles. |
-| `src/types/github.ts` | All domain types (`RepoAnalysis`, `HealthPillars`, `HealthDerivedMetrics`, `HealthScoreResult`, `PortfolioAttentionTimeline`, `PortfolioMotionBundle`, `PortfolioDevelopersBundle`, `BotMonitorReport`, `BotActivityEvent`, `BotBacklogSanitationReport`, `SanitationTimeBucket`, `SanitationRepoEntry`, `TimeRangeKey`, `MotionRangeKey`, `DeveloperRangeKey`, `BotRangePreset`). |
+| `src/types/github.ts` | All domain types (`RepoAnalysis`, `HealthPillars`, `HealthDerivedMetrics`, `HealthScoreResult`, `PortfolioAttentionTimeline`, `PortfolioMotionBundle`, `PortfolioDevelopersBundle`, `BotMonitorReport`, `BotActivityEvent`, `BotBacklogSanitationReport`, `SanitationTimeBucket`, `SanitationRepoEntry`, `AtlasRepoModel`, `AtlasDirAgg`, `AtlasFileEntry`, `AtlasLanguageStat`, `AtlasViewDimension`, `AtlasSizeMetric`, `TimeRangeKey`, `MotionRangeKey`, `DeveloperRangeKey`, `BotRangePreset`). |
 | `src/data/demoData.ts` | Built-in offline demo repos & `storytold` Craft family (`getAllDemoAnalyses`, `getDemoRepoAnalysis`, `getDemoProfileBundle`). |
+| `src/data/demoAtlasData.ts` | Offline 5-repo `storytold` universe (`buildDemoAtlasFamily`, `buildDemoAtlasSingle`) with 100% exact line counts, 3–4 folder levels, and diverse languages for `Tamaño repos`. |
 
 ### API & Persistence (`src/services/`)
 | File | Responsibility & Key Exports |
 | :--- | :--- |
-| `src/services/githubApi.ts` | All GitHub REST + GraphQL calls, Search API throttle queue, rate-limit pub/sub (`subscribeRateLimit`, `getRateLimitState`, `syncRateLimit`), 422 fallback. Key fetchers: `analyzeRepository`, `analyzeRepositoriesBatchGraphQL` (3 repos/call), `fetchGitHubProfileAndRepos`, `fetchOrgTopRepos`, `fetchRepoHistoryEvents` (dual-stream REST), `fetchAggregatedHistoryGraphQL`, `fetchPortfolioAttentionTimelineGraphQL` (6-week flow), `fetchPortfolioMotionGraphQL` (6-frame 2D trajectories), `fetchPortfolioDevelopersByRange` (`24h/7d/30d/90d` via GraphQL + REST fallback; `all` via REST `/contributors`), `fetchBotActivityReport` (custom `[fromMs, toMs]` bot/app monitor via batched GraphQL + REST fallback & automatic `app/<slug>` fallback), `fetchBotBacklogSanitation` & `fetchSanitationSubsetBuckets` (GraphQL batched backlog sanitation excluding configurable merge-train batch titles). |
+| `src/services/githubApi.ts` | All GitHub REST + GraphQL calls, Search API throttle queue, rate-limit pub/sub (`subscribeRateLimit`, `getRateLimitState`, `syncRateLimit`), 422 fallback. Key fetchers: `analyzeRepository`, `analyzeRepositoriesBatchGraphQL` (3 repos/call), `fetchGitHubProfileAndRepos`, `fetchOrgTopRepos`, `fetchRepoHistoryEvents` (dual-stream REST), `fetchAggregatedHistoryGraphQL`, `fetchPortfolioAttentionTimelineGraphQL` (6-week flow), `fetchPortfolioMotionGraphQL` (6-frame 2D trajectories), `fetchPortfolioDevelopersByRange` (`24h/7d/30d/90d` via GraphQL + REST fallback; `all` via REST `/contributors`), `fetchBotActivityReport` (custom `[fromMs, toMs]` bot/app monitor via batched GraphQL + REST fallback & automatic `app/<slug>` fallback), `fetchBotBacklogSanitation` & `fetchSanitationSubsetBuckets` (GraphQL batched backlog sanitation excluding configurable merge-train batch titles), `fetchRepoGitTree`, `fetchBlobRawREST`, `fetchBlobsBatchGraphQL` (recursive tree & batched exact blob reading for `Tamaño repos`). |
+| `src/services/codeAtlasLoader.ts` | Concurrent exact LOC loader (`CodeAtlasLoader`, `MAX_CONCURRENT = 6`, priority queue favoring expanded folders, GraphQL batched blob fetch with automatic REST raw fallback, unauthenticated budget guard, pause/resume & immutable SHA cache writes). |
 | `src/services/githubApi.test.ts` | API utility & error-handling tests. |
 | `src/services/prBacklog.test.ts` | Tests for `fetchPrBacklog` and `fetchPrDayDetail` in `githubApi.ts`, including pagination, cache isolation, REST fields and batch lookup. |
 | `src/services/snapshots.ts` | Local measurement pairs for “¿Qué ha cambiado?” (`recordRepo`, `recordBot`, `getRepoChange`, `getBotChange`, `clearSnapshots`), weighted pillar contributions and isolated demo baselines. |
 | `src/services/snapshots.test.ts` | Pair rotation, freshness, eligibility, scope matching, weighted deltas, storage failures and selective clearing. |
-| `src/services/storage.ts` | `localStorage` persistence with 15-min TTL (`CACHE_TTL_MS`): PAT token, cached repos, REST/GraphQL histories, 2D motion bundles, time-ranged developer bundles, bot monitor reports, backlog sanitation reports & subsets, watchlists, recent repos. |
+| `src/services/storage.ts` | `localStorage` persistence with 15-min TTL (`CACHE_TTL_MS`): PAT token, cached repos, REST/GraphQL histories, 2D motion bundles, time-ranged developer bundles, bot monitor reports, backlog sanitation reports & subsets, Git trees (`repopulse_tree_v1:`), watchlists, recent repos, plus immutable blob LOC SHA cache (`repopulse_loc_sha_v1`, 6,000-entry LRU cap). |
 
 ### Pure Domain Logic & Tests (`src/utils/`)
 | File | Responsibility & Key Exports |
@@ -48,11 +50,15 @@
 | `src/utils/botMonitor.test.ts` | 7 unit tests covering bot identity parsing, scope parsing, manual repo normalization/qualifier, PR closing refs, custom-range demo & bucketing, calendar-day alignment/exact repo hydration, and Bézier animation snapshots. |
 | `src/utils/botSanitation.ts` | Backlog Sanitation domain logic: `buildBatchExclusionQualifier` (`NOT in:title "..."`), `buildBatchInclusionQualifier`, `matchesBatchPattern`, `buildSanitationBucketGrid`, `computeSanitationSeries` (backward queue conservation), `computeSanitationComparison`, `classifySanitationVerdict`, `evaluateSanitationRepos`, `classifyRepoSanitationDiagnosis`, `aggregateSubsetFromPerRepoBuckets`, `buildDemoBacklogSanitationReport` (8 default `storytold` repos + extra catalog repos when selected manually). |
 | `src/utils/botSanitation.test.ts` | 7 unit tests covering batch exclusion, absorption math, backward backlog conservation, verdicts, repo diagnoses, subset recalculation, and manual `selectedRepos` filtering. |
+| `src/utils/codeAtlas.ts` | Exact LOC & language engine (`BINARY_EXT`, `MAX_TEXT_BYTES`, `ancestors`, `isTextCandidate`, `countLines`, `applyLinesToFile`, `applyBlobLinesToRepo`, `buildAtlasRepoModel`, 45-language Linguist palette, 7-level `DEPTH_LEVEL_PALETTE`, `getLanguageBreakdown`, `mergeRepoLanguages`, shared global scaling `computeSphereRadius` / `computeFileSquareSize`). |
+| `src/utils/codeAtlas.test.ts` | 4 unit tests covering exact line counting (CRLF/LF/NUL/binary), symlink & extension filtering, recursive aggregation + SHA deduplication, and language composition percentages. |
+| `src/utils/codeAtlasPhysics.ts` | Multi-repo floating bubble graph & 2D/3D force physics (`buildVisibleAtlasGraph` with shared global scale + 80-file expandable cluster grouping, `syncPhysicsBodies`, `stepAtlasPhysics`). |
+| `src/utils/codeAtlasPhysics.test.ts` | 2 unit tests covering shared multi-repo sizing, folder expansion/collapse, cluster grouping, and finite 2D/3D physics settling. |
 | `src/utils/format.ts` | `formatCompactNumber`, `getISODateDaysAgo`, `parseRepoInput`, relative date helpers. |
 
 ### UI Components (`src/components/`)
 - **Shared Chrome:**
-  - `Header.tsx` — Top navigation, rate-limit badge, GitHub Token button, Guide toggle. Shares the four mode labels, icons and order in `src/data/sections.ts` with the guide.
+  - `Header.tsx` — Top navigation, rate-limit badge, GitHub Token button, Guide toggle. Shares the five mode labels, icons and order in `src/data/sections.ts` with the guide.
   - `GuideSidebar.tsx` — Docked guide on desktop and a native modal drawer on mobile. Mode walkthroughs, expandable answers, PR events, score, local history and GitHub token. Opening a topic leaves the current mode intact until the explicit navigation button is used.
   - `TokenModal.tsx` — PAT input/clear modal (saved only in browser `localStorage`).
   - `RateLimitBanner.tsx` — Friendly rate-limit/auth error banner.
@@ -82,6 +88,12 @@
   - `BotRouteMap.tsx` — 60fps `requestAnimationFrame` SVG constellation (`viewBox 920x420`) animating the bot flying along curved Bézier arcs between repo stations with action ripples, Play/Pause/Reset, `0.5x/1x/2x/4x`, `Solo saltos`, scrubber with repo-switch ticks, live telemetry HUD, and top transition corridors.
   - `BotTimelineChart.tsx` — Adaptive-granularity stacked bar chart (by repo or by action kind) + per-repo breakdown table with direct `↗ Radiografía` links.
   - `BotWorkLog.tsx` — Searchable & filterable reverse-chronological feed of PRs created/merged, issues solved, issues created, and triage comments with linked-issue badges.
+- **Mode 5 — Tamaño repos (`src/components/atlas/`):**
+  - `CodeAtlasView.tsx` — Standalone multi-repo explorer (`1..12` repos): add individual repos, multi-select from any GitHub user/org, load Watchlists, import open repos from other modes, or launch offline Demo (`5 repos storytold`). Includes 2D/3D toggle, metric selector (`Líneas` | `Sin vacías` | `Bytes`), global language filter bar, exact counting status/pause/resume, and immutable SHA cache management.
+  - `CodeAtlas2DCanvas.tsx` — High-DPI interactive 2D Canvas with floating force physics, depth-colored spheres (`Nivel 0..6+`), segmented outer language rings, language-colored rounded file squares, zoom/pan/drag, and smooth click-to-expand/collapse. Suspends `requestAnimationFrame` via `usePanelVisible()`.
+  - `CodeAtlas3DCanvas.tsx` — Lazy-loaded Three.js WebGL 3D universe (`MeshPhysicalMaterial` spheres, tilted planetary language torus rings, lit 3D cubes with `EdgesGeometry`, `OrbitControls`, starfield, raycasting, crisp projected HTML labels, and graceful WebGL fallback to 2D).
+  - `AtlasInspectorPanel.tsx` — Side inspector with multi-repo comparative size bars, clickable breadcrumb navigation, exact LOC/non-blank/bytes/files breakdown, full language percentages, sortable children list, and `↗ Radiografía` / GitHub links.
+  - `AtlasHoverHud.tsx` — Floating dark telemetry card showing exact lines, language breakdown bar, and click hints on hover.
 
 ---
 
@@ -110,6 +122,10 @@
 7. **PR backlog events**
    - Use UTC calendar days. Include merges once in closures and distinguish authors from closing actors. Do not infer low intake on an incomplete day or attribute all simultaneous closures to a batch.
    - Reuse REST history or offline demo events. Load GraphQL counts only when opening the view, and paged details only for the requested day. Cache separately by repo, window and batch filter. Keep this data separate from Health Score and local snapshots.
+8. **Tamaño repos (`atlas`) exact LOC & 2D/3D rendering**
+   - Never present partial or estimated byte-derived line counts as exact: always distinguish `✓ 100% exacto` (`pending === 0`) from in-progress `X+ líneas…` and `⚠ Incompleto`.
+   - Blob line counts are cached immutably by Git blob `sha` in `repopulse_loc_sha_v1` (independent of the 15-min API TTL) and deduplicated across duplicate files via `bySha`.
+   - Keep `CodeAtlas3DCanvas` lazy-loaded so `three` remains in an async chunk, and suspend both 2D and 3D `requestAnimationFrame` loops whenever `!usePanelVisible()`.
 
 ---
 

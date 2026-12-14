@@ -89,6 +89,20 @@ const guides: Record<AppMode, ModeGuide> = {
     ],
     demo: 'Probar Demo AutoCraft',
   },
+  atlas: {
+    summary: 'Disecciona el tamaño real, carpetas y lenguajes de uno o varios repos en 2D y 3D.',
+    steps: [
+      <>Añade repos individuales con <code>usuario/repo</code>, abre el selector de <strong>Usuario / Org</strong> para marcar varios a la vez o importa una lista.</>,
+      <>Pulsa cualquier <strong>bola</strong> (repositorio o carpeta) para desplegar sus subcarpetas y archivos. El tamaño es proporcional entre todos los repos cargados.</>,
+      <>Alterna entre <strong>2D</strong> y <strong>3D</strong>, cambia la escala (<strong>Líneas</strong>, <strong>Sin vacías</strong> o <strong>Bytes</strong>) y pulsa un lenguaje para resaltarlo.</>,
+    ],
+    details: [
+      ['¿Qué significan las formas y los colores?', <>Las <strong>bolas</strong> son repositorios y carpetas coloreados por nivel de profundidad (Nivel 0 índigo, Nivel 1 cian, Nivel 2 esmeralda, Nivel 3 ámbar…). Su anillo exterior muestra el reparto de lenguajes. Los <strong>cuadrados</strong> (en 2D) o <strong>cubos</strong> (en 3D) son archivos coloreados según su lenguaje de programación.</>],
+      ['¿Cómo cuenta las líneas de código exactas?', <>Descarga el árbol recursivo del repo y lee los archivos de texto (hasta 1 MB, excluyendo binarios y enlaces simbólicos) contando líneas totales y sin vacías, exactamente como un análisis real archivo a archivo. Mientras cuenta, indica el progreso real y nunca inventa cifras.</>],
+      ['¿Por qué es mucho más rápido con Token y caché?', <>Cada archivo se guarda por su hash <code>SHA</code> inmutable en este navegador, de modo que si vuelves a abrir un repo los archivos sin cambios se cargan al instante. Con <strong>GitHub Token</strong> se leen lotes de ~20 archivos por consulta GraphQL. Puedes limpiar esa caché con <strong>Vaciar caché</strong>.</>],
+    ],
+    demo: 'Probar demo (5 repos storytold)',
+  },
 };
 
 function Steps({ items }: { items: ReactNode[] }) {

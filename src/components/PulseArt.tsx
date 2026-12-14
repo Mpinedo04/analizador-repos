@@ -1,4 +1,4 @@
-import { Bot, ChartNoAxesColumn, BookMarked, UsersRound } from 'lucide-react';
+import { Bot, ChartNoAxesColumn, BookMarked, Orbit, UsersRound } from 'lucide-react';
 import { memo, useId } from 'react';
 import type { AppMode } from '../types/github';
 
@@ -7,6 +7,7 @@ const art = {
   profile: { icon: UsersRound, color: '#8de8ff', edge: '#397eff' },
   comparator: { icon: ChartNoAxesColumn, color: '#cba0ff', edge: '#995bff' },
   bot: { icon: Bot, color: '#77f7dd', edge: '#06a2b9' },
+  atlas: { icon: Orbit, color: '#6ee7b7', edge: '#0ea5e9' },
 };
 
 // A single piece of decorative vector artwork. The tracks represent Git branches.

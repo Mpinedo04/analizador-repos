@@ -5,6 +5,7 @@ import { recordRepo, clearSnapshots } from './services/snapshots';
 import { Header } from './components/Header';
 import { TokenModal } from './components/TokenModal';
 import { BotMonitorView } from './components/bot/BotMonitorView';
+import { CodeAtlasView } from './components/atlas/CodeAtlasView';
 import { ComparatorView } from './components/comparator/ComparatorView';
 import { ProfileExplorerView } from './components/profile/ProfileExplorerView';
 import { RadiographyView } from './components/radiography/RadiographyView';
@@ -883,6 +884,23 @@ export default function App() {
     [handleAnalyzeSingle, navigate]
   );
 
+  // Unique non-demo repos currently open across other modes, ready to import into Tamaño repos
+  const atlasImportableRepos = useMemo(() => {
+    const seen = new Set<string>();
+    const list: string[] = [];
+    const push = (fullName: string | null | undefined, isDemo?: boolean) => {
+      if (!fullName || isDemo) return;
+      const key = fullName.toLowerCase();
+      if (seen.has(key)) return;
+      seen.add(key);
+      list.push(fullName);
+    };
+    for (const r of comparedRepos) push(r.fullName, r.isDemo);
+    for (const r of Object.values(profileAnalyses)) push(r.fullName, r.isDemo);
+    if (radiographyAnalysis) push(radiographyAnalysis.fullName, radiographyAnalysis.isDemo);
+    return list;
+  }, [comparedRepos, profileAnalyses, radiographyAnalysis]);
+
   return (
     <div className="flex min-h-screen flex-col pb-[calc(4.5rem+env(safe-area-inset-bottom))] sm:pb-0">
       <Header
@@ -965,6 +983,15 @@ export default function App() {
                 onDeleteWatchlist={handleDeleteWatchlist}
                 onOpenRadiography={handleOpenRadiographyFromComparator}
                 onLoadDemoComparison={handleLoadDemoComparison}
+                onOpenTokenModal={() => setTokenModalOpen(true)}
+              />
+            </ModePanel>
+            <ModePanel active={mode === 'atlas'}>
+              <CodeAtlasView
+                hasToken={Boolean(storedToken)}
+                watchlists={watchlists}
+                importableRepoNames={atlasImportableRepos}
+                onOpenRadiography={handleOpenRepoFromBotMonitor}
                 onOpenTokenModal={() => setTokenModalOpen(true)}
               />
             </ModePanel>
