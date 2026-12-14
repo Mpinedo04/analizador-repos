@@ -120,6 +120,7 @@ body {
 }
 main.rp-frame { container: workspace / inline-size; }
 .rp-frame { width: min(1160px, calc(100% - 80px)); }
+.rp-frame-atlas { width: min(2200px, calc(100% - 24px)); }
 .rp-header {
   background: #0c0c13;
   border-bottom: 1px solid #ffffff16;
@@ -342,6 +343,7 @@ main.rp-frame { container: workspace / inline-size; }
 }
 @media (max-width: 767px) {
   .rp-frame { width: calc(100% - 32px); }
+  .rp-frame-atlas { width: calc(100% - 16px); }
   .rp-intro { min-height: 166px; padding: 12px 0 20px; }
   .rp-intro > div { max-width: 65%; }
   .rp-art { width: 50%; right: -2%; }

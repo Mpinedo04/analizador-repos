@@ -31,7 +31,7 @@ export function AtlasHoverHud({
   if (node.kind === 'cluster') {
     return (
       <div
-        className={`pointer-events-none absolute bottom-3 z-20 w-[265px] rounded-xl border border-zinc-700/90 bg-[#14141b]/95 p-3 text-xs shadow-2xl backdrop-blur-md ${
+        className={`pointer-events-none absolute bottom-14 z-30 w-[265px] rounded-xl border border-zinc-700/90 bg-[#14141b]/95 p-3 text-xs shadow-2xl backdrop-blur-md ${
           alignRight ? 'right-3' : 'left-3'
         }`}
       >
@@ -66,7 +66,7 @@ export function AtlasHoverHud({
 
     return (
       <div
-        className={`pointer-events-none absolute bottom-3 z-20 w-[285px] rounded-xl border border-zinc-700/90 bg-[#14141b]/95 p-3 text-xs shadow-2xl backdrop-blur-md ${
+        className={`pointer-events-none absolute bottom-14 z-30 w-[285px] rounded-xl border border-zinc-700/90 bg-[#14141b]/95 p-3 text-xs shadow-2xl backdrop-blur-md ${
           alignRight ? 'right-3' : 'left-3'
         }`}
       >
@@ -138,7 +138,7 @@ export function AtlasHoverHud({
 
   return (
     <div
-      className={`pointer-events-none absolute bottom-3 z-20 w-[300px] rounded-xl border border-zinc-700/90 bg-[#14141b]/95 p-3 text-xs shadow-2xl backdrop-blur-md ${
+      className={`pointer-events-none absolute bottom-14 z-30 w-[300px] rounded-xl border border-zinc-700/90 bg-[#14141b]/95 p-3 text-xs shadow-2xl backdrop-blur-md ${
         alignRight ? 'right-3' : 'left-3'
       }`}
     >
@@ -229,9 +229,9 @@ export function AtlasHoverHud({
       <div className="mt-2 border-t border-zinc-800/80 pt-1.5 text-[10px] text-indigo-300">
         {node.expandable
           ? node.expanded
-            ? 'Clic para colapsar contenido'
-            : `Clic para desplegar (${agg.childDirs.length} carpetas · ${agg.childFiles.length} archivos)`
-          : 'Carpeta vacía'}
+            ? 'Clic: colapsar · Arrastra para mover con su rama'
+            : `Clic: desplegar (${agg.childDirs.length} carpetas · ${agg.childFiles.length} archivos) · Arrastra para mover`
+          : 'Carpeta vacía · Arrastra para mover'}
       </div>
     </div>
   );

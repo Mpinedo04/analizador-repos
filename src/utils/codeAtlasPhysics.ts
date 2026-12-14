@@ -75,6 +75,85 @@ export interface PhysicsBody {
   vz: number;
   /** Deterministic phase for gentle idle floating drift */
   phase: number;
+  /** True when the user dragged this node to a custom position so physics keeps it anchored */
+  pinned?: boolean;
+}
+
+/**
+ * Collects `rootKey` and every currently visible descendant key underneath it.
+ * Used when dragging a repo or folder sphere so its open branch moves smoothly with it.
+ */
+export function collectSubtreeKeys(graph: AtlasVisibleGraph, rootKey: string): string[] {
+  const childrenByParent = new Map<string, string[]>();
+  for (const node of graph.nodes) {
+    if (!node.parentKey) continue;
+    const list = childrenByParent.get(node.parentKey);
+    if (list) list.push(node.key);
+    else childrenByParent.set(node.parentKey, [node.key]);
+  }
+
+  const out: string[] = [];
+  const stack: string[] = [rootKey];
+  const visited = new Set<string>();
+  while (stack.length > 0) {
+    const curr = stack.pop()!;
+    if (visited.has(curr)) continue;
+    visited.add(curr);
+    out.push(curr);
+    const kids = childrenByParent.get(curr);
+    if (kids) {
+      for (const kid of kids) stack.push(kid);
+    }
+  }
+  return out;
+}
+
+/**
+ * Moves a node (and its currently visible descendants) by `(dx, dy, dz)` and pins the dragged root
+ * so gravity and repulsion won't pull it back into crowded clusters.
+ */
+export function translateSubtree(
+  graph: AtlasVisibleGraph,
+  bodies: Map<string, PhysicsBody>,
+  rootKey: string,
+  dx: number,
+  dy: number,
+  dz: number
+): void {
+  const keys = collectSubtreeKeys(graph, rootKey);
+  for (const key of keys) {
+    const b = bodies.get(key);
+    if (!b) continue;
+    b.x += dx;
+    b.y += dy;
+    b.z += dz;
+    b.vx = 0;
+    b.vy = 0;
+    b.vz = 0;
+  }
+  const rootBody = bodies.get(rootKey);
+  if (rootBody) {
+    rootBody.pinned = true;
+  }
+}
+
+export function countPinnedBodies(bodies: Map<string, PhysicsBody>): number {
+  let count = 0;
+  for (const b of bodies.values()) {
+    if (b.pinned) count += 1;
+  }
+  return count;
+}
+
+export function unpinAllBodies(bodies: Map<string, PhysicsBody>): boolean {
+  let changed = false;
+  for (const b of bodies.values()) {
+    if (b.pinned) {
+      b.pinned = false;
+      changed = true;
+    }
+  }
+  return changed;
 }
 
 function hashString(str: string): number {
@@ -445,30 +524,34 @@ export function stepAtlasPhysics(
       const dist = Math.sqrt(distSq);
       const bothRepos = nA.kind === 'repo' && nB.kind === 'repo';
       const differentRepos = nA.repoFullName !== nB.repoFullName;
-      const pad = bothRepos
-        ? is3D
-          ? 155
-          : 120
-        : differentRepos
+      const expandedBoost = (nA.expanded ? 18 : 0) + (nB.expanded ? 18 : 0);
+      const pad =
+        (bothRepos
           ? is3D
-            ? 74
-            : 54
-          : nA.kind === 'file' && nB.kind === 'file'
+            ? 175
+            : 135
+          : differentRepos
             ? is3D
-              ? 20
-              : 15
-            : is3D
-              ? 36
-              : 28;
+              ? 88
+              : 66
+            : nA.kind === 'file' && nB.kind === 'file'
+              ? is3D
+                ? 22
+                : 17
+              : is3D
+                ? 42
+                : 32) + expandedBoost;
       const minDist = nA.radius + nB.radius + pad;
 
       if (dist < minDist) {
-        const push = ((minDist - dist) / minDist) * (bothRepos ? 2.4 : 1.65) * stepScale;
+        const push = ((minDist - dist) / minDist) * (bothRepos ? 2.5 : 1.75) * stepScale;
         const ux = dx / dist;
         const uy = dy / dist;
         const uz = dz / dist;
-        const wA = nA.kind === 'repo' ? 0.35 : 0.55;
-        const wB = nB.kind === 'repo' ? 0.35 : 0.55;
+        const pinnedA = Boolean(bA.pinned) || pinnedKey === nA.key;
+        const pinnedB = Boolean(bB.pinned) || pinnedKey === nB.key;
+        const wA = pinnedA ? 0 : nA.kind === 'repo' ? 0.35 : 0.55;
+        const wB = pinnedB ? 0 : nB.kind === 'repo' ? 0.35 : 0.55;
 
         bA.vx -= ux * push * wA;
         bA.vy -= uy * push * wA;
@@ -484,12 +567,16 @@ export function stepAtlasPhysics(
         const ux = dx / dist;
         const uy = dy / dist;
         const uz = dz / dist;
-        bA.vx -= ux * capped;
-        bA.vy -= uy * capped;
-        if (is3D) bA.vz -= uz * capped;
-        bB.vx += ux * capped;
-        bB.vy += uy * capped;
-        if (is3D) bB.vz += uz * capped;
+        if (!bA.pinned && pinnedKey !== nA.key) {
+          bA.vx -= ux * capped;
+          bA.vy -= uy * capped;
+          if (is3D) bA.vz -= uz * capped;
+        }
+        if (!bB.pinned && pinnedKey !== nB.key) {
+          bB.vx += ux * capped;
+          bB.vy += uy * capped;
+          if (is3D) bB.vz += uz * capped;
+        }
       }
     }
   }
@@ -519,8 +606,10 @@ export function stepAtlasPhysics(
     const uz = dz / dist;
 
     // Parent barely shifts so hierarchies feel anchored; child glides smoothly into orbit
-    const srcFactor = nSrc.kind === 'repo' ? 0.06 : 0.16;
-    const dstFactor = 0.84;
+    const srcPinned = Boolean(bSrc.pinned) || pinnedKey === nSrc.key;
+    const dstPinned = Boolean(bDst.pinned) || pinnedKey === nDst.key;
+    const srcFactor = srcPinned ? 0 : nSrc.kind === 'repo' ? 0.06 : 0.16;
+    const dstFactor = dstPinned ? 0 : 0.84;
 
     bSrc.vx += ux * force * srcFactor;
     bSrc.vy += uy * force * srcFactor;
@@ -537,7 +626,7 @@ export function stepAtlasPhysics(
     const b = bodies.get(node.key);
     if (!b) continue;
 
-    if (pinnedKey === node.key) {
+    if (b.pinned || pinnedKey === node.key) {
       b.vx = 0;
       b.vy = 0;
       b.vz = 0;

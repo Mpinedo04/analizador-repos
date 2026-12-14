@@ -9,7 +9,7 @@
 - **UI Language & Theme:** All user-facing copy, tooltips, and labels are in **Spanish**. Dark theme (`#09090b` page, `#111114` cards, `#27272a` borders, `JetBrains Mono` for metrics).
 - **Commands:**
   - `npm run dev` — Vite dev server (default `http://localhost:5173`)
-  - `npm test` — Vitest unit test suite (`vitest run`, 11 files / 71 tests)
+  - `npm test` — Vitest unit test suite (`vitest run`, 11 files / 72 tests)
   - `npm run build` — TypeScript check + production bundle (`tsc -b && vite build`)
 
 ---
@@ -52,8 +52,8 @@
 | `src/utils/botSanitation.test.ts` | 7 unit tests covering batch exclusion, absorption math, backward backlog conservation, verdicts, repo diagnoses, subset recalculation, and manual `selectedRepos` filtering. |
 | `src/utils/codeAtlas.ts` | Exact LOC & language engine (`BINARY_EXT`, `MAX_TEXT_BYTES`, `ancestors`, `isTextCandidate`, `countLines`, `applyLinesToFile`, `applyBlobLinesToRepo`, `buildAtlasRepoModel`, 45-language Linguist palette, 7-level `DEPTH_LEVEL_PALETTE`, `getLanguageBreakdown`, `mergeRepoLanguages`, shared global scaling `computeSphereRadius` / `computeFileSquareSize`). |
 | `src/utils/codeAtlas.test.ts` | 4 unit tests covering exact line counting (CRLF/LF/NUL/binary), symlink & extension filtering, recursive aggregation + SHA deduplication, and language composition percentages. |
-| `src/utils/codeAtlasPhysics.ts` | Multi-repo floating bubble graph & 2D/3D force physics (`buildVisibleAtlasGraph` with shared global scale + 80-file expandable cluster grouping, `syncPhysicsBodies`, `stepAtlasPhysics`). |
-| `src/utils/codeAtlasPhysics.test.ts` | 2 unit tests covering shared multi-repo sizing, folder expansion/collapse, cluster grouping, and finite 2D/3D physics settling. |
+| `src/utils/codeAtlasPhysics.ts` | Multi-repo floating bubble graph & 2D/3D force physics (`buildVisibleAtlasGraph` with shared global scale + 80-file expandable cluster grouping, `syncPhysicsBodies`, `stepAtlasPhysics`, `collectSubtreeKeys`, `translateSubtree`, `countPinnedBodies`, `unpinAllBodies`). |
+| `src/utils/codeAtlasPhysics.test.ts` | 3 unit tests covering shared multi-repo sizing, folder expansion/collapse, cluster grouping, finite 2D/3D physics settling, and drag-and-pin subtree translation. |
 | `src/utils/format.ts` | `formatCompactNumber`, `getISODateDaysAgo`, `parseRepoInput`, relative date helpers. |
 
 ### UI Components (`src/components/`)
@@ -89,9 +89,9 @@
   - `BotTimelineChart.tsx` — Adaptive-granularity stacked bar chart (by repo or by action kind) + per-repo breakdown table with direct `↗ Radiografía` links.
   - `BotWorkLog.tsx` — Searchable & filterable reverse-chronological feed of PRs created/merged, issues solved, issues created, and triage comments with linked-issue badges.
 - **Mode 5 — Tamaño repos (`src/components/atlas/`):**
-  - `CodeAtlasView.tsx` — Standalone multi-repo explorer (`1..12` repos): add individual repos, multi-select from any GitHub user/org, load Watchlists, import open repos from other modes, or launch offline Demo (`5 repos storytold`). Includes 2D/3D toggle, metric selector (`Líneas` | `Sin vacías` | `Bytes`), global language filter bar, exact counting status/pause/resume, and immutable SHA cache management.
-  - `CodeAtlas2DCanvas.tsx` — High-DPI interactive 2D Canvas with floating force physics, depth-colored spheres (`Nivel 0..6+`), segmented outer language rings, language-colored rounded file squares, zoom/pan/drag, and smooth click-to-expand/collapse. Suspends `requestAnimationFrame` via `usePanelVisible()`.
-  - `CodeAtlas3DCanvas.tsx` — Lazy-loaded Three.js WebGL 3D universe (`MeshPhysicalMaterial` spheres, tilted planetary language torus rings, lit 3D cubes with `EdgesGeometry`, `OrbitControls`, starfield, raycasting, crisp projected HTML labels, and graceful WebGL fallback to 2D).
+  - `CodeAtlasView.tsx` — Standalone edge-to-edge full-viewport multi-repo studio (`1..12` repos) with real Fullscreen mode (`requestFullscreen` + fixed viewport fallback), collapsible right Inspector rail, integrated bottom visual legend HUD, inline multi-repo/org picker drawer, 2D/3D toggle, metric selector (`Líneas` | `Sin vacías` | `Bytes`), `Soltar fijos`, exact counting status/pause/resume, and immutable SHA cache management.
+  - `CodeAtlas2DCanvas.tsx` — High-DPI interactive 2D Canvas with floating force physics, node drag-and-pin (moving open subtrees cleanly), depth-colored spheres (`Nivel 0..6+`), segmented outer language rings, language-colored rounded file squares, zoom/pan, non-overlapping screen-space labels, and smooth click-to-expand/collapse. Suspends `requestAnimationFrame` via `usePanelVisible()`.
+  - `CodeAtlas3DCanvas.tsx` — Lazy-loaded Three.js WebGL 3D universe (`MeshPhysicalMaterial` spheres, tilted planetary language torus rings, lit 3D cubes with `EdgesGeometry`, `OrbitControls`, camera-plane raycast 3D node drag-and-pin with subtree follow, starfield, non-overlapping projected HTML labels, and graceful WebGL fallback to 2D).
   - `AtlasInspectorPanel.tsx` — Side inspector with multi-repo comparative size bars, clickable breadcrumb navigation, exact LOC/non-blank/bytes/files breakdown, full language percentages, sortable children list, and `↗ Radiografía` / GitHub links.
   - `AtlasHoverHud.tsx` — Floating dark telemetry card showing exact lines, language breakdown bar, and click hints on hover.
 

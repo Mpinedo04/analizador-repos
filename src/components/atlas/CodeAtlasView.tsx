@@ -8,12 +8,18 @@ import {
   CheckCircle2,
   ChevronUp,
   Circle,
+  Focus,
   FoldVertical,
   Import,
   KeyRound,
+  Layers,
   Loader2,
   Maximize2,
+  Minimize2,
+  PanelRightClose,
+  PanelRightOpen,
   Pause,
+  PinOff,
   Play,
   Plus,
   RotateCw,
@@ -46,11 +52,13 @@ import type {
   Watchlist,
 } from '../../types/github';
 import {
+  DEPTH_LEVEL_PALETTE,
   buildAtlasRepoModel,
   formatBytes,
   formatDirLinesLabel,
   formatExactInt,
   makeNodeKey,
+  mergeRepoLanguages,
 } from '../../utils/codeAtlas';
 import { type AtlasGraphNode, buildVisibleAtlasGraph } from '../../utils/codeAtlasPhysics';
 import { formatCompactNumber, parseOrgInput, parseRepoInput } from '../../utils/format';
@@ -98,6 +106,58 @@ export function CodeAtlasView({
   const [searchQuery, setSearchQuery] = useState('');
   const [focusRequest, setFocusRequest] = useState<{ key: string; seq: number } | null>(null);
   const [fitSignal, setFitSignal] = useState(0);
+  const [unpinSignal, setUnpinSignal] = useState(0);
+  const [pinnedCount, setPinnedCount] = useState(0);
+
+  // Full-viewport studio chrome state (real fullscreen, collapsible inspector, bottom legend, inline add drawer)
+  const atlasStageRef = useRef<HTMLDivElement | null>(null);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [inspectorOpen, setInspectorOpen] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth >= 1024 : true
+  );
+  const [legendOpen, setLegendOpen] = useState(true);
+  const [addPanelOpen, setAddPanelOpen] = useState(false);
+
+  const toggleFullscreen = useCallback(() => {
+    setIsFullscreen((prev) => {
+      const next = !prev;
+      const el = atlasStageRef.current;
+      if (next) {
+        if (el && typeof el.requestFullscreen === 'function' && !document.fullscreenElement) {
+          void el.requestFullscreen().catch(() => {
+            // Fixed-viewport fallback stays active automatically
+          });
+        }
+      } else if (document.fullscreenElement) {
+        void document.exitFullscreen().catch(() => {
+          // Ignore
+        });
+      }
+      return next;
+    });
+  }, []);
+
+  useEffect(() => {
+    const onFsChange = () => {
+      if (!document.fullscreenElement) {
+        setIsFullscreen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && isFullscreen) {
+        setIsFullscreen(false);
+        if (document.fullscreenElement) {
+          void document.exitFullscreen().catch(() => {});
+        }
+      }
+    };
+    document.addEventListener('fullscreenchange', onFsChange);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('fullscreenchange', onFsChange);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [isFullscreen]);
 
   // Inputs & Org multi-repo picker state
   const [repoInput, setRepoInput] = useState('');
@@ -290,6 +350,7 @@ export function CodeAtlasView({
 
         const firstKey = makeNodeKey(loadedBatch[0].fullName, 'dir', '');
         setSelectedKey((prev) => (replace || !prev ? firstKey : prev));
+        setAddPanelOpen(false);
         setFitSignal((n) => n + 1);
       }
 
@@ -308,6 +369,8 @@ export function CodeAtlasView({
     loaderRef.current?.clearAll();
     const demoRepos = buildDemoAtlasFamily();
     setApiError(null);
+    setAddPanelOpen(false);
+    setPinnedCount(0);
     setFormError(null);
     setOrgPickerOpen(false);
     setRepos(demoRepos);
@@ -566,41 +629,68 @@ export function CodeAtlasView({
   };
 
   const hasRepos = repos.length > 0;
-  const pageTitle =
-    repos.length === 1
-      ? repos[0].fullName
-      : repos.length > 1
-        ? `${repos.length} repositorios en espacio`
-        : 'Tamaño de repositorios';
+  const portfolioMerged = useMemo(
+    () => mergeRepoLanguages(visibleRepos, metric),
+    [visibleRepos, metric]
+  );
 
-  const resultSig = repos.length > 0 ? repos.map((r) => r.fullName).join('|') : null;
+  const sphereCount = useMemo(
+    () => graph.nodes.filter((n) => n.kind === 'repo' || n.kind === 'dir').length,
+    [graph.nodes]
+  );
+  const fileNodeCount = useMemo(
+    () => graph.nodes.filter((n) => n.kind === 'file').length,
+    [graph.nodes]
+  );
+  const totalVisibleBytes = useMemo(
+    () => visibleRepos.reduce((s, r) => s + (r.dirs.get('')?.size ?? 0), 0),
+    [visibleRepos]
+  );
 
-  return (
-    <div className="space-y-5">
-      <QueryPanel
-        mode="atlas"
-        demoLabel="Probar demo (5 repos storytold)"
-        onDemo={handleLoadDemoFamily}
-        result={resultSig}
-        title={pageTitle}
-        editLabel="Añadir o cambiar repos"
-        actions={
-          importableRepoNames.length > 0 ? (
+  const multiRepoLoaderSection = (
+    <section
+      className={
+        hasRepos
+          ? 'border-t border-zinc-800/80 bg-[#0d0d13] p-3.5'
+          : 'rounded-2xl border border-zinc-800/90 bg-[#111114] p-4 sm:p-5'
+      }
+    >
+      {hasRepos && (
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-3 text-xs">
+            <span className="font-semibold text-zinc-100">Añadir o cambiar repositorios</span>
             <button
               type="button"
-              onClick={() => void loadRepositories(importableRepoNames, { replace: false })}
-              className="inline-flex items-center gap-1.5 text-xs font-medium text-sky-300 hover:text-sky-200"
+              onClick={handleLoadDemoFamily}
+              className="inline-flex items-center gap-1 text-[11px] font-medium text-indigo-300 hover:text-indigo-200"
             >
-              <Import className="h-3.5 w-3.5" />
-              Traer {importableRepoNames.length}{' '}
-              {importableRepoNames.length === 1 ? 'repo abierto' : 'repos abiertos'}
+              <Sparkles className="h-3 w-3" />
+              Cargar demo (5 repos storytold)
             </button>
-          ) : undefined
-        }
-      >
-        {/* Multi-Repo Loader Panel: Add single repo + Pick from Org/User + Watchlists */}
-        <section className="rounded-2xl border border-zinc-800/90 bg-[#111114] p-4 sm:p-5">
-          <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+            {importableRepoNames.length > 0 && (
+              <button
+                type="button"
+                onClick={() => void loadRepositories(importableRepoNames, { replace: false })}
+                className="inline-flex items-center gap-1 text-[11px] font-medium text-sky-300 hover:text-sky-200"
+              >
+                <Import className="h-3 w-3" />
+                Traer {importableRepoNames.length}{' '}
+                {importableRepoNames.length === 1 ? 'repo abierto' : 'repos abiertos'}
+              </button>
+            )}
+          </div>
+          <button
+            type="button"
+            onClick={() => setAddPanelOpen(false)}
+            aria-label="Cerrar selector de repositorios"
+            className="inline-flex items-center gap-1 rounded-lg border border-zinc-800 px-2 py-1 text-[11px] text-zinc-400 hover:border-zinc-700 hover:text-white"
+          >
+            <X className="h-3 w-3" />
+            Cerrar
+          </button>
+        </div>
+      )}
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
             {/* Add individual repository (accumulates cleanly!) */}
             <form
               onSubmit={handleAddSingleSubmit}
@@ -868,405 +958,410 @@ export function CodeAtlasView({
             </div>
           )}
         </section>
-      </QueryPanel>
+  );
 
-      {/* Active Tree Loading Indicator */}
-      {loadingRepo && loadingLabel && (
-        <div className="flex items-center gap-2.5 rounded-xl border border-indigo-500/30 bg-indigo-500/10 px-4 py-2.5 text-xs text-indigo-200">
-          <Loader2 className="h-4 w-4 animate-spin text-indigo-400" />
-          <span>{loadingLabel}</span>
-        </div>
-      )}
-
-      {/* API / Rate Limit Error Banner */}
-      {apiError && (
-        <RateLimitBanner
-          message={apiError.message}
-          isRateLimit={apiError.isRateLimit}
-          resetAt={apiError.resetAt}
-          onOpenTokenModal={onOpenTokenModal}
-          onLoadDemo={handleLoadDemoFamily}
-        />
-      )}
-
-      {/* Offline Demo Spotlight when no repos are loaded yet */}
-      {!hasRepos && !loadingRepo && (
-        <DemoSpotlight mode="atlas" onOpen={handleLoadDemoFamily} />
-      )}
-
-      {/* Main Interactive Multi-Repo 2D/3D Workspace */}
-      {hasRepos && (
-        <div className="space-y-4">
-          {/* Loaded Repos Pill Strip (toggle visibility, solo, remove, inspect accuracy) */}
-          <section className="rounded-2xl border border-zinc-800/90 bg-[#111114] p-3.5 sm:p-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex flex-wrap items-center gap-2 text-xs text-zinc-400">
-                <span className="font-medium text-zinc-200">
-                  Repositorios flotando ({visibleRepos.length}/{repos.length})
-                </span>
-                {repos.every((r) => r.isDemo) && (
-                  <span className="inline-flex items-center gap-1 rounded-full border border-indigo-500/30 bg-indigo-500/10 px-2 py-0.5 text-[10px] text-indigo-300">
-                    <Sparkles className="h-3 w-3" />
-                    Demo offline
-                  </span>
-                )}
-                <span className="hidden text-[11px] text-zinc-500 md:inline">
-                  · Clic: ocultar/mostrar · Doble clic: aislar
-                </span>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-1.5">
-                {visibleRepos.length < repos.length && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setVisibleRepoKeys(new Set(repos.map((r) => r.fullName.toLowerCase())));
-                      setFitSignal((n) => n + 1);
-                    }}
-                    className="rounded-lg border border-indigo-500/40 bg-indigo-500/15 px-2.5 py-1 text-[11px] font-medium text-indigo-200 hover:bg-indigo-500/25"
-                  >
-                    Mostrar todos ({repos.length})
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={clearAllRepos}
-                  className="inline-flex items-center gap-1 rounded-lg border border-zinc-800 px-2.5 py-1 text-[11px] text-zinc-400 transition-colors hover:border-rose-500/35 hover:text-rose-300"
-                >
-                  <Trash2 className="h-3 w-3" />
-                  Vaciar espacio
-                </button>
-              </div>
-            </div>
-
-            <div className="mt-2.5 flex flex-wrap gap-2">
-              {repos.map((repo) => {
-                const key = repo.fullName.toLowerCase();
-                const isVisible = visibleRepoKeys.has(key);
-                const root = repo.dirs.get('');
-                const isExact = (root?.pending ?? 0) === 0;
-                return (
-                  <div
-                    key={repo.fullName}
-                    className={`inline-flex items-center rounded-xl border text-xs transition-colors ${
-                      isVisible
-                        ? 'border-zinc-700/90 bg-zinc-950/80 text-zinc-100'
-                        : 'border-zinc-800/70 bg-zinc-950/40 text-zinc-500 opacity-55'
-                    }`}
-                  >
-                    <button
-                      type="button"
-                      onClick={() => toggleRepoVisibility(repo.fullName)}
-                      onDoubleClick={() => soloRepo(repo.fullName)}
-                      aria-pressed={isVisible}
-                      className="inline-flex items-center gap-2 px-2.5 py-1.5"
-                    >
-                      <span
-                        className="h-2.5 w-2.5 rounded-full"
-                        style={{
-                          backgroundColor: '#818cf8',
-                          opacity: isVisible ? 1 : 0.35,
-                        }}
-                      />
-                      <span className={`font-mono font-semibold ${!isVisible ? 'line-through' : ''}`}>
-                        {repo.name}
-                      </span>
-                      {root && (
-                        <span className="font-mono text-[11px] tabular-nums text-zinc-400">
-                          {formatDirLinesLabel(root, metric)}
-                        </span>
-                      )}
-                      {isExact ? (
-                        <CheckCircle2
-                          className="h-3 w-3 text-emerald-400"
-                          aria-label="100% exacto"
-                        />
-                      ) : (
-                        <Loader2
-                          className="h-3 w-3 animate-spin text-amber-300"
-                          aria-label="Contando líneas exactas"
-                        />
-                      )}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onOpenRadiography(repo.fullName, repo.isDemo)}
-                      title={`Abrir Radiografía de ${repo.fullName}`}
-                      aria-label={`Abrir Radiografía de ${repo.fullName}`}
-                      className="border-l border-zinc-800 px-1.5 py-1.5 text-zinc-500 hover:text-indigo-300"
-                    >
-                      <ArrowUpRight className="h-3 w-3" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => removeRepo(repo.fullName)}
-                      title={`Quitar ${repo.fullName}`}
-                      aria-label={`Quitar ${repo.fullName}`}
-                      className="border-l border-zinc-800 px-1.5 py-1.5 text-zinc-500 hover:text-rose-400"
-                    >
-                      <X className="h-3 w-3" />
-                    </button>
-                  </div>
-                );
-              })}
-            </div>
-
-            {/* Live Exact Line Counting Progress & Transport Bar */}
-            {!repos.every((r) => r.isDemo) && (
-              <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-zinc-800/80 pt-2.5 text-[11px]">
-                <div className="flex flex-wrap items-center gap-2">
-                  {globalProgress.pendingFiles === 0 ? (
-                    <span className="inline-flex items-center gap-1.5 font-medium text-emerald-300">
-                      <CheckCircle2 className="h-3.5 w-3.5" />
-                      Conteo 100% exacto ({formatExactInt(globalProgress.totalFiles)} archivos)
-                    </span>
-                  ) : (
-                    <>
-                      <span className="inline-flex items-center gap-1.5 text-amber-200">
-                        {!loaderStatus.paused && !loaderStatus.rateLimited ? (
-                          <Loader2 className="h-3.5 w-3.5 animate-spin text-indigo-400" />
-                        ) : (
-                          <AlertTriangle className="h-3.5 w-3.5 text-amber-400" />
-                        )}
-                        <span>
-                          Conteo exacto:{' '}
-                          <strong className="font-mono">
-                            {formatExactInt(globalProgress.doneFiles)}/{formatExactInt(globalProgress.totalFiles)}
-                          </strong>{' '}
-                          ({globalProgress.pct}%)
-                        </span>
-                      </span>
-                      <div className="h-1.5 w-24 overflow-hidden rounded-full bg-zinc-900">
-                        <div
-                          className="h-full rounded-full bg-indigo-400 transition-all duration-300"
-                          style={{ width: `${Math.max(4, globalProgress.pct)}%` }}
-                        />
-                      </div>
-                    </>
-                  )}
-
-                  <span className="inline-flex items-center gap-1 font-mono text-[10px] text-zinc-500">
-                    {loaderStatus.transport === 'graphql' ? (
-                      <>
-                        <Zap className="h-3 w-3 text-emerald-400" />
-                        GraphQL lotes (~20 blobs/pt)
-                      </>
-                    ) : (
-                      <>REST /git/blobs</>
-                    )}
-                  </span>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-1.5">
-                  {globalProgress.pendingFiles > 0 && (
-                    <>
-                      {!hasToken && loaderStatus.unauthBudgetLeft <= 0 ? (
-                        <>
-                          <button
-                            type="button"
-                            onClick={() => loaderRef.current?.grantExtraUnauthBudget(20)}
-                            className="rounded-lg border border-amber-500/40 bg-amber-500/15 px-2.5 py-1 text-[11px] font-medium text-amber-200 hover:bg-amber-500/25"
-                          >
-                            Contar +20 archivos
-                          </button>
-                          <button
-                            type="button"
-                            onClick={onOpenTokenModal}
-                            className="inline-flex items-center gap-1 rounded-lg bg-indigo-500 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-indigo-400"
-                          >
-                            <KeyRound className="h-3 w-3" />
-                            Token (100% rápido)
-                          </button>
-                        </>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() => loaderRef.current?.setPaused(!loaderStatus.paused)}
-                          className="inline-flex items-center gap-1 rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1 text-[11px] text-zinc-200 hover:border-indigo-500/40"
-                        >
-                          {loaderStatus.paused ? (
-                            <>
-                              <Play className="h-3 w-3" />
-                              Reanudar conteo
-                            </>
-                          ) : (
-                            <>
-                              <Pause className="h-3 w-3" />
-                              Pausar
-                            </>
-                          )}
-                        </button>
-                      )}
-                    </>
-                  )}
-
-                  <button
-                    type="button"
-                    onClick={handleClearLocCache}
-                    title="Vacía los conteos exactos guardados por SHA en este navegador"
-                    className="rounded-lg border border-zinc-800 bg-zinc-950/70 px-2.5 py-1 text-[11px] text-zinc-400 transition-colors hover:border-zinc-700 hover:text-zinc-200"
-                  >
-                    Vaciar caché ({formatExactInt(locCacheCount)} SHAs)
-                  </button>
-                </div>
-              </div>
-            )}
-
-            {cacheNotice && (
-              <p className="mt-2 text-[11px] text-emerald-300">{cacheNotice}</p>
-            )}
-
-            {loaderStatus.rateLimited && (
-              <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-200">
-                <span>
-                  ⚠ Límite de la API de GitHub alcanzado: los totales de líneas aún están incompletos (el tamaño en bytes sí es 100% exacto).
-                </span>
-                {!hasToken && (
-                  <button
-                    type="button"
-                    onClick={onOpenTokenModal}
-                    className="rounded-md bg-indigo-500 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-indigo-400"
-                  >
-                    Conectar GitHub Token
-                  </button>
-                )}
-              </div>
-            )}
-
-            {globalProgress.truncatedRepos.length > 0 && (
-              <div className="mt-2 rounded-lg border border-amber-500/25 bg-amber-500/[0.06] px-3 py-1.5 text-[11px] text-amber-200">
-                ⚠ Repositorio muy grande: GitHub devolvió el árbol truncado en{' '}
-                <span className="font-mono">{globalProgress.truncatedRepos.join(', ')}</span>.
-              </div>
-            )}
-          </section>
-
-          {/* Visualization Control Bar: 2D/3D + Size Metric + Expand/Collapse + Search */}
-          <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-zinc-800/90 bg-[#111114] px-3.5 py-2.5">
-            <div className="flex flex-wrap items-center gap-2">
-              {/* 2D vs 3D WebGL Switcher */}
-              <div className="inline-flex items-center rounded-xl border border-zinc-800 bg-zinc-950/90 p-0.5 text-xs">
-                <button
-                  type="button"
-                  onClick={() => setDimension('2d')}
-                  aria-pressed={dimension === '2d'}
-                  className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 font-semibold transition-colors ${
-                    dimension === '2d'
-                      ? 'bg-indigo-500 text-white shadow-sm'
-                      : 'text-zinc-400 hover:text-zinc-200'
-                  }`}
-                >
-                  <Circle className="h-3.5 w-3.5" />
-                  2D
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setDimension('3d')}
-                  aria-pressed={dimension === '3d'}
-                  className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 font-semibold transition-colors ${
-                    dimension === '3d'
-                      ? 'bg-indigo-500 text-white shadow-sm'
-                      : 'text-zinc-400 hover:text-zinc-200'
-                  }`}
-                >
-                  <Box className="h-3.5 w-3.5" />
-                  3D
-                </button>
-              </div>
-
-              {/* Exact Metric Selector (Lines | Non-Blank | Real Bytes) */}
-              <div className="inline-flex items-center rounded-xl border border-zinc-800 bg-zinc-950/80 p-0.5 text-[11px]">
-                {([
-                  ['lines', 'Líneas'],
-                  ['nonBlank', 'Sin vacías'],
-                  ['bytes', 'Bytes'],
-                ] as const).map(([key, label]) => (
-                  <button
-                    key={key}
-                    type="button"
-                    onClick={() => setMetric(key)}
-                    className={`rounded-lg px-2.5 py-1 font-medium transition-colors ${
-                      metric === key
-                        ? 'bg-zinc-800 text-zinc-100'
-                        : 'text-zinc-400 hover:text-zinc-200'
-                    }`}
-                  >
-                    {label}
-                  </button>
-                ))}
-              </div>
-
+  // Empty Landing State: centered balanced view matching the rest of RepoPulse
+  if (!hasRepos) {
+    return (
+      <div className="mx-auto max-w-[1160px] space-y-5 py-2.5">
+        <QueryPanel
+          mode="atlas"
+          demoLabel="Probar demo (5 repos storytold)"
+          onDemo={handleLoadDemoFamily}
+          result={null}
+          title="Tamaño de repositorios"
+          editLabel="Añadir o cambiar repos"
+          actions={
+            importableRepoNames.length > 0 ? (
               <button
                 type="button"
-                onClick={handleExpandOneLevel}
-                className="inline-flex items-center gap-1 rounded-lg border border-zinc-800 bg-zinc-950/70 px-2 py-1.5 text-[11px] font-medium text-zinc-300 hover:border-indigo-500/40 hover:text-indigo-200"
+                onClick={() => void loadRepositories(importableRepoNames, { replace: false })}
+                className="inline-flex items-center gap-1.5 text-xs font-medium text-sky-300 hover:text-sky-200"
               >
-                <UnfoldVertical className="h-3.5 w-3.5" />
-                Desplegar nivel
+                <Import className="h-3.5 w-3.5" />
+                Traer {importableRepoNames.length}{' '}
+                {importableRepoNames.length === 1 ? 'repo abierto' : 'repos abiertos'}
               </button>
+            ) : undefined
+          }
+        >
+          {multiRepoLoaderSection}
+        </QueryPanel>
 
-              {expandedKeys.size > 0 && (
-                <button
-                  type="button"
-                  onClick={handleCollapseAll}
-                  className="inline-flex items-center gap-1 rounded-lg border border-zinc-800 bg-zinc-950/70 px-2 py-1.5 text-[11px] font-medium text-zinc-300 hover:border-zinc-700 hover:text-white"
+        {loadingRepo && loadingLabel && (
+          <div className="flex items-center gap-2.5 rounded-xl border border-indigo-500/30 bg-indigo-500/10 px-4 py-2.5 text-xs text-indigo-200">
+            <Loader2 className="h-4 w-4 animate-spin text-indigo-400" />
+            <span>{loadingLabel}</span>
+          </div>
+        )}
+
+        {apiError && (
+          <RateLimitBanner
+            message={apiError.message}
+            isRateLimit={apiError.isRateLimit}
+            resetAt={apiError.resetAt}
+            onOpenTokenModal={onOpenTokenModal}
+            onLoadDemo={handleLoadDemoFamily}
+          />
+        )}
+
+        {!loadingRepo && <DemoSpotlight mode="atlas" onOpen={handleLoadDemoFamily} />}
+      </div>
+    );
+  }
+
+  // Active Edge-to-Edge Studio Cockpit (uses nearly 100% of screen width & height + real Fullscreen!)
+  return (
+    <div
+      ref={atlasStageRef}
+      className={
+        isFullscreen
+          ? 'fixed inset-0 z-50 flex h-screen w-screen flex-col overflow-hidden bg-[#08080d]'
+          : 'flex h-[calc(100dvh-100px)] min-h-[620px] w-full flex-col overflow-hidden rounded-2xl border border-zinc-800/90 bg-[#0b0b10] shadow-2xl'
+      }
+    >
+      {/* Unified Compact Top Studio Header (1 cohesive bar instead of scattered boxes) */}
+      <div className="shrink-0 border-b border-zinc-800/80 bg-[#101016]">
+        {/* Row 1: Loaded Repo Chips + Exact Counting Status + Add/Clear */}
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-800/60 px-3 py-1.5">
+          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
+            {repos.every((r) => r.isDemo) && (
+              <span className="inline-flex items-center gap-1 rounded-full border border-indigo-500/30 bg-indigo-500/10 px-2 py-0.5 text-[10px] font-medium text-indigo-300">
+                <Sparkles className="h-3 w-3" />
+                Demo
+              </span>
+            )}
+
+            {repos.map((repo) => {
+              const key = repo.fullName.toLowerCase();
+              const isVisible = visibleRepoKeys.has(key);
+              const root = repo.dirs.get('');
+              const isExact = (root?.pending ?? 0) === 0;
+              return (
+                <div
+                  key={repo.fullName}
+                  className={`inline-flex items-center rounded-lg border text-[11px] transition-colors ${
+                    isVisible
+                      ? 'border-zinc-700/90 bg-zinc-950/90 text-zinc-100'
+                      : 'border-zinc-800/70 bg-zinc-950/40 text-zinc-500 opacity-55'
+                  }`}
                 >
-                  <FoldVertical className="h-3.5 w-3.5" />
-                  Colapsar
-                </button>
-              )}
+                  <button
+                    type="button"
+                    onClick={() => toggleRepoVisibility(repo.fullName)}
+                    onDoubleClick={() => soloRepo(repo.fullName)}
+                    title="Clic: ocultar/mostrar · Doble clic: aislar"
+                    aria-pressed={isVisible}
+                    className="inline-flex items-center gap-1.5 px-2 py-1"
+                  >
+                    <span
+                      className="h-2 w-2 rounded-full"
+                      style={{
+                        backgroundColor: '#818cf8',
+                        opacity: isVisible ? 1 : 0.35,
+                      }}
+                    />
+                    <span className={`font-mono font-semibold ${!isVisible ? 'line-through' : ''}`}>
+                      {repo.name}
+                    </span>
+                    {root && (
+                      <span
+                        title={formatDirLinesLabel(root, metric)}
+                        className="font-mono text-[10px] tabular-nums text-zinc-400"
+                      >
+                        {metric === 'bytes'
+                          ? formatBytes(root.size)
+                          : `${formatExactInt(metric === 'nonBlank' ? root.nonBlank : root.lines)}${root.pending > 0 ? '+' : ''}`}
+                      </span>
+                    )}
+                    {isExact ? (
+                      <CheckCircle2
+                        className="h-3 w-3 text-emerald-400"
+                        aria-label="100% exacto"
+                      />
+                    ) : (
+                      <Loader2
+                        className="h-3 w-3 animate-spin text-amber-300"
+                        aria-label="Contando líneas exactas"
+                      />
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onOpenRadiography(repo.fullName, repo.isDemo)}
+                    title={`Abrir Radiografía de ${repo.fullName}`}
+                    aria-label={`Abrir Radiografía de ${repo.fullName}`}
+                    className="border-l border-zinc-800 px-1 py-1 text-zinc-500 hover:text-indigo-300"
+                  >
+                    <ArrowUpRight className="h-3 w-3" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => removeRepo(repo.fullName)}
+                    title={`Quitar ${repo.fullName}`}
+                    aria-label={`Quitar ${repo.fullName}`}
+                    className="border-l border-zinc-800 px-1 py-1 text-zinc-500 hover:text-rose-400"
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                </div>
+              );
+            })}
 
+            {visibleRepos.length < repos.length && (
               <button
                 type="button"
-                onClick={() => setShowLabels((v) => !v)}
-                aria-pressed={showLabels}
-                className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1.5 text-[11px] font-medium transition-colors ${
-                  showLabels
-                    ? 'border-indigo-500/40 bg-indigo-500/15 text-indigo-200'
+                onClick={() => {
+                  setVisibleRepoKeys(new Set(repos.map((r) => r.fullName.toLowerCase())));
+                  setFitSignal((n) => n + 1);
+                }}
+                className="rounded-lg border border-indigo-500/40 bg-indigo-500/15 px-2 py-1 text-[10px] font-medium text-indigo-200 hover:bg-indigo-500/25"
+              >
+                Ver todos ({repos.length})
+              </button>
+            )}
+          </div>
+
+          <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+            {/* Compact live exact LOC progress & cache controls */}
+            {!repos.every((r) => r.isDemo) && (
+              <div className="flex items-center gap-1.5 text-[11px]">
+                {globalProgress.pendingFiles === 0 ? (
+                  <span className="hidden items-center gap-1 font-medium text-emerald-300 xl:inline-flex">
+                    <CheckCircle2 className="h-3.5 w-3.5" />
+                    100% exacto
+                  </span>
+                ) : (
+                  <span className="inline-flex items-center gap-1 text-amber-200">
+                    {!loaderStatus.paused && !loaderStatus.rateLimited ? (
+                      <Loader2 className="h-3 w-3 animate-spin text-indigo-400" />
+                    ) : (
+                      <AlertTriangle className="h-3 w-3 text-amber-400" />
+                    )}
+                    <span className="font-mono text-[10px]">
+                      {formatExactInt(globalProgress.doneFiles)}/{formatExactInt(globalProgress.totalFiles)} ({globalProgress.pct}%)
+                    </span>
+                  </span>
+                )}
+
+                {loaderStatus.transport === 'graphql' && (
+                  <span
+                    title="Lectura exacta en lotes GraphQL (~20 blobs por punto)"
+                    className="hidden items-center gap-0.5 font-mono text-[10px] text-emerald-400/80 2xl:inline-flex"
+                  >
+                    <Zap className="h-3 w-3" />
+                    GQL
+                  </span>
+                )}
+
+                {globalProgress.pendingFiles > 0 && (
+                  !hasToken && loaderStatus.unauthBudgetLeft <= 0 ? (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => loaderRef.current?.grantExtraUnauthBudget(20)}
+                        className="rounded-md border border-amber-500/40 bg-amber-500/15 px-2 py-1 text-[10px] font-medium text-amber-200 hover:bg-amber-500/25"
+                      >
+                        +20 archivos
+                      </button>
+                      <button
+                        type="button"
+                        onClick={onOpenTokenModal}
+                        className="inline-flex items-center gap-1 rounded-md bg-indigo-500 px-2 py-1 text-[10px] font-medium text-white hover:bg-indigo-400"
+                      >
+                        <KeyRound className="h-3 w-3" />
+                        Token
+                      </button>
+                    </>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => loaderRef.current?.setPaused(!loaderStatus.paused)}
+                      className="inline-flex items-center gap-1 rounded-md border border-zinc-700 bg-zinc-900 px-2 py-1 text-[10px] text-zinc-200 hover:border-indigo-500/40"
+                    >
+                      {loaderStatus.paused ? <Play className="h-3 w-3" /> : <Pause className="h-3 w-3" />}
+                      {loaderStatus.paused ? 'Reanudar' : 'Pausar'}
+                    </button>
+                  )
+                )}
+
+                <button
+                  type="button"
+                  onClick={handleClearLocCache}
+                  title="Vacía los conteos exactos guardados por SHA en este navegador"
+                  className="rounded-md border border-zinc-800 bg-zinc-950/70 px-2 py-1 text-[10px] text-zinc-400 hover:border-zinc-700 hover:text-zinc-200"
+                >
+                  Caché ({formatExactInt(locCacheCount)})
+                </button>
+              </div>
+            )}
+
+            <button
+              type="button"
+              onClick={() => setAddPanelOpen((v) => !v)}
+              aria-expanded={addPanelOpen}
+              className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                addPanelOpen
+                  ? 'border-indigo-500/50 bg-indigo-500/15 text-indigo-200'
+                  : 'border-zinc-700/80 bg-zinc-900 text-zinc-200 hover:border-indigo-500/40 hover:text-white'
+              }`}
+            >
+              <Plus className="h-3.5 w-3.5" />
+              Añadir repos
+            </button>
+            <button
+              type="button"
+              onClick={clearAllRepos}
+              title="Vaciar espacio y volver al inicio"
+              className="inline-flex items-center gap-1 rounded-lg border border-zinc-800 px-2 py-1 text-[11px] text-zinc-400 transition-colors hover:border-rose-500/35 hover:text-rose-300"
+            >
+              <Trash2 className="h-3 w-3" />
+              <span className="hidden sm:inline">Vaciar</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Row 2: Main Interactive Controls + Real Fullscreen + Collapsible Inspector Toggle */}
+        <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5">
+          <div className="flex flex-wrap items-center gap-1.5">
+            {/* 2D vs 3D WebGL Switcher */}
+            <div className="inline-flex items-center rounded-lg border border-zinc-800 bg-zinc-950/90 p-0.5 text-[11px]">
+              <button
+                type="button"
+                onClick={() => setDimension('2d')}
+                aria-pressed={dimension === '2d'}
+                className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 font-semibold transition-colors ${
+                  dimension === '2d'
+                    ? 'bg-indigo-500 text-white shadow-sm'
+                    : 'text-zinc-400 hover:text-zinc-200'
+                }`}
+              >
+                <Circle className="h-3 w-3" />
+                2D
+              </button>
+              <button
+                type="button"
+                onClick={() => setDimension('3d')}
+                aria-pressed={dimension === '3d'}
+                className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 font-semibold transition-colors ${
+                  dimension === '3d'
+                    ? 'bg-indigo-500 text-white shadow-sm'
+                    : 'text-zinc-400 hover:text-zinc-200'
+                }`}
+              >
+                <Box className="h-3 w-3" />
+                3D
+              </button>
+            </div>
+
+            {/* Exact Metric Selector (Lines | Non-Blank | Real Bytes) */}
+            <div className="inline-flex items-center rounded-lg border border-zinc-800 bg-zinc-950/80 p-0.5 text-[11px]">
+              {([
+                ['lines', 'Líneas'],
+                ['nonBlank', 'Sin vacías'],
+                ['bytes', 'Bytes'],
+              ] as const).map(([key, label]) => (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() => setMetric(key)}
+                  className={`rounded-md px-2 py-1 font-medium transition-colors ${
+                    metric === key
+                      ? 'bg-zinc-800 text-zinc-100'
+                      : 'text-zinc-400 hover:text-zinc-200'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+
+            <button
+              type="button"
+              onClick={handleExpandOneLevel}
+              title="Desplegar un nivel de subcarpetas en todos los repos visibles"
+              className="inline-flex items-center gap-1 rounded-lg border border-zinc-800 bg-zinc-950/70 px-2 py-1 text-[11px] font-medium text-zinc-300 hover:border-indigo-500/40 hover:text-indigo-200"
+            >
+              <UnfoldVertical className="h-3.5 w-3.5" />
+              Desplegar
+            </button>
+
+            {expandedKeys.size > 0 && (
+              <button
+                type="button"
+                onClick={handleCollapseAll}
+                className="inline-flex items-center gap-1 rounded-lg border border-zinc-800 bg-zinc-950/70 px-2 py-1 text-[11px] font-medium text-zinc-300 hover:border-zinc-700 hover:text-white"
+              >
+                <FoldVertical className="h-3.5 w-3.5" />
+                Colapsar
+              </button>
+            )}
+
+            {pinnedCount > 0 && (
+              <button
+                type="button"
+                onClick={() => setUnpinSignal((n) => n + 1)}
+                title="Soltar las bolas que has movido manualmente para que vuelvan a ordenarse solas"
+                className="inline-flex items-center gap-1 rounded-lg border border-amber-500/40 bg-amber-500/15 px-2 py-1 text-[11px] font-medium text-amber-200 hover:bg-amber-500/25"
+              >
+                <PinOff className="h-3 w-3" />
+                Soltar fijos ({pinnedCount})
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => setShowLabels((v) => !v)}
+              aria-pressed={showLabels}
+              className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-medium transition-colors ${
+                showLabels
+                  ? 'border-indigo-500/40 bg-indigo-500/15 text-indigo-200'
+                  : 'border-zinc-800 bg-zinc-950/70 text-zinc-400 hover:text-zinc-200'
+              }`}
+            >
+              <Tag className="h-3 w-3" />
+              Etiquetas
+            </button>
+
+            {dimension === '3d' && (
+              <button
+                type="button"
+                onClick={() => setAutoRotate3D((v) => !v)}
+                aria-pressed={autoRotate3D}
+                className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-medium transition-colors ${
+                  autoRotate3D
+                    ? 'border-cyan-500/40 bg-cyan-500/15 text-cyan-200'
                     : 'border-zinc-800 bg-zinc-950/70 text-zinc-400 hover:text-zinc-200'
                 }`}
               >
-                <Tag className="h-3 w-3" />
-                Etiquetas
+                <RotateCw className="h-3 w-3" />
+                Auto-rotar
               </button>
+            )}
 
-              {dimension === '3d' && (
-                <button
-                  type="button"
-                  onClick={() => setAutoRotate3D((v) => !v)}
-                  aria-pressed={autoRotate3D}
-                  className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1.5 text-[11px] font-medium transition-colors ${
-                    autoRotate3D
-                      ? 'border-cyan-500/40 bg-cyan-500/15 text-cyan-200'
-                      : 'border-zinc-800 bg-zinc-950/70 text-zinc-400 hover:text-zinc-200'
-                  }`}
-                >
-                  <RotateCw className="h-3 w-3" />
-                  Auto-rotar
-                </button>
-              )}
+            <button
+              type="button"
+              onClick={() => setFitSignal((n) => n + 1)}
+              title="Centrar y encuadrar todos los nodos en el lienzo"
+              className="inline-flex items-center gap-1 rounded-lg border border-zinc-800 bg-zinc-950/70 px-2 py-1 text-[11px] font-medium text-zinc-300 hover:border-zinc-700 hover:text-white"
+            >
+              <Focus className="h-3 w-3" />
+              Encuadrar
+            </button>
+          </div>
 
-              <button
-                type="button"
-                onClick={() => setFitSignal((n) => n + 1)}
-                className="inline-flex items-center gap-1 rounded-lg border border-zinc-800 bg-zinc-950/70 px-2 py-1.5 text-[11px] font-medium text-zinc-300 hover:border-zinc-700 hover:text-white"
-              >
-                <Maximize2 className="h-3 w-3" />
-                Encuadrar
-              </button>
-            </div>
-
+          <div className="flex items-center gap-1.5">
             {/* Quick node search */}
-            <div className="relative min-w-[155px] flex-1 sm:max-w-[205px]">
-              <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-zinc-500" />
+            <div className="relative w-[135px] sm:w-[155px] xl:w-[195px]">
+              <Search className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-zinc-500" />
               <input
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 onKeyDown={handleSearchKeyDown}
-                placeholder="Buscar carpeta o archivo…"
+                placeholder="Buscar…"
                 aria-label="Buscar carpeta o archivo en el mapa"
-                className="w-full rounded-lg border border-zinc-800 bg-zinc-950 py-1.5 pl-8 pr-7 text-xs text-zinc-100 placeholder-zinc-500 focus:border-indigo-500 focus:outline-none"
+                className="w-full rounded-lg border border-zinc-800 bg-zinc-950 py-1 pl-7 pr-6 text-xs text-zinc-100 placeholder-zinc-500 focus:border-indigo-500 focus:outline-none"
               />
               {searchQuery && (
                 <button
@@ -1279,88 +1374,292 @@ export function CodeAtlasView({
                 </button>
               )}
             </div>
-          </div>
 
-          {/* Main 2-Column Split: Interactive 2D/3D Canvas + Synchronized Inspector */}
-          <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_330px] xl:grid-cols-[minmax(0,1fr)_365px]">
-            <div>
-              {dimension === '2d' ? (
-                <CodeAtlas2DCanvas
-                  graph={graph}
-                  reposByFullName={reposByFullName}
-                  metric={metric}
-                  selectedKey={selectedKey}
-                  languageFilter={languageFilter}
-                  searchQuery={searchQuery}
-                  showLabels={showLabels}
-                  focusRequest={focusRequest}
-                  fitSignal={fitSignal}
-                  onNodeClick={handleNodeClick}
-                />
+            <button
+              type="button"
+              onClick={() => setInspectorOpen((v) => !v)}
+              aria-pressed={inspectorOpen}
+              title={inspectorOpen ? 'Ocultar panel Inspector (más espacio para el mapa)' : 'Mostrar panel Inspector'}
+              className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-medium transition-colors ${
+                inspectorOpen
+                  ? 'border-indigo-500/40 bg-indigo-500/15 text-indigo-200'
+                  : 'border-zinc-800 bg-zinc-950/70 text-zinc-300 hover:border-zinc-700 hover:text-white'
+              }`}
+            >
+              {inspectorOpen ? (
+                <PanelRightClose className="h-3.5 w-3.5" />
               ) : (
-                <Suspense
-                  fallback={
-                    <div className="flex h-[540px] flex-col items-center justify-center gap-2.5 rounded-2xl border border-zinc-800/90 bg-[#08080e] text-xs text-indigo-300 sm:h-[600px]">
-                      <Loader2 className="h-6 w-6 animate-spin" />
-                      <span>Cargando motor 3D WebGL (Three.js)…</span>
-                    </div>
-                  }
-                >
-                  <CodeAtlas3DCanvas
-                    graph={graph}
-                    reposByFullName={reposByFullName}
-                    metric={metric}
-                    selectedKey={selectedKey}
-                    languageFilter={languageFilter}
-                    searchQuery={searchQuery}
-                    showLabels={showLabels}
-                    autoRotate={autoRotate3D}
-                    focusRequest={focusRequest}
-                    fitSignal={fitSignal}
-                    onNodeClick={handleNodeClick}
-                    onFallbackTo2D={() => setDimension('2d')}
-                  />
-                </Suspense>
+                <PanelRightOpen className="h-3.5 w-3.5" />
               )}
+              <span className="hidden md:inline">Inspector</span>
+            </button>
 
-              {/* Compact Footer Status below Canvas */}
-              <div className="mt-2 flex flex-wrap items-center justify-between gap-2 px-1 text-[11px] text-zinc-500">
-                <span>
-                  Mostrando <strong className="font-mono text-zinc-300">{graph.nodes.length}</strong>{' '}
-                  nodos visibles ({graph.nodes.filter((n) => n.kind === 'repo' || n.kind === 'dir').length} bolas ·{' '}
-                  {graph.nodes.filter((n) => n.kind === 'file').length} archivos)
-                </span>
-                <span className="font-mono">
-                  {formatBytes(visibleRepos.reduce((s, r) => s + (r.dirs.get('')?.size ?? 0), 0))} totales
-                </span>
-              </div>
-            </div>
-
-            <AtlasInspectorPanel
-              visibleRepos={visibleRepos}
-              selectedNode={selectedNode}
-              reposByFullName={reposByFullName}
-              metric={metric}
-              languageFilter={languageFilter}
-              onSelectLanguageFilter={setLanguageFilter}
-              onToggleExpandDir={toggleExpandDir}
-              onSelectAndFocus={handleSelectAndFocus}
-              onFocusCurrent={(key) =>
-                setFocusRequest((prev) => ({ key, seq: (prev?.seq ?? 0) + 1 }))
-              }
-              onCountFolderNow={(repoFullName, dirPath) => {
-                const model = reposByFullName.get(repoFullName.toLowerCase());
-                if (model) {
-                  loaderRef.current?.setPaused(false);
-                  loaderRef.current?.enqueue(model, dirPath, true);
-                  setRevisionTick((n) => n + 1);
-                }
-              }}
-              onOpenRadiography={onOpenRadiography}
-            />
+            <button
+              type="button"
+              onClick={toggleFullscreen}
+              aria-pressed={isFullscreen}
+              title={isFullscreen ? 'Salir de pantalla completa (Esc)' : 'Pantalla completa'}
+              className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-medium transition-colors ${
+                isFullscreen
+                  ? 'border-indigo-500/50 bg-indigo-500 text-white'
+                  : 'border-zinc-800 bg-zinc-950/70 text-zinc-300 hover:border-indigo-500/40 hover:text-white'
+              }`}
+            >
+              {isFullscreen ? (
+                <Minimize2 className="h-3.5 w-3.5" />
+              ) : (
+                <Maximize2 className="h-3.5 w-3.5" />
+              )}
+              <span className="hidden xl:inline">
+                {isFullscreen ? 'Salir' : 'Pantalla completa'}
+              </span>
+            </button>
           </div>
         </div>
-      )}
+
+        {/* Inline notices (loading, rate-limit, truncated, cache cleared) */}
+        {(loadingRepo || apiError || cacheNotice || loaderStatus.rateLimited || globalProgress.truncatedRepos.length > 0) && (
+          <div className="space-y-1.5 border-t border-zinc-800/70 bg-[#0d0d14] px-3 py-2 text-[11px]">
+            {loadingRepo && loadingLabel && (
+              <div className="flex items-center gap-2 text-indigo-200">
+                <Loader2 className="h-3.5 w-3.5 animate-spin text-indigo-400" />
+                <span>{loadingLabel}</span>
+              </div>
+            )}
+            {apiError && (
+              <RateLimitBanner
+                message={apiError.message}
+                isRateLimit={apiError.isRateLimit}
+                resetAt={apiError.resetAt}
+                onOpenTokenModal={onOpenTokenModal}
+                onLoadDemo={handleLoadDemoFamily}
+              />
+            )}
+            {cacheNotice && <p className="text-emerald-300">{cacheNotice}</p>}
+            {loaderStatus.rateLimited && (
+              <div className="flex flex-wrap items-center justify-between gap-2 text-amber-200">
+                <span>
+                  ⚠ Límite de la API alcanzado: los totales de líneas aún están incompletos (bytes sí es 100% exacto).
+                </span>
+                {!hasToken && (
+                  <button
+                    type="button"
+                    onClick={onOpenTokenModal}
+                    className="rounded-md bg-indigo-500 px-2 py-0.5 text-[10px] font-medium text-white hover:bg-indigo-400"
+                  >
+                    Conectar Token
+                  </button>
+                )}
+              </div>
+            )}
+            {globalProgress.truncatedRepos.length > 0 && (
+              <p className="text-amber-200">
+                ⚠ Repositorio muy grande (árbol truncado por GitHub):{' '}
+                <span className="font-mono">{globalProgress.truncatedRepos.join(', ')}</span>.
+              </p>
+            )}
+          </div>
+        )}
+
+        {/* Collapsible inline Multi-Repo Add / Org Picker drawer */}
+        {addPanelOpen && (
+          <div className="max-h-[48vh] overflow-y-auto">{multiRepoLoaderSection}</div>
+        )}
+      </div>
+
+      {/* Main Edge-to-Edge Split Stage: Full-Height 2D/3D Canvas + Collapsible Docked Inspector */}
+      <div className="relative flex min-h-0 flex-1 overflow-hidden">
+        {/* Interactive 2D/3D Canvas Pane (takes 100% height & remaining/full width) */}
+        <div className="relative h-full min-w-0 flex-1">
+          {dimension === '2d' ? (
+            <CodeAtlas2DCanvas
+              graph={graph}
+              reposByFullName={reposByFullName}
+              metric={metric}
+              selectedKey={selectedKey}
+              languageFilter={languageFilter}
+              searchQuery={searchQuery}
+              showLabels={showLabels}
+              focusRequest={focusRequest}
+              fitSignal={fitSignal}
+              unpinSignal={unpinSignal}
+              isFullscreen={isFullscreen}
+              onToggleFullscreen={toggleFullscreen}
+              onPinnedCountChange={setPinnedCount}
+              onNodeClick={handleNodeClick}
+            />
+          ) : (
+            <Suspense
+              fallback={
+                <div className="flex h-full w-full flex-col items-center justify-center gap-2.5 bg-[#08080e] text-xs text-indigo-300">
+                  <Loader2 className="h-6 w-6 animate-spin" />
+                  <span>Cargando motor 3D WebGL (Three.js)…</span>
+                </div>
+              }
+            >
+              <CodeAtlas3DCanvas
+                graph={graph}
+                reposByFullName={reposByFullName}
+                metric={metric}
+                selectedKey={selectedKey}
+                languageFilter={languageFilter}
+                searchQuery={searchQuery}
+                showLabels={showLabels}
+                autoRotate={autoRotate3D}
+                focusRequest={focusRequest}
+                fitSignal={fitSignal}
+                unpinSignal={unpinSignal}
+                isFullscreen={isFullscreen}
+                onToggleFullscreen={toggleFullscreen}
+                onPinnedCountChange={setPinnedCount}
+                onNodeClick={handleNodeClick}
+                onFallbackTo2D={() => setDimension('2d')}
+              />
+            </Suspense>
+          )}
+
+          {/* Integrated Translucent Bottom Visual Legend HUD (zero loose boxes!) */}
+          <div className="pointer-events-none absolute bottom-2.5 left-3 right-3 z-20 flex items-end justify-between gap-2">
+            {legendOpen ? (
+              <div className="pointer-events-auto flex max-w-full flex-wrap items-center gap-x-3 gap-y-1.5 rounded-xl border border-zinc-800/90 bg-[#0c0c13]/88 px-3 py-1.5 text-[10px] shadow-xl backdrop-blur-md">
+                {/* Depth level spheres legend */}
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="font-semibold text-zinc-400">Bolas (niveles):</span>
+                  {DEPTH_LEVEL_PALETTE.slice(0, 6).map((lvl) => (
+                    <span
+                      key={lvl.depth}
+                      className="inline-flex items-center gap-1 text-zinc-300"
+                      title={lvl.label}
+                    >
+                      <span
+                        className="h-2 w-2 rounded-full"
+                        style={{ backgroundColor: lvl.color }}
+                      />
+                      {lvl.short}
+                    </span>
+                  ))}
+                </div>
+
+                {portfolioMerged.stats.length > 0 && (
+                  <>
+                    <span className="hidden h-3 w-px bg-zinc-800 sm:inline-block" />
+                    <div className="flex flex-wrap items-center gap-1">
+                      <span className="mr-0.5 font-semibold text-zinc-400">Lenguajes:</span>
+                      {portfolioMerged.stats.slice(0, 8).map((lang) => {
+                        const isActive = languageFilter === lang.language;
+                        return (
+                          <button
+                            key={`hud-lang-${lang.language}`}
+                            type="button"
+                            onClick={() =>
+                              setLanguageFilter(isActive ? null : lang.language)
+                            }
+                            style={{
+                              borderColor: isActive ? lang.color : undefined,
+                            }}
+                            className={`inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 transition-colors ${
+                              isActive
+                                ? 'bg-zinc-800 text-white'
+                                : 'border-zinc-800/90 bg-zinc-950/70 text-zinc-300 hover:border-zinc-700'
+                            }`}
+                          >
+                            <span
+                              className="h-2 w-2 rounded-[2px]"
+                              style={{ backgroundColor: lang.color }}
+                            />
+                            <span>{lang.language}</span>
+                            <span className="font-mono text-zinc-400">
+                              {lang.percentage.toFixed(1)}%
+                            </span>
+                          </button>
+                        );
+                      })}
+                      {languageFilter && (
+                        <button
+                          type="button"
+                          onClick={() => setLanguageFilter(null)}
+                          className="inline-flex items-center gap-0.5 rounded-md border border-indigo-500/40 bg-indigo-500/15 px-1.5 py-0.5 text-indigo-200 hover:bg-indigo-500/25"
+                        >
+                          <X className="h-2.5 w-2.5" />
+                          Quitar filtro
+                        </button>
+                      )}
+                    </div>
+                  </>
+                )}
+
+                <span className="hidden h-3 w-px bg-zinc-800 xl:inline-block" />
+                <span className="hidden font-mono text-zinc-500 xl:inline">
+                  {graph.nodes.length} nodos ({sphereCount} bolas · {fileNodeCount} archivos) ·{' '}
+                  {formatBytes(totalVisibleBytes)}
+                </span>
+
+                <button
+                  type="button"
+                  onClick={() => setLegendOpen(false)}
+                  title="Minimizar leyenda"
+                  aria-label="Minimizar leyenda visual"
+                  className="ml-auto rounded px-1 py-0.5 text-zinc-500 hover:bg-zinc-800 hover:text-zinc-200"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setLegendOpen(true)}
+                className="pointer-events-auto inline-flex items-center gap-1.5 rounded-lg border border-zinc-800/90 bg-[#0c0c13]/85 px-2.5 py-1 text-[10px] font-medium text-zinc-300 shadow-lg backdrop-blur-md hover:border-indigo-500/40 hover:text-white"
+              >
+                <Layers className="h-3 w-3 text-indigo-400" />
+                Leyenda · {graph.nodes.length} nodos
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Collapsible Right Docked Inspector Rail (scrollable flush within viewport height) */}
+        {inspectorOpen && (
+          <aside
+            aria-label="Inspector de repositorios y carpetas"
+            className="absolute inset-y-0 right-0 z-30 flex w-[min(350px,92vw)] shrink-0 flex-col border-l border-zinc-800/90 bg-[#0f0f15]/98 shadow-2xl backdrop-blur-md lg:static lg:z-auto lg:w-[330px] lg:shadow-none xl:w-[360px]"
+          >
+            <div className="flex shrink-0 items-center justify-between border-b border-zinc-800/80 px-3.5 py-2 lg:hidden">
+              <span className="text-xs font-semibold text-zinc-200">Inspector</span>
+              <button
+                type="button"
+                onClick={() => setInspectorOpen(false)}
+                className="rounded-md p-1 text-zinc-400 hover:bg-zinc-800 hover:text-white"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="min-h-0 flex-1 overflow-y-auto">
+              <AtlasInspectorPanel
+                visibleRepos={visibleRepos}
+                selectedNode={selectedNode}
+                reposByFullName={reposByFullName}
+                metric={metric}
+                languageFilter={languageFilter}
+                onSelectLanguageFilter={setLanguageFilter}
+                onToggleExpandDir={toggleExpandDir}
+                onSelectAndFocus={handleSelectAndFocus}
+                onFocusCurrent={(key) =>
+                  setFocusRequest((prev) => ({ key, seq: (prev?.seq ?? 0) + 1 }))
+                }
+                onCountFolderNow={(repoFullName, dirPath) => {
+                  const model = reposByFullName.get(repoFullName.toLowerCase());
+                  if (model) {
+                    loaderRef.current?.setPaused(false);
+                    loaderRef.current?.enqueue(model, dirPath, true);
+                    setRevisionTick((n) => n + 1);
+                  }
+                }}
+                onOpenRadiography={onOpenRadiography}
+              />
+            </div>
+          </aside>
+        )}
+      </div>
     </div>
   );
 }

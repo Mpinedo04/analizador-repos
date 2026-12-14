@@ -1,9 +1,15 @@
-import { Maximize2, Minus, Plus } from 'lucide-react';
+import { Focus, Maximize2, Minimize2, Minus, Plus } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { AtlasRepoModel, AtlasSizeMetric } from '../../types/github';
 import { formatBytes } from '../../utils/codeAtlas';
 import type { AtlasGraphNode, AtlasVisibleGraph, PhysicsBody } from '../../utils/codeAtlasPhysics';
-import { stepAtlasPhysics, syncPhysicsBodies } from '../../utils/codeAtlasPhysics';
+import {
+  countPinnedBodies,
+  stepAtlasPhysics,
+  syncPhysicsBodies,
+  translateSubtree,
+  unpinAllBodies,
+} from '../../utils/codeAtlasPhysics';
 import { formatCompactNumber } from '../../utils/format';
 import { usePanelVisible } from '../ModePanel';
 import { AtlasHoverHud } from './AtlasHoverHud';
@@ -18,6 +24,10 @@ interface CodeAtlas2DCanvasProps {
   showLabels: boolean;
   focusRequest: { key: string; seq: number } | null;
   fitSignal: number;
+  unpinSignal: number;
+  isFullscreen: boolean;
+  onToggleFullscreen: () => void;
+  onPinnedCountChange: (count: number) => void;
   onNodeClick: (node: AtlasGraphNode) => void;
 }
 
@@ -69,6 +79,10 @@ export function CodeAtlas2DCanvas({
   showLabels,
   focusRequest,
   fitSignal,
+  unpinSignal,
+  isFullscreen,
+  onToggleFullscreen,
+  onPinnedCountChange,
   onNodeClick,
 }: CodeAtlas2DCanvasProps) {
   const panelVisible = usePanelVisible();
@@ -88,22 +102,32 @@ export function CodeAtlas2DCanvas({
 
   const dragRef = useRef<{
     active: boolean;
+    mode: 'pan' | 'node';
+    nodeKey: string | null;
     moved: boolean;
     startX: number;
     startY: number;
+    lastX: number;
+    lastY: number;
     camStartX: number;
     camStartY: number;
   }>({
     active: false,
+    mode: 'pan',
+    nodeKey: null,
     moved: false,
     startX: 0,
     startY: 0,
+    lastX: 0,
+    lastY: 0,
     camStartX: 0,
     camStartY: 0,
   });
 
   const hoveredKeyRef = useRef<string | null>(null);
+  const draggingNodeKeyRef = useRef<string | null>(null);
   const [hoveredNode, setHoveredNode] = useState<AtlasGraphNode | null>(null);
+  const [isDraggingNode, setIsDraggingNode] = useState(false);
   const [hudRight, setHudRight] = useState(false);
 
   const propsRef = useRef({
@@ -113,6 +137,7 @@ export function CodeAtlas2DCanvas({
     searchQuery,
     showLabels,
     onNodeClick,
+    onPinnedCountChange,
   });
   propsRef.current = {
     metric,
@@ -121,6 +146,7 @@ export function CodeAtlas2DCanvas({
     searchQuery,
     showLabels,
     onNodeClick,
+    onPinnedCountChange,
   };
 
   // Sync physics bodies whenever visible graph changes
@@ -137,7 +163,15 @@ export function CodeAtlas2DCanvas({
     } else if (hoveredKeyRef.current) {
       setHoveredNode(graph.nodeByKey.get(hoveredKeyRef.current) ?? null);
     }
+    propsRef.current.onPinnedCountChange(countPinnedBodies(bodiesRef.current));
   }, [graph]);
+
+  useEffect(() => {
+    if (unpinSignal > 0) {
+      unpinAllBodies(bodiesRef.current);
+      propsRef.current.onPinnedCountChange(0);
+    }
+  }, [unpinSignal]);
 
   const fitView = useCallback(() => {
     const container = containerRef.current;
@@ -277,7 +311,7 @@ export function CodeAtlas2DCanvas({
       // Advance floating physics gently
       stepAtlasPhysics(currentGraph, bodies, {
         is3D: false,
-        pinnedKey: hoveredKeyRef.current,
+        pinnedKey: draggingNodeKeyRef.current ?? hoveredKeyRef.current,
         reducedMotion,
       });
 
@@ -334,9 +368,14 @@ export function CodeAtlas2DCanvas({
         }
       }
 
-      // Compute gentle organic bob offset per body (0 when reduced motion)
+      // Compute gentle organic bob offset per body (0 when reduced motion, hovered, dragged, or pinned)
       const visualPos = (b: PhysicsBody) => {
-        if (reducedMotion || hoveredKeyRef.current === b.key) {
+        if (
+          reducedMotion ||
+          b.pinned ||
+          draggingNodeKeyRef.current === b.key ||
+          hoveredKeyRef.current === b.key
+        ) {
           return { x: b.x, y: b.y };
         }
         return {
@@ -503,6 +542,18 @@ export function CodeAtlas2DCanvas({
           ctx.strokeStyle = isHovered || isSelected ? '#ffffff' : 'rgba(255,255,255,0.28)';
           ctx.stroke();
 
+          // Subtle dashed anchor halo when user manually dragged/pinned this sphere
+          if (b.pinned) {
+            ctx.save();
+            ctx.setLineDash([4, 4]);
+            ctx.lineWidth = 1.25;
+            ctx.strokeStyle = 'rgba(255,255,255,0.45)';
+            ctx.beginPath();
+            ctx.arc(pos.x, pos.y, r + (node.languageRing.length > 0 ? 11 : 5), 0, Math.PI * 2);
+            ctx.stroke();
+            ctx.restore();
+          }
+
           // Subtle expand/collapse badge (+ / -) in top-right corner of sphere
           if (node.expandable) {
             const bx = pos.x + r * 0.72;
@@ -657,15 +708,20 @@ export function CodeAtlas2DCanvas({
     };
   }, [panelVisible]);
 
-  // Pointer handlers (pan + click distinction + hover)
+  // Pointer handlers (node drag-and-pin + background pan + click distinction + hover)
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     if (e.button !== 0) return;
     e.currentTarget.setPointerCapture(e.pointerId);
+    const hit = hitTest(e.clientX, e.clientY);
     dragRef.current = {
       active: true,
+      mode: hit ? 'node' : 'pan',
+      nodeKey: hit?.key ?? null,
       moved: false,
       startX: e.clientX,
       startY: e.clientY,
+      lastX: e.clientX,
+      lastY: e.clientY,
       camStartX: cameraRef.current.targetX,
       camStartY: cameraRef.current.targetY,
     };
@@ -674,17 +730,30 @@ export function CodeAtlas2DCanvas({
   const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const drag = dragRef.current;
     if (drag.active) {
-      const dx = e.clientX - drag.startX;
-      const dy = e.clientY - drag.startY;
-      if (Math.hypot(dx, dy) > 5) {
+      const totalDx = e.clientX - drag.startX;
+      const totalDy = e.clientY - drag.startY;
+      if (!drag.moved && Math.hypot(totalDx, totalDy) > 5) {
         drag.moved = true;
+        if (drag.mode === 'node' && drag.nodeKey) {
+          draggingNodeKeyRef.current = drag.nodeKey;
+          setIsDraggingNode(true);
+        }
       }
       if (drag.moved) {
         const z = cameraRef.current.zoom;
-        cameraRef.current.targetX = drag.camStartX - dx / z;
-        cameraRef.current.targetY = drag.camStartY - dy / z;
-        cameraRef.current.x = cameraRef.current.targetX;
-        cameraRef.current.y = cameraRef.current.targetY;
+        if (drag.mode === 'node' && drag.nodeKey) {
+          const stepDx = (e.clientX - drag.lastX) / z;
+          const stepDy = (e.clientY - drag.lastY) / z;
+          drag.lastX = e.clientX;
+          drag.lastY = e.clientY;
+          translateSubtree(graphRef.current, bodiesRef.current, drag.nodeKey, stepDx, stepDy, 0);
+          propsRef.current.onPinnedCountChange(countPinnedBodies(bodiesRef.current));
+        } else {
+          cameraRef.current.targetX = drag.camStartX - totalDx / z;
+          cameraRef.current.targetY = drag.camStartY - totalDy / z;
+          cameraRef.current.x = cameraRef.current.targetX;
+          cameraRef.current.y = cameraRef.current.targetY;
+        }
       }
       return;
     }
@@ -706,6 +775,11 @@ export function CodeAtlas2DCanvas({
     const wasMoved = drag.moved;
     drag.active = false;
     drag.moved = false;
+    drag.nodeKey = null;
+    if (draggingNodeKeyRef.current) {
+      draggingNodeKeyRef.current = null;
+      setIsDraggingNode(false);
+    }
     try {
       e.currentTarget.releasePointerCapture(e.pointerId);
     } catch {
@@ -729,7 +803,7 @@ export function CodeAtlas2DCanvas({
   return (
     <div
       ref={containerRef}
-      className="relative h-[540px] w-full overflow-hidden rounded-2xl border border-zinc-800/90 bg-[#08080c] sm:h-[600px]"
+      className="relative h-full w-full overflow-hidden bg-[#08080c]"
     >
       <canvas
         ref={canvasRef}
@@ -738,22 +812,29 @@ export function CodeAtlas2DCanvas({
         onPointerUp={handlePointerUp}
         onPointerLeave={() => {
           dragRef.current.active = false;
+          dragRef.current.nodeKey = null;
+          draggingNodeKeyRef.current = null;
+          setIsDraggingNode(false);
           hoveredKeyRef.current = null;
           setHoveredNode(null);
         }}
         onWheel={handleWheel}
         className={`block h-full w-full touch-none ${
-          hoveredNode ? 'cursor-pointer' : 'cursor-grab active:cursor-grabbing'
+          isDraggingNode
+            ? 'cursor-grabbing'
+            : hoveredNode
+              ? 'cursor-grab'
+              : 'cursor-move active:cursor-grabbing'
         }`}
         aria-label="Mapa flotante 2D de repositorios, carpetas y archivos"
       />
 
       {/* Top-left subtle interaction hint */}
       <div className="pointer-events-none absolute left-3 top-3 z-10 rounded-lg border border-zinc-800/80 bg-zinc-950/75 px-2.5 py-1 text-[10px] text-zinc-400 backdrop-blur-sm">
-        2D · Clic en bola: desplegar/colapsar · Arrastrar: mover · Rueda: zoom
+        2D · Clic en bola: desplegar · Arrastrar bola: mover y fijar · Arrastrar fondo: desplazar · Rueda: zoom
       </div>
 
-      {/* Top-right zoom & fit buttons */}
+      {/* Top-right zoom, frame & real fullscreen buttons */}
       <div className="absolute right-3 top-3 z-10 flex items-center gap-1 rounded-xl border border-zinc-800/90 bg-zinc-950/85 p-1 backdrop-blur-sm">
         <button
           type="button"
@@ -780,11 +861,25 @@ export function CodeAtlas2DCanvas({
         <button
           type="button"
           onClick={fitView}
-          title="Centrar y encuadrar todo"
-          aria-label="Centrar vista 2D"
+          title="Encuadrar todo en el lienzo"
+          aria-label="Encuadrar vista 2D"
           className="rounded-lg p-1.5 text-zinc-300 transition-colors hover:bg-zinc-800 hover:text-white"
         >
-          <Maximize2 className="h-3.5 w-3.5" />
+          <Focus className="h-3.5 w-3.5" />
+        </button>
+        <div className="mx-0.5 h-4 w-px bg-zinc-800" />
+        <button
+          type="button"
+          onClick={onToggleFullscreen}
+          title={isFullscreen ? 'Salir de pantalla completa (Esc)' : 'Pantalla completa'}
+          aria-label={isFullscreen ? 'Salir de pantalla completa' : 'Abrir en pantalla completa'}
+          className={`rounded-lg p-1.5 transition-colors ${
+            isFullscreen
+              ? 'bg-indigo-500/20 text-indigo-300 hover:bg-indigo-500/30'
+              : 'text-zinc-300 hover:bg-zinc-800 hover:text-white'
+          }`}
+        >
+          {isFullscreen ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
         </button>
       </div>
 

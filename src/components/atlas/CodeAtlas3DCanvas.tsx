@@ -1,11 +1,17 @@
-import { AlertTriangle, Maximize2, Minus, Plus } from 'lucide-react';
+import { AlertTriangle, Focus, Maximize2, Minimize2, Minus, Plus } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import type { AtlasRepoModel, AtlasSizeMetric } from '../../types/github';
 import { formatBytes } from '../../utils/codeAtlas';
 import type { AtlasGraphNode, AtlasVisibleGraph, PhysicsBody } from '../../utils/codeAtlasPhysics';
-import { stepAtlasPhysics, syncPhysicsBodies } from '../../utils/codeAtlasPhysics';
+import {
+  countPinnedBodies,
+  stepAtlasPhysics,
+  syncPhysicsBodies,
+  translateSubtree,
+  unpinAllBodies,
+} from '../../utils/codeAtlasPhysics';
 import { formatCompactNumber } from '../../utils/format';
 import { usePanelVisible } from '../ModePanel';
 import { AtlasHoverHud } from './AtlasHoverHud';
@@ -21,6 +27,10 @@ interface CodeAtlas3DCanvasProps {
   autoRotate: boolean;
   focusRequest: { key: string; seq: number } | null;
   fitSignal: number;
+  unpinSignal: number;
+  isFullscreen: boolean;
+  onToggleFullscreen: () => void;
+  onPinnedCountChange: (count: number) => void;
   onNodeClick: (node: AtlasGraphNode) => void;
   onFallbackTo2D: () => void;
 }
@@ -130,6 +140,10 @@ export default function CodeAtlas3DCanvas({
   autoRotate,
   focusRequest,
   fitSignal,
+  unpinSignal,
+  isFullscreen,
+  onToggleFullscreen,
+  onPinnedCountChange,
   onNodeClick,
   onFallbackTo2D,
 }: CodeAtlas3DCanvasProps) {
@@ -164,6 +178,7 @@ export default function CodeAtlas3DCanvas({
   });
 
   const hoveredKeyRef = useRef<string | null>(null);
+  const draggingNodeKeyRef = useRef<string | null>(null);
   const [hoveredNode, setHoveredNode] = useState<AtlasGraphNode | null>(null);
   const [hudRight, setHudRight] = useState(false);
   const [webglError, setWebglError] = useState<string | null>(null);
@@ -176,6 +191,7 @@ export default function CodeAtlas3DCanvas({
     showLabels,
     autoRotate,
     onNodeClick,
+    onPinnedCountChange,
   });
   propsRef.current = {
     metric,
@@ -185,6 +201,7 @@ export default function CodeAtlas3DCanvas({
     showLabels,
     autoRotate,
     onNodeClick,
+    onPinnedCountChange,
   };
 
   // Sync physics & Three.js scene meshes whenever graph changes
@@ -478,16 +495,31 @@ export default function CodeAtlas3DCanvas({
     syncSceneMeshes(graphRef.current);
     fitCamera3D(true);
 
-    // Pointer raycasting for crisp hover & click (distinguishing click from orbit drag)
+    // Pointer raycasting for hover, click, AND 3D node drag-and-pin (plane aligned to camera)
     const raycaster = new THREE.Raycaster();
     const pointerNdc = new THREE.Vector2();
-    let pointerDownPos: { x: number; y: number } | null = null;
+    const dragPlane = new THREE.Plane();
+    const camForward = new THREE.Vector3();
+    const hitPoint = new THREE.Vector3();
+    const prevPoint = new THREE.Vector3();
 
-    const pickNode = (clientX: number, clientY: number): AtlasGraphNode | null => {
+    let dragState: {
+      nodeKey: string;
+      moved: boolean;
+      downX: number;
+      downY: number;
+    } | null = null;
+    let bgDownPos: { x: number; y: number } | null = null;
+
+    const setRayFromClient = (clientX: number, clientY: number) => {
       const bounds = renderer.domElement.getBoundingClientRect();
       pointerNdc.x = ((clientX - bounds.left) / bounds.width) * 2 - 1;
       pointerNdc.y = -((clientY - bounds.top) / bounds.height) * 2 + 1;
       raycaster.setFromCamera(pointerNdc, camera);
+    };
+
+    const pickNode = (clientX: number, clientY: number): AtlasGraphNode | null => {
+      setRayFromClient(clientX, clientY);
       const targets: THREE.Object3D[] = [];
       for (const rec of meshesRef.current.values()) {
         targets.push(rec.primaryMesh);
@@ -498,13 +530,69 @@ export default function CodeAtlas3DCanvas({
       return key ? graphRef.current.nodeByKey.get(key) ?? null : null;
     };
 
-    const onDown = (ev: PointerEvent) => {
+    // Capture phase runs BEFORE OrbitControls' bubble-phase listener so grabbing a sphere disables orbit cleanly
+    const onDownCapture = (ev: PointerEvent) => {
       if (ev.button !== 0) return;
-      pointerDownPos = { x: ev.clientX, y: ev.clientY };
+      const hit = pickNode(ev.clientX, ev.clientY);
+      if (hit) {
+        const rec = meshesRef.current.get(hit.key);
+        if (rec) {
+          camera.getWorldDirection(camForward);
+          dragPlane.setFromNormalAndCoplanarPoint(camForward, rec.group.position);
+          if (raycaster.ray.intersectPlane(dragPlane, prevPoint)) {
+            controls.enabled = false;
+            flyTargetRef.current.active = false;
+            dragState = {
+              nodeKey: hit.key,
+              moved: false,
+              downX: ev.clientX,
+              downY: ev.clientY,
+            };
+            renderer.domElement.style.cursor = 'grabbing';
+            return;
+          }
+        }
+      }
+      controls.enabled = true;
+      bgDownPos = { x: ev.clientX, y: ev.clientY };
     };
 
     const onMove = (ev: PointerEvent) => {
-      if (pointerDownPos && Math.hypot(ev.clientX - pointerDownPos.x, ev.clientY - pointerDownPos.y) > 5) {
+      if (dragState) {
+        const movedDist = Math.hypot(ev.clientX - dragState.downX, ev.clientY - dragState.downY);
+        if (!dragState.moved && movedDist > 5) {
+          dragState.moved = true;
+          draggingNodeKeyRef.current = dragState.nodeKey;
+        }
+        if (dragState.moved) {
+          setRayFromClient(ev.clientX, ev.clientY);
+          if (raycaster.ray.intersectPlane(dragPlane, hitPoint)) {
+            const dx = hitPoint.x - prevPoint.x;
+            const dy = hitPoint.y - prevPoint.y;
+            const dz = hitPoint.z - prevPoint.z;
+            prevPoint.copy(hitPoint);
+            translateSubtree(
+              graphRef.current,
+              bodiesRef.current,
+              dragState.nodeKey,
+              dx,
+              dy,
+              dz
+            );
+            propsRef.current.onPinnedCountChange(countPinnedBodies(bodiesRef.current));
+          }
+        }
+        return;
+      }
+
+      if (bgDownPos && Math.hypot(ev.clientX - bgDownPos.x, ev.clientY - bgDownPos.y) > 5) {
+        return;
+      }
+      if (ev.target !== renderer.domElement) {
+        if (hoveredKeyRef.current !== null) {
+          hoveredKeyRef.current = null;
+          setHoveredNode(null);
+        }
         return;
       }
       const hit = pickNode(ev.clientX, ev.clientY);
@@ -513,34 +601,46 @@ export default function CodeAtlas3DCanvas({
         hoveredKeyRef.current = nextKey;
         setHoveredNode(hit);
       }
-      renderer.domElement.style.cursor = hit ? 'pointer' : 'grab';
+      renderer.domElement.style.cursor = hit ? 'grab' : 'move';
       if (hit) {
         const bounds = renderer.domElement.getBoundingClientRect();
         setHudRight(ev.clientX - bounds.left < bounds.width * 0.48);
       }
     };
 
-    const onUp = (ev: PointerEvent) => {
-      if (!pointerDownPos) return;
-      const moved = Math.hypot(ev.clientX - pointerDownPos.x, ev.clientY - pointerDownPos.y) > 5;
-      pointerDownPos = null;
-      if (!moved) {
-        const hit = pickNode(ev.clientX, ev.clientY);
-        if (hit) {
-          propsRef.current.onNodeClick(hit);
+    const finishDrag = (ev?: PointerEvent) => {
+      if (dragState) {
+        const wasMoved = dragState.moved;
+        const draggedKey = dragState.nodeKey;
+        dragState = null;
+        draggingNodeKeyRef.current = null;
+        controls.enabled = true;
+        renderer.domElement.style.cursor = 'grab';
+        if (!wasMoved && ev) {
+          const hit = graphRef.current.nodeByKey.get(draggedKey) ?? null;
+          if (hit) {
+            propsRef.current.onNodeClick(hit);
+          }
         }
+        return;
+      }
+      bgDownPos = null;
+    };
+
+    const onUpWindow = (ev: PointerEvent) => finishDrag(ev);
+    const onCancelWindow = () => finishDrag();
+
+    const onLeave = () => {
+      if (!dragState) {
+        hoveredKeyRef.current = null;
+        setHoveredNode(null);
       }
     };
 
-    const onLeave = () => {
-      pointerDownPos = null;
-      hoveredKeyRef.current = null;
-      setHoveredNode(null);
-    };
-
-    renderer.domElement.addEventListener('pointerdown', onDown);
-    renderer.domElement.addEventListener('pointermove', onMove);
-    renderer.domElement.addEventListener('pointerup', onUp);
+    renderer.domElement.addEventListener('pointerdown', onDownCapture, { capture: true });
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUpWindow);
+    window.addEventListener('pointercancel', onCancelWindow);
     renderer.domElement.addEventListener('pointerleave', onLeave);
 
     const ro = new ResizeObserver(() => {
@@ -556,9 +656,10 @@ export default function CodeAtlas3DCanvas({
     return () => {
       ro.disconnect();
       controls.removeEventListener('start', stopFly);
-      renderer.domElement.removeEventListener('pointerdown', onDown);
-      renderer.domElement.removeEventListener('pointermove', onMove);
-      renderer.domElement.removeEventListener('pointerup', onUp);
+      renderer.domElement.removeEventListener('pointerdown', onDownCapture, { capture: true });
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUpWindow);
+      window.removeEventListener('pointercancel', onCancelWindow);
       renderer.domElement.removeEventListener('pointerleave', onLeave);
       controls.dispose();
 
@@ -614,11 +715,19 @@ export default function CodeAtlas3DCanvas({
     } else if (hoveredKeyRef.current) {
       setHoveredNode(graph.nodeByKey.get(hoveredKeyRef.current) ?? null);
     }
+    propsRef.current.onPinnedCountChange(countPinnedBodies(bodiesRef.current));
   }, [graph, syncSceneMeshes]);
 
   useEffect(() => {
-    if (fitSignal > 0) fitCamera3D();
+    if (fitSignal > 0) fitCamera3D(false);
   }, [fitSignal, fitCamera3D]);
+
+  useEffect(() => {
+    if (unpinSignal > 0) {
+      unpinAllBodies(bodiesRef.current);
+      propsRef.current.onPinnedCountChange(0);
+    }
+  }, [unpinSignal]);
 
   // Smooth camera fly-to focused node
   useEffect(() => {
@@ -670,7 +779,7 @@ export default function CodeAtlas3DCanvas({
 
       stepAtlasPhysics(currentGraph, bodies, {
         is3D: true,
-        pinnedKey: hoveredKeyRef.current,
+        pinnedKey: draggingNodeKeyRef.current ?? hoveredKeyRef.current,
         reducedMotion,
       });
 
@@ -686,7 +795,12 @@ export default function CodeAtlas3DCanvas({
         }
       }
 
-      controls.autoRotate = activeAutoRotate && !reducedMotion && !hoveredKeyRef.current && !flyTargetRef.current.active;
+      controls.autoRotate =
+        activeAutoRotate &&
+        !reducedMotion &&
+        !hoveredKeyRef.current &&
+        !draggingNodeKeyRef.current &&
+        !flyTargetRef.current.active;
       controls.update();
 
       const hasFilter = Boolean(activeLang || activeSearch.trim());
@@ -703,8 +817,9 @@ export default function CodeAtlas3DCanvas({
         const matches = nodeMatchesFilters(node, activeLang, activeSearch);
         const dimmed = hasFilter && !matches && !isHovered && !isSelected;
 
-        const bobY = reducedMotion || isHovered ? 0 : Math.sin(t * 1.15 + b.phase) * 2.4;
-        const bobX = reducedMotion || isHovered ? 0 : Math.cos(t * 0.8 + b.phase * 1.2) * 1.4;
+        const isStatic = reducedMotion || isHovered || Boolean(b.pinned) || draggingNodeKeyRef.current === node.key;
+        const bobY = isStatic ? 0 : Math.sin(t * 1.15 + b.phase) * 2.4;
+        const bobX = isStatic ? 0 : Math.cos(t * 0.8 + b.phase * 1.2) * 1.4;
         rec.group.position.set(b.x + bobX, b.y + bobY, b.z);
 
         const baseScale =
@@ -953,7 +1068,7 @@ export default function CodeAtlas3DCanvas({
 
   if (webglError) {
     return (
-      <div className="flex h-[540px] flex-col items-center justify-center gap-3 rounded-2xl border border-amber-500/30 bg-[#0d0d13] p-6 text-center sm:h-[600px]">
+      <div className="flex h-full w-full flex-col items-center justify-center gap-3 bg-[#0d0d13] p-6 text-center">
         <AlertTriangle className="h-7 w-7 text-amber-400" />
         <p className="max-w-md text-sm text-zinc-200">{webglError}</p>
         <button
@@ -970,7 +1085,7 @@ export default function CodeAtlas3DCanvas({
   return (
     <div
       ref={containerRef}
-      className="relative h-[540px] w-full overflow-hidden rounded-2xl border border-zinc-800/90 bg-[#08080e] sm:h-[600px]"
+      className="relative h-full w-full overflow-hidden bg-[#08080e]"
       aria-label="Mapa flotante 3D WebGL de repositorios, carpetas y archivos"
     >
       {/* Crisp projected Retina HTML labels layer */}
@@ -978,10 +1093,10 @@ export default function CodeAtlas3DCanvas({
 
       {/* Top-left 3D interaction hint */}
       <div className="pointer-events-none absolute left-3 top-3 z-20 rounded-lg border border-zinc-800/80 bg-zinc-950/75 px-2.5 py-1 text-[10px] text-zinc-400 backdrop-blur-sm">
-        3D WebGL · Clic en bola: desplegar/colapsar · Arrastrar: orbitar 360° · Shift+arrastrar: mover · Rueda: zoom
+        3D WebGL · Clic en bola: desplegar · Arrastrar bola: mover y fijar · Arrastrar fondo: orbitar 360° · Rueda: zoom
       </div>
 
-      {/* Top-right 3D zoom & fit controls */}
+      {/* Top-right 3D zoom, frame & real fullscreen controls */}
       <div className="absolute right-3 top-3 z-20 flex items-center gap-1 rounded-xl border border-zinc-800/90 bg-zinc-950/85 p-1 backdrop-blur-sm">
         <button
           type="button"
@@ -1004,11 +1119,25 @@ export default function CodeAtlas3DCanvas({
         <button
           type="button"
           onClick={() => fitCamera3D(false)}
-          title="Centrar y encuadrar todo"
-          aria-label="Centrar vista 3D"
+          title="Encuadrar todo en el lienzo"
+          aria-label="Encuadrar vista 3D"
           className="rounded-lg p-1.5 text-zinc-300 transition-colors hover:bg-zinc-800 hover:text-white"
         >
-          <Maximize2 className="h-3.5 w-3.5" />
+          <Focus className="h-3.5 w-3.5" />
+        </button>
+        <div className="mx-0.5 h-4 w-px bg-zinc-800" />
+        <button
+          type="button"
+          onClick={onToggleFullscreen}
+          title={isFullscreen ? 'Salir de pantalla completa (Esc)' : 'Pantalla completa'}
+          aria-label={isFullscreen ? 'Salir de pantalla completa' : 'Abrir en pantalla completa'}
+          className={`rounded-lg p-1.5 transition-colors ${
+            isFullscreen
+              ? 'bg-indigo-500/20 text-indigo-300 hover:bg-indigo-500/30'
+              : 'text-zinc-300 hover:bg-zinc-800 hover:text-white'
+          }`}
+        >
+          {isFullscreen ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
         </button>
       </div>
 

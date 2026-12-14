@@ -915,7 +915,13 @@ export default function App() {
 
       <div className="flex flex-1 items-start">
         <div className="flex min-h-[calc(100dvh-68px)] min-w-0 flex-1 flex-col">
-          <main className="rp-frame mx-auto flex-1 py-5 sm:py-7">
+          <main
+            className={
+              mode === 'atlas'
+                ? 'rp-frame-atlas mx-auto flex-1 py-2.5 sm:py-3'
+                : 'rp-frame mx-auto flex-1 py-5 sm:py-7'
+            }
+          >
             <ModePanel active={mode === 'radiography'}>
               <RadiographyView
                 analysis={radiographyAnalysis}

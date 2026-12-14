@@ -8,7 +8,6 @@ import {
   Focus,
   Folder,
   FolderOpen,
-  Layers,
   Loader2,
   Radar,
 } from 'lucide-react';
@@ -20,7 +19,6 @@ import type {
   AtlasSizeMetric,
 } from '../../types/github';
 import {
-  DEPTH_LEVEL_PALETTE,
   ancestors,
   formatBytes,
   formatDirLinesLabel,
@@ -182,13 +180,13 @@ export function AtlasInspectorPanel({
     : null;
 
   return (
-    <div className="space-y-4">
+    <div className="divide-y divide-zinc-800/80">
       {/* Multi-repo comparative breakdown when >= 2 repos are floating together */}
       {repoComparisonRows.rows.length >= 2 && (
-        <section className="rounded-2xl border border-zinc-800/90 bg-[#111114] p-4">
+        <section className="p-3.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <h3 className="text-xs font-semibold uppercase tracking-wider text-zinc-300">
-              Comparativa de tamaño ({repoComparisonRows.rows.length} repos visibles)
+            <h3 className="text-[11px] font-semibold uppercase tracking-wider text-zinc-300">
+              Comparativa ({repoComparisonRows.rows.length} repos)
             </h3>
             <span className="font-mono text-[11px] text-zinc-400">
               Total:{' '}
@@ -203,7 +201,7 @@ export function AtlasInspectorPanel({
             </span>
           </div>
 
-          <div className="mt-3 space-y-2">
+          <div className="mt-2.5 space-y-1.5">
             {repoComparisonRows.rows.map(({ repo, root, val, pending }) => {
               const pct =
                 repoComparisonRows.total > 0 ? (val / repoComparisonRows.total) * 100 : 0;
@@ -214,7 +212,7 @@ export function AtlasInspectorPanel({
                   key={repo.fullName}
                   type="button"
                   onClick={() => onSelectAndFocus(rootKey, repo.fullName, 'dir', '')}
-                  className={`block w-full rounded-xl border p-2.5 text-left transition-colors ${
+                  className={`block w-full rounded-xl border px-2.5 py-2 text-left transition-colors ${
                     isSelected
                       ? 'border-indigo-500/60 bg-indigo-500/10'
                       : 'border-zinc-800/80 bg-zinc-950/60 hover:border-zinc-700'
@@ -229,7 +227,7 @@ export function AtlasInspectorPanel({
                       <strong className="text-indigo-300">{pct.toFixed(1)}%</strong>
                     </span>
                   </div>
-                  <div className="mt-1.5 flex h-1.5 w-full overflow-hidden rounded-full bg-zinc-900">
+                  <div className="mt-1 flex h-1.5 w-full overflow-hidden rounded-full bg-zinc-900">
                     <div
                       className="h-full rounded-full bg-indigo-400 transition-all duration-300"
                       style={{ width: `${Math.max(pct, 1.5)}%` }}
@@ -254,7 +252,7 @@ export function AtlasInspectorPanel({
 
       {/* Detailed Selected Node Inspector */}
       {activeRepo && (activeFile || activeDirAgg) && (
-        <section className="rounded-2xl border border-zinc-800/90 bg-[#111114] p-4">
+        <section className="p-3.5">
           {/* Breadcrumbs */}
           <nav
             aria-label="Ruta en el repositorio"
@@ -631,73 +629,6 @@ export function AtlasInspectorPanel({
           )}
         </section>
       )}
-
-      {/* Dual Visual Legend: Depth Levels (Spheres) + Global Languages (Squares / Cubes) */}
-      <section className="rounded-2xl border border-zinc-800/90 bg-[#111114] p-4">
-        <div className="flex items-center gap-1.5 text-xs font-semibold text-zinc-200">
-          <Layers className="h-3.5 w-3.5 text-indigo-400" />
-          <span>Leyenda visual</span>
-        </div>
-
-        <div className="mt-3 space-y-3">
-          <div>
-            <div className="mb-1.5 text-[10px] font-medium uppercase tracking-wider text-zinc-500">
-              Bolas = Repos y carpetas (color por nivel · anillo exterior = % lenguajes)
-            </div>
-            <div className="flex flex-wrap gap-1.5">
-              {DEPTH_LEVEL_PALETTE.map((lvl) => (
-                <span
-                  key={lvl.depth}
-                  className="inline-flex items-center gap-1.5 rounded-full border border-zinc-800 bg-zinc-950/70 px-2 py-0.5 text-[10px] text-zinc-300"
-                >
-                  <span
-                    className="h-2.5 w-2.5 rounded-full"
-                    style={{ backgroundColor: lvl.color }}
-                  />
-                  {lvl.label}
-                </span>
-              ))}
-            </div>
-          </div>
-
-          {portfolioMerged.stats.length > 0 && (
-            <div>
-              <div className="mb-1.5 text-[10px] font-medium uppercase tracking-wider text-zinc-500">
-                Cuadrados (2D) / Cubos (3D) = Archivos por lenguaje (clic para resaltar)
-              </div>
-              <div className="flex flex-wrap gap-1.5">
-                {portfolioMerged.stats.slice(0, 12).map((lang) => {
-                  const isActive = languageFilter === lang.language;
-                  return (
-                    <button
-                      key={`global-lang-${lang.language}`}
-                      type="button"
-                      onClick={() =>
-                        onSelectLanguageFilter(isActive ? null : lang.language)
-                      }
-                      style={{
-                        borderColor: isActive ? lang.color : undefined,
-                      }}
-                      className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 text-[10px] transition-colors ${
-                        isActive
-                          ? 'bg-zinc-800 text-white'
-                          : 'border-zinc-800 bg-zinc-950/70 text-zinc-300 hover:border-zinc-700'
-                      }`}
-                    >
-                      <span
-                        className="h-2.5 w-2.5 rounded-[2px]"
-                        style={{ backgroundColor: lang.color }}
-                      />
-                      <span>{lang.language}</span>
-                      <span className="font-mono text-zinc-400">{lang.percentage.toFixed(1)}%</span>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          )}
-        </div>
-      </section>
     </div>
   );
 }
