@@ -1,9 +1,8 @@
 import { CheckCircle2, Eye, EyeOff, KeyRound, ShieldCheck, Trash2, X } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import type { RateLimitState } from '../types/github';
 
 interface TokenModalProps {
-  isOpen: boolean;
   initialToken: string;
   rateLimit: RateLimitState;
   onClose: () => void;
@@ -11,7 +10,6 @@ interface TokenModalProps {
 }
 
 export function TokenModal({
-  isOpen,
   initialToken,
   rateLimit,
   onClose,
@@ -19,15 +17,15 @@ export function TokenModal({
 }: TokenModalProps) {
   const [value, setValue] = useState(initialToken);
   const [showToken, setShowToken] = useState(false);
+  const dialog = useRef<HTMLDialogElement>(null);
 
-  useEffect(() => {
-    if (isOpen) {
-      setValue(initialToken);
-      setShowToken(false);
-    }
-  }, [isOpen, initialToken]);
-
-  if (!isOpen) return null;
+  useLayoutEffect(() => {
+    const modal = dialog.current;
+    if (!modal) return;
+    // Stack over the mobile guide and restore focus to the launcher on close.
+    modal.showModal();
+    return () => modal.close();
+  }, []);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -42,24 +40,25 @@ export function TokenModal({
   };
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
-      role="dialog"
+    <dialog
+      ref={dialog}
+      className="m-auto max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-md rounded-2xl border border-zinc-800 bg-[#111114] text-inherit shadow-2xl backdrop:bg-black/70 backdrop:backdrop-blur-sm"
       aria-modal="true"
       aria-labelledby="token-modal-title"
+      onCancel={event => { event.preventDefault(); onClose(); }}
     >
-      <div className="w-full max-w-md rounded-2xl border border-zinc-800 bg-[#111114] p-6 shadow-2xl">
+      <div className="p-4 sm:p-6">
         <div className="flex items-start justify-between gap-4">
           <div className="flex items-center gap-2.5">
-            <div className="flex h-9 w-9 items-center justify-center rounded-xl border border-indigo-500/30 bg-indigo-500/10 text-indigo-400">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-indigo-500/30 bg-indigo-500/10 text-indigo-400">
               <KeyRound className="h-4 w-4" />
             </div>
             <div>
               <h2 id="token-modal-title" className="text-base font-semibold text-zinc-100">
-                GitHub Token (Opcional)
+                GitHub Token
               </h2>
               <p className="text-xs text-zinc-400">
-                Aumenta de 60 a 5.000 req/h y 30 búsquedas/min
+                Opcional · Amplía tu cuota de consultas
               </p>
             </div>
           </div>
@@ -79,7 +78,7 @@ export function TokenModal({
               htmlFor="github-pat-input"
               className="mb-1.5 block text-xs font-medium text-zinc-300"
             >
-              Personal Access Token (solo lectura pública)
+              Personal Access Token
             </label>
             <div className="relative">
               <input
@@ -106,17 +105,10 @@ export function TokenModal({
           <div className="rounded-xl border border-zinc-800/80 bg-zinc-900/50 p-3 text-xs leading-relaxed text-zinc-400">
             <div className="flex items-start gap-2">
               <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-emerald-400" />
-              <div className="space-y-1">
-                <p className="text-zinc-300">
-                  Guardado únicamente en tu navegador (<code className="text-zinc-200">localStorage</code>).
-                </p>
-                <p>
-                  <strong className="text-zinc-200">Recomendado:</strong> crea un{' '}
-                  <span className="text-zinc-200">Classic Token sin marcar ninguna casilla</span>{' '}
-                  (funciona en todos los repos públicos sin errores 422), o un Fine-grained PAT con{' '}
-                  <span className="text-zinc-200">Public Repositories (read-only)</span>.
-                </p>
-              </div>
+              <p>
+                Usa un token de <strong className="text-zinc-200">solo lectura para repos públicos</strong>.
+                Se guarda en este navegador y se envía a GitHub al hacer consultas.
+              </p>
             </div>
           </div>
 
@@ -135,7 +127,7 @@ export function TokenModal({
             </div>
           </div>
 
-          <div className="flex items-center justify-between gap-2 pt-1">
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
             {initialToken ? (
               <button
                 type="button"
@@ -152,7 +144,7 @@ export function TokenModal({
                 rel="noreferrer"
                 className="text-xs text-indigo-400 hover:text-indigo-300 hover:underline"
               >
-                Crear Classic Token (sin scopes) →
+                Crear token clásico sin permisos extra →
               </a>
             )}
 
@@ -175,6 +167,6 @@ export function TokenModal({
           </div>
         </form>
       </div>
-    </div>
+    </dialog>
   );
 }

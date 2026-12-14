@@ -1,480 +1,379 @@
 import {
-  Activity,
-  BarChart3,
-  BookOpen,
-  Bot,
-  CheckCircle2,
-  KeyRound,
-  Radar,
-  SlidersHorizontal,
-  Sparkles,
-  X,
-  Zap,
+  ArrowLeft, ArrowRight, BookOpen, ChevronDown, ChevronRight, CirclePlay,
+  Gauge, GitPullRequest, History, KeyRound, Trash2, X,
 } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { sections } from '../data/sections';
+import type { AppMode } from '../types/github';
+import { PILLAR_WEIGHTS } from '../utils/healthScore';
 
 interface GuideSidebarProps {
-  isOpen: boolean;
+  mode: AppMode;
+  onNavigate: (mode: AppMode) => void;
   onClearHistory: () => boolean;
   hasToken: boolean;
   onClose: () => void;
   onOpenTokenModal: () => void;
 }
 
-type GuideTab = 'start' | 'metrics' | 'charts';
+const help = [
+  ['events', '¿Por qué bajaron los PRs?', GitPullRequest],
+  ['score', '¿Cómo se calcula la nota?', Gauge],
+  ['history', 'Historial de cambios', History],
+  ['token', 'Token y cuota de GitHub', KeyRound],
+] as const;
 
-const PILLARS = [
-  {
-    name: 'Absorción (30d)',
-    weight: '35%',
-    desc: '¿Cierran al mismo ritmo que entran tickets nuevos cada mes? ≥100% reduce la cola acumulada.',
-    good: '≥ 70%',
-    bad: '< 40%',
-  },
-  {
-    name: 'Carga de PRs',
-    weight: '25%',
-    desc: 'Volumen de código pendiente de revisar frente al tamaño del repo.',
-    good: '≤ 17/1k★',
-    bad: '> 60/1k★',
-  },
-  {
-    name: 'Carga de Issues',
-    weight: '15%',
-    desc: 'Bugs y peticiones abiertas reales (separados de los PRs).',
-    good: '≤ 34/1k★',
-    bad: '> 120/1k★',
-  },
-  {
-    name: 'Equilibrio PR / Issue',
-    weight: '15%',
-    desc: 'Proporción entre PRs e issues abiertos. ≤0.5x es óptimo (100/100); >1.2x con >50 PRs activa alerta de revisión/CI.',
-    good: '≤ 0.93x',
-    bad: '> 1.2x*',
-  },
-  {
-    name: 'Frescura de cola',
-    weight: '10%',
-    desc: 'Qué parte de la cola sigue viva. Baja cuantos más tickets lleven +60 días abandonados sin actividad.',
-    good: '≤ 30% +60d',
-    bad: '> 60% +60d',
-  },
-];
+type Topic = AppMode | typeof help[number][0];
+type ModeGuide = {
+  summary: string;
+  steps: ReactNode[];
+  details: [string, ReactNode][];
+  demo: string;
+};
 
-const DIAGNOSES = [
-  {
-    label: 'Saludable y ágil',
-    hint: 'Nota ≥ 70 · Colas bajo control y sin alertas estructurales',
-    style: 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300',
+const guides: Record<AppMode, ModeGuide> = {
+  radiography: {
+    summary: 'Revisa la salud de un repo e investiga caídas de PRs.',
+    steps: [
+      <>Pega la URL del repo o escribe <code>usuario/repo</code> y pulsa <strong>Analizar</strong>.</>,
+      <>En <strong>Resumen</strong>, busca el freno principal. En <strong>Pilares</strong>, mira cuánto pesa en la nota.</>,
+      <>Abre el <strong>Simulador</strong> para probar cambios sin alterar el informe real.</>,
+    ],
+    details: [
+      ['¿Dónde veo los cierres de PRs?', <>En <strong>Evolución → Eventos de PRs</strong>. Elige un día para separar los PRs integrados de los cerrados sin merge. Con token, pulsa <strong>Investigar</strong> para ver quién los cerró.</>],
+      ['¿Qué gráfica elijo?', <><strong>Salud</strong> muestra la nota y sus pilares. <strong>Métricas brutas</strong> muestra la cola abierta. <strong>Flujo por tramo</strong> compara entradas y cierres de PRs e issues.</>],
+      ['¿Por qué hay una línea plana?', <>Un pilar puede mantenerse en 100. Por ejemplo, la frescura está al máximo mientras ningún PR o issue abierto lleve 60 días sin actividad. La zona ámbar indica que faltan datos.</>],
+      ['¿Cómo pruebo una mejora?', <>Si aparece <strong>Simular mejora</strong> en el resumen, púlsalo para probar la propuesta. En el simulador, <strong>Restablecer valores reales</strong> deshace los ajustes.</>],
+    ],
+    demo: 'Probar modo demo',
   },
-  {
-    label: 'Estable / Sin actividad reciente',
-    hint: '0 abiertos y 0 entradas/salidas en 30d · Cola limpia',
-    style: 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300',
+  profile: {
+    summary: 'Mira qué repos reciben más atención y quién contribuye.',
+    steps: [
+      <>Escribe un usuario u organización y pulsa <strong>Cargar repos</strong>.</>,
+      <>Marca al menos dos proyectos y pulsa <strong>Analizar seleccionados</strong> para ver el Radar.</>,
+      <>Pulsa <strong>Aislar</strong> para centrarte en un repo o abre su radiografía con <strong>↗</strong>.</>,
+    ],
+    details: [
+      ['¿Cómo leo el Radar?', <>La atención se estima con los cierres de los últimos 30 días. En la matriz, más a la derecha significa más cierres y más arriba, mejor salud. Una burbuja grande indica más PRs e issues abiertos.</>],
+      ['¿Quién trabaja en varios repos?', <>En <strong>Desarrolladores compartidos</strong>, elige un periodo y activa <strong>Solo compartidos</strong>. Verás quién contribuyó a dos o más repos visibles.</>],
+      ['¿Cómo cambia el reparto?', <>Abre <strong>Flujo en el tiempo</strong> para ver seis semanas. Al ocultar un repo se recalcula el reparto entre los que siguen visibles.</>],
+    ],
+    demo: 'Probar perfil demo (storytold)',
   },
-  {
-    label: 'Activo pero congestionado',
-    hint: 'Nota 40–69 · Entra algo más de lo que sale',
-    style: 'border-amber-500/30 bg-amber-500/10 text-amber-300',
+  comparator: {
+    summary: 'Compara varios proyectos y guarda tus listas.',
+    steps: [
+      <>Pulsa <strong>Añadir</strong> para usar un repo o <strong>Escanear</strong> para cargar varios de una cuenta.</>,
+      <>Elige una métrica. Pulsa una barra para abrir la radiografía de ese proyecto.</>,
+      <>Con <strong>Cara a cara</strong> puedes elegir dos repos. <strong>Ver todos</strong> recupera el conjunto.</>,
+    ],
+    details: [
+      ['¿Qué proyecto ha mejorado?', <>Ordena la tabla por <strong>Evolución</strong>. Un guion indica que falta una medición comparable. Abre <strong>Columnas adicionales</strong> para ver más métricas.</>],
+      ['¿Cómo guardo la selección?', <>Pulsa <strong>Guardar lista actual</strong> y dale un nombre. La lista se guarda en este navegador.</>],
+      ['¿Qué es la presión ponderada?', <>Cada PR abierto cuenta el doble que un issue. La cifra se expresa por cada 1.000 estrellas, con una base mínima de 100.</>],
+    ],
+    demo: 'Cargar org demo (storytold)',
   },
-  {
-    label: 'Cuello de botella en revisión / CI',
-    hint: 'Alerta prioritaria: Ratio > 1.2x y > 50 PRs (prevalece sobre la nota)',
-    style: 'border-rose-500/30 bg-rose-500/10 text-rose-300',
+  bot: {
+    summary: 'Sigue la actividad del bot y la cola del equipo.',
+    steps: [
+      <>Escribe el nombre del bot, la app o el usuario. Puedes limitar la búsqueda a un repo o una organización.</>,
+      <>Elige las fechas y pulsa <strong>Monitorizar</strong>. En una organización puedes seleccionar hasta 12 repos.</>,
+      <>Abre <strong>Registro de trabajo</strong> para ver sus acciones y los enlaces a GitHub.</>,
+    ],
+    details: [
+      ['¿Está bajando la cola del equipo?', <>Con token, abre <strong>Saneamiento del Backlog → Backlog acumulado</strong>. Elige <strong>PRs reales</strong> o <strong>Issues</strong>. Incluye el trabajo de todo el equipo y excluye los lotes que hayas configurado.</>],
+      ['¿En qué repos trabaja el bot?', <>El <strong>Mapa animado de ruta</strong> muestra sus saltos entre repos. En <strong>Actividad en el tiempo</strong> puedes agrupar las acciones por tipo o proyecto.</>],
+      ['¿Qué provocó una caída de PRs?', <>Para investigar un día concreto de un repo, ve a <strong>Radiografía → Evolución → Eventos de PRs</strong>. Allí puedes distinguir merges, cierres y lotes.</>],
+    ],
+    demo: 'Probar Demo AutoCraft',
   },
-  {
-    label: 'Estancado / Deuda acumulada',
-    hint: 'Alerta prioritaria: +60d > 60% y absorción < 40% (prevalece sobre la nota)',
-    style: 'border-rose-500/30 bg-rose-500/10 text-rose-300',
-  },
-  {
-    label: 'Saturado',
-    hint: 'Nota < 40 · Alta presión frente a la capacidad de cierre',
-    style: 'border-rose-500/30 bg-rose-500/10 text-rose-300',
-  },
-];
+};
 
-export function GuideSidebar({
-  isOpen,
-  onClearHistory,
-  hasToken,
-  onClose,
-  onOpenTokenModal,
-}: GuideSidebarProps) {
-  const [tab, setTab] = useState<GuideTab>('start');
+function Steps({ items }: { items: ReactNode[] }) {
+  return (
+    <ol className="rp-guide-steps">
+      {items.map((step, index) => <li key={index}>{step}</li>)}
+    </ol>
+  );
+}
 
-  const [clearStatus, setClearStatus] = useState('');
-  const closeRef = useRef<HTMLButtonElement>(null);
-  useEffect(() => {
-    if (!isOpen) return;
-    const source = document.activeElement;
-    closeRef.current?.focus();
-    const escape = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && !document.querySelector('[aria-modal=true]')) onClose();
-    };
-    document.addEventListener('keydown', escape);
-    return () => {
-      document.removeEventListener('keydown', escape);
-      if (source instanceof HTMLElement) source.focus({ preventScroll: true });
-      setClearStatus('');
-    };
-  }, [isOpen, onClose]);
+function More({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <details className="rp-guide-more" onToggle={event => {
+      const item = event.currentTarget;
+      if (item.open) item.scrollIntoView({ block: 'nearest' });
+    }}>
+      <summary>{title}<ChevronDown size={16} aria-hidden /></summary>
+      <div>{children}</div>
+    </details>
+  );
+}
 
-  if (!isOpen) return null;
+function ModeArticle({ topic }: { topic: AppMode }) {
+  const guide = guides[topic];
+  return (
+    <>
+      <Steps items={guide.steps} />
+      <p className="rp-guide-example">
+        <CirclePlay size={17} aria-hidden />
+        <span>Para practicar sin conexión, pulsa <strong>{guide.demo}</strong>. Los datos son simulados.</span>
+      </p>
+      <h4 className="rp-guide-label">Más detalles</h4>
+      {guide.details.map(([title, answer]) => <More key={title} title={title}>{answer}</More>)}
+    </>
+  );
+}
+
+function EventsArticle() {
+  return (
+    <>
+      <p className="rp-guide-path">Radiografía → Evolución → Eventos de PRs</p>
+      <Steps items={[
+        <>Analiza un repo y elige un día en la gráfica. La línea azul estima cuántos PRs quedaron abiertos.</>,
+        <>Compara las entradas con los cierres. Cada PR integrado cuenta como un cierre.</>,
+        <>Activa <strong>Excluir lotes de integración</strong> y comprueba si cambia el balance.</>,
+      ]} />
+      <div className="rp-guide-balance">
+        <h4>Ejemplo de un día</h4>
+        <div><span>PRs nuevos</span><strong className="text-violet-300">+8</strong></div>
+        <div><span>Con merge</span><strong className="text-emerald-300">−10</strong></div>
+        <div><span>Sin merge</span><strong className="text-amber-300">−4</strong></div>
+        <div><strong>Cambio en la cola</strong><strong>−6 PRs</strong></div>
+      </div>
+      <More title="¿Qué marcan los puntos blancos?">
+        Señalan días con cambios fuertes en entradas o cierres. Los días se calculan en UTC. Hoy todavía puede faltar actividad.
+      </More>
+      <More title="¿Quién cerró los PRs?">
+        Con token, pulsa <strong>Investigar</strong> para ver hasta 1.000 cierres del día. El autor y quien cierra pueden ser distintos. Si coinciden muchos cierres con un lote, comprueba los PRs citados en su descripción.
+      </More>
+    </>
+  );
+}
+
+const pillars = [
+  ['absorcion', 'Absorción', 'Cierres frente a entradas en 30 días.'],
+  ['prs', 'Carga de PRs', 'PRs abiertos por cada 1.000 estrellas.'],
+  ['issues', 'Carga de issues', 'Issues abiertos por cada 1.000 estrellas.'],
+  ['equilibrio', 'Equilibrio', 'Proporción entre PRs e issues abiertos.'],
+  ['frescura', 'Frescura', 'Parte de la cola con actividad en 60 días.'],
+] as const;
+
+function ScoreArticle() {
+  return (
+    <>
+      <p>La nota combina cinco pilares. En <strong>Radiografía → Pilares → Ver fórmulas</strong> puedes consultar el cálculo.</p>
+      <div className="rp-guide-scale">
+        <span className="text-rose-300"><b>0–39</b>Saturado</span>
+        <span className="text-amber-300"><b>40–69</b>Congestionado</span>
+        <span className="text-emerald-300"><b>70–100</b>Saludable</span>
+      </div>
+      <dl className="rp-guide-pillars">
+        {pillars.map(([key, title, description]) => (
+          <div key={key}>
+            <dt><strong>{title}</strong><span>{Math.round(PILLAR_WEIGHTS[key] * 100)} %</span></dt>
+            <dd>{description}</dd>
+          </div>
+        ))}
+      </dl>
+      <More title="¿Por qué hay una alerta con buena nota?">
+        <p>El diagnóstico da prioridad a dos señales.</p>
+        <p><strong>Revisión atascada.</strong> Hay más de 50 PRs y más de 1,2 PRs por issue.</p>
+        <p><strong>Deuda acumulada.</strong> Más del 60 % de la cola lleva 60 días sin actividad y la absorción es inferior al 40 %.</p>
+      </More>
+      <More title="¿Qué significa un 100 % de absorción?">
+        Si hubo entradas, el equipo cerró tantos PRs e issues como recibió. Por encima del 100 % reduce la cola. Si tampoco hay nada abierto ni actividad en 30 días, verás <strong>Estable / Sin actividad reciente</strong>.
+      </More>
+      <More title="¿Qué es el Bus Factor?">
+        Indica cuánto trabajo concentran pocos autores. Con al menos cinco commits en la muestra, hay un aviso si los dos primeros autores superan el 70 %.
+      </More>
+    </>
+  );
+}
+
+function HistoryArticle({ onClearHistory }: Pick<GuideSidebarProps, 'onClearHistory'>) {
+  const [status, setStatus] = useState('');
+  function clear() {
+    if (window.confirm('¿Borrar todas las mediciones de cambios de este navegador?')) {
+      setStatus(onClearHistory() ? 'Historial borrado.' : 'No se pudo borrar el historial.');
+    }
+  }
 
   return (
     <>
-      {/* Mobile backdrop (desktop stays docked and unblocked) */}
-      <div
-        onClick={onClose}
-        className="fixed inset-0 z-40 bg-black/50 backdrop-blur-[1px] lg:hidden"
-        aria-hidden="true"
-      />
-
-      <aside
-        aria-label="Guía rápida de RepoPulse"
-        className="fixed bottom-0 right-0 top-0 z-50 flex w-[90vw] max-w-[350px] flex-col border-l border-zinc-800/90 bg-[#0d0d10]/95 backdrop-blur-md lg:sticky lg:top-[var(--nav-height)] lg:z-30 lg:h-[calc(100vh-var(--nav-height))] lg:w-[330px] lg:max-w-none lg:shrink-0 xl:w-[356px]"
-      >
-        {/* Header */}
-        <div className="flex items-center justify-between border-b border-zinc-800/80 px-4 py-3">
-          <div className="flex items-center gap-2">
-            <BookOpen className="h-4 w-4 text-indigo-400" />
-            <h2 className="text-xs font-semibold uppercase tracking-wider text-zinc-200">
-              Guía rápida
-            </h2>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            ref={closeRef}
-            aria-label="Cerrar guía"
-            className="rounded-lg p-1 text-zinc-400 transition-colors hover:bg-zinc-800 hover:text-zinc-100"
-          >
-            <X className="h-4 w-4" />
-          </button>
-        </div>
-
-        {/* Clean 3-tab Switcher */}
-        <div className="border-b border-zinc-800/80 px-3 py-2.5">
-          <div className="grid grid-cols-3 gap-1 rounded-xl border border-zinc-800/80 bg-zinc-950/80 p-1 text-[11px] font-medium">
-            <button
-              type="button"
-              onClick={() => setTab('start')}
-              className={`rounded-lg py-1.5 transition-colors ${
-                tab === 'start'
-                  ? 'bg-zinc-800 text-zinc-100 shadow-sm'
-                  : 'text-zinc-400 hover:text-zinc-200'
-              }`}
-            >
-              Usar
-            </button>
-            <button
-              type="button"
-              onClick={() => setTab('metrics')}
-              className={`rounded-lg py-1.5 transition-colors ${
-                tab === 'metrics'
-                  ? 'bg-zinc-800 text-zinc-100 shadow-sm'
-                  : 'text-zinc-400 hover:text-zinc-200'
-              }`}
-            >
-              Métricas
-            </button>
-            <button
-              type="button"
-              onClick={() => setTab('charts')}
-              className={`rounded-lg py-1.5 transition-colors ${
-                tab === 'charts'
-                  ? 'bg-zinc-800 text-zinc-100 shadow-sm'
-                  : 'text-zinc-400 hover:text-zinc-200'
-              }`}
-            >
-              Gráfica y API
-            </button>
-          </div>
-        </div>
-
-        {/* Tab Body */}
-        <div className="flex-1 overflow-y-auto px-4 py-4 text-xs leading-relaxed text-zinc-300">
-          {tab === 'start' && (
-            <div className="mb-3 rounded-xl bg-indigo-500/10 p-3.5">
-              <strong className="text-indigo-200">¿Qué ha cambiado?</strong>
-              <p className="my-2">Este navegador guarda las dos últimas mediciones completas de cada repositorio y consulta del bot. Los ejemplos son simulados. Borrar el historial conserva las listas, el token y la caché.</p>
-              <button type="button" className="rp-control" onClick={() => {
-                if (window.confirm('¿Borrar todas las mediciones de cambios de este navegador?')) {
-                  setClearStatus(onClearHistory() ? 'Historial borrado.' : 'No se pudo borrar el historial.');
-                }
-              }}>Borrar historial de cambios</button>
-              <p role="status">{clearStatus}</p>
-            </div>
-          )}
-          {tab === 'start' && (
-            <div className="space-y-3.5">
-              <div className="rounded-xl border border-zinc-800/80 bg-zinc-950/60 p-3.5">
-                <div className="flex items-center gap-2 font-semibold text-zinc-100">
-                  <span className="flex h-5 w-5 items-center justify-center rounded-md bg-indigo-500/20 font-mono text-[11px] text-indigo-300">
-                    1
-                  </span>
-                  <Radar className="h-3.5 w-3.5 text-indigo-400" />
-                  <span>Analiza cualquier repo</span>
-                </div>
-                <p className="mt-2 text-[11px] text-zinc-400">
-                  Pega una URL de GitHub o escribe{' '}
-                  <code className="text-zinc-200">owner/repo</code>. Los últimos que mires
-                  quedan en <strong className="text-zinc-200">Recientes</strong> y en la URL.
-                </p>
-                <p className="mt-1.5 text-[11px] text-zinc-500">
-                  <Sparkles className="mr-1 inline h-3 w-3 text-indigo-400" />
-                  Los ejemplos marcados como <strong className="text-zinc-300">Demo</strong> usan datos ficticios.
-                </p>
-              </div>
-
-              <div className="rounded-xl border border-zinc-800/80 bg-zinc-950/60 p-3.5">
-                <div className="flex items-center gap-2 font-semibold text-zinc-100">
-                  <span className="flex h-5 w-5 items-center justify-center rounded-md bg-emerald-500/20 font-mono text-[11px] text-emerald-300">
-                    2
-                  </span>
-                  <SlidersHorizontal className="h-3.5 w-3.5 text-emerald-400" />
-                  <span>Detecta el freno y simula</span>
-                </div>
-                <p className="mt-2 text-[11px] text-zinc-400">
-                  Consulta el freno principal y la mayor fortaleza del repo. Pulsa{' '}
-                  <strong className="text-indigo-300">Simular mejora</strong> para
-                  ver cuántos puntos subiría el repo.
-                </p>
-              </div>
-
-              <div className="rounded-xl border border-zinc-800/80 bg-zinc-950/60 p-3.5">
-                <div className="flex items-center gap-2 font-semibold text-zinc-100">
-                  <span className="flex h-5 w-5 items-center justify-center rounded-md bg-sky-500/20 font-mono text-[11px] text-sky-300">
-                    3
-                  </span>
-                  <BarChart3 className="h-3.5 w-3.5 text-sky-400" />
-                  <span>Explora perfiles y compara</span>
-                </div>
-                <p className="mt-2 text-[11px] text-zinc-400">
-                  En <strong className="text-zinc-200">Usuario / Org</strong> eliges qué repos
-                  analizar juntos. Abre una radiografía y vuelve al Radar sin perder los filtros. En{' '}
-                  <strong className="text-zinc-200">Comparador</strong> puedes ordenar por evolución, comparar dos proyectos cara a cara y guardar listas.
-                </p>
-              </div>
-
-              <div className="rounded-xl border border-zinc-800/80 bg-zinc-950/60 p-3.5">
-                <div className="flex items-center gap-2 font-semibold text-zinc-100">
-                  <span className="flex h-5 w-5 items-center justify-center rounded-md bg-purple-500/20 font-mono text-[11px] text-purple-300">
-                    4
-                  </span>
-                  <Bot className="h-3.5 w-3.5 text-purple-400" />
-                  <span>Monitoriza bots y agentes</span>
-                </div>
-                <p className="mt-2 text-[11px] text-zinc-400">
-                  En <strong className="text-zinc-200">Monitor Bot</strong> rastreas bots como{' '}
-                  <code className="text-zinc-200">autocraft-bot[bot]</code> en cualquier rango
-                  personalizado, eligiendo exactamente qué repos de la org analizar (o en automático):
-                  evalúa el <strong className="text-emerald-300">Saneamiento del Backlog</strong>{' '}
-                  (excluyendo lotes temporales como <code className="text-zinc-200">Integration batch</code>),
-                  su ruta animada entre repos, PRs reales e issues solucionados.
-                </p>
-              </div>
-            </div>
-          )}
-
-          {tab === 'metrics' && (
-            <div className="space-y-4">
-              {/* Traffic light */}
-              <div className="flex items-center justify-between rounded-xl border border-zinc-800/80 bg-zinc-950/60 px-3 py-2 text-[11px]">
-                <span className="font-medium text-zinc-400">Nota 0–100:</span>
-                <div className="flex items-center gap-2 font-mono">
-                  <span className="text-emerald-400">≥70 bien</span>
-                  <span className="text-amber-400">40–69 ojo</span>
-                  <span className="text-rose-400">&lt;40 mal</span>
-                </div>
-              </div>
-
-              {/* 5 Pillars with plain-Spanish meaning */}
-              <div>
-                <div className="mb-1.5 flex items-center gap-1.5 text-[11px] font-semibold text-zinc-200">
-                  <Activity className="h-3.5 w-3.5 text-emerald-400" />
-                  Los 5 pilares (qué significa cada uno)
-                </div>
-                <div className="divide-y divide-zinc-800/70 overflow-hidden rounded-xl border border-zinc-800/80 bg-zinc-950/60">
-                  {PILLARS.map((p) => (
-                    <div key={p.name} className="px-3 py-2.5">
-                      <div className="flex items-center justify-between gap-2 text-[11px]">
-                        <span className="font-medium text-zinc-100">
-                          {p.name}{' '}
-                          <span className="font-mono text-[10px] text-zinc-500">
-                            {p.weight}
-                          </span>
-                        </span>
-                        <span className="shrink-0 font-mono text-[10px]">
-                          <span className="text-emerald-300">{p.good}</span>
-                          <span className="mx-1 text-zinc-600">·</span>
-                          <span className="text-rose-300">{p.bad}</span>
-                        </span>
-                      </div>
-                      <p className="mt-0.5 text-[11px] leading-snug text-zinc-400">
-                        {p.desc}
-                      </p>
-                    </div>
-                  ))}
-                </div>
-                <p className="mt-1.5 text-[10px] text-zinc-500">
-                  Base mínima de <code className="text-zinc-300">100★</code> en repos pequeños.
-                  Pulsa <strong className="text-zinc-300">Ver fórmulas</strong> en la app para
-                  ver el cálculo exacto.
-                </p>
-              </div>
-
-              {/* Diagnoses compact */}
-              <div className="space-y-1.5">
-                <div className="text-[11px] font-semibold text-zinc-200">Diagnósticos</div>
-                {DIAGNOSES.map((d) => (
-                  <div
-                    key={d.label}
-                    className="rounded-lg border border-zinc-800/70 bg-zinc-950/40 px-2.5 py-2"
-                  >
-                    <span
-                      className={`inline-block rounded-full border px-2 py-0.5 text-[10px] font-semibold ${d.style}`}
-                    >
-                      {d.label}
-                    </span>
-                    <p className="mt-1 text-[11px] text-zinc-400">{d.hint}</p>
-                  </div>
-                ))}
-              </div>
-
-              {/* Quick glossary */}
-              <div className="space-y-1.5 rounded-xl border border-zinc-800/70 bg-zinc-950/50 p-3 text-[11px] text-zinc-400">
-                <div className="font-semibold text-zinc-200">Glosario rápido</div>
-                <div>
-                  <strong className="text-zinc-200">Entradas / Salidas:</strong> creados vs.
-                  todos los cerrados (Salidas <strong className="text-zinc-300">incluye</strong>{' '}
-                  PRs mergeados y rechazados).
-                </div>
-                <div>
-                  <strong className="text-zinc-200">PRs mergeados:</strong> solo los PRs
-                  aceptados e integrados dentro de Salidas.
-                </div>
-                <div>
-                  <strong className="text-zinc-200">Presión pond.:</strong> PRs pesan ×2 (el
-                  código sin revisar acumula conflictos).
-                </div>
-                <div>
-                  <strong className="text-zinc-200">Bus Factor:</strong> &gt;70% en top 2
-                  autores = alta dependencia de 1–2 personas.
-                </div>
-              </div>
-            </div>
-          )}
-
-          {tab === 'charts' && (
-            <div className="space-y-4">
-              {/* Token & GraphQL status */}
-              <div
-                className={`rounded-xl border p-3.5 ${
-                  hasToken
-                    ? 'border-emerald-500/30 bg-emerald-500/[0.06]'
-                    : 'border-indigo-500/30 bg-indigo-500/[0.06]'
-                }`}
-              >
-                <div className="flex items-center gap-1.5 text-xs font-semibold text-zinc-100">
-                  {hasToken ? (
-                    <>
-                      <CheckCircle2 className="h-4 w-4 text-emerald-400" />
-                      <span>Token activo · GraphQL 100%</span>
-                    </>
-                  ) : (
-                    <>
-                      <Zap className="h-4 w-4 text-indigo-400" />
-                      <span>Desbloquea historial completo</span>
-                    </>
-                  )}
-                </div>
-                <p className="mt-1.5 text-[11px] text-zinc-400">
-                  {hasToken ? (
-                    <>
-                      Tienes <strong className="text-zinc-200">5.000 pts/h</strong> en{' '}
-                      <strong className="text-emerald-300">GraphQL</strong> (y 30 req/min en
-                      Search REST): cobertura total del mes y desde creación (~2 pts por gráfica,
-                      caché 15m).
-                    </>
-                  ) : (
-                    <>
-                      Sin token solo hay <strong className="text-zinc-200">60 req/h</strong> (10
-                      req/min en Search REST) y muestra reciente. Añade un{' '}
-                      <strong className="text-zinc-200">Classic Token sin scopes</strong> para
-                      activar GraphQL (100% cobertura incluso en repos de 10.000+ tickets/mes).
-                    </>
-                  )}
-                </p>
-                <button
-                  type="button"
-                  onClick={onOpenTokenModal}
-                  className="mt-2.5 inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-zinc-700/80 bg-zinc-900 px-2.5 py-1.5 text-[11px] font-medium text-zinc-200 transition-colors hover:border-indigo-500/40 hover:text-indigo-200"
-                >
-                  <KeyRound className="h-3.5 w-3.5 text-indigo-400" />
-                  {hasToken ? 'Gestionar GitHub Token' : 'Configurar GitHub Token'}
-                </button>
-              </div>
-
-              {/* Chart views */}
-              <div className="rounded-xl border border-zinc-800/80 bg-zinc-950/60 p-3.5 space-y-1.5 text-[11px] text-zinc-400">
-                <div className="font-semibold text-zinc-200">Evolución en la radiografía</div>
-                <p>
-                  <strong className="text-zinc-200">Métricas brutas:</strong>{' '}
-                  evolución de PRs e issues abiertos reales.
-                </p>
-                <p>
-                  <strong className="text-zinc-200">Salud (0–100, por defecto):</strong> nota total + pilares
-                  (pulsa cada chip para ocultar o mostrar líneas).
-                </p>
-                <p>
-                  <strong className="text-zinc-200">Flujo por tramo:</strong> barras de entradas
-                  vs. salidas en el periodo elegido (muestra sombreado ámbar si falta cobertura).
-                </p>
-                <p>
-                  En <strong className="text-violet-200">Eventos de PRs</strong> la línea azul muestra
-                  la cola estimada y las barras separan entradas, merges y cierres sin merge.
-                  Pulsa un día o usa las flechas. Con token, elige la fecha final y pulsa
-                  «Investigar» para consultar los cierres de ese día. Puedes excluir los PRs
-                  de integración y comprobar si cambia el balance.
-                </p>
-                <p>
-                  Los puntos blancos señalan cambios de ritmo. Se comparan las entradas y
-                  los cierres con los siete días completos anteriores, y los cierres sin
-                  merge con el día anterior. El detalle identifica la mayor concentración
-                  de al menos diez cierres en cinco minutos. Una coincidencia con un lote
-                  o un cambio de CI es una pista. Comprueba los enlaces a los PRs.
-                </p>
-                <p>
-                  <strong className="text-zinc-200">Saneamiento del Backlog (Monitor Bot):</strong>{' '}
-                  apila <span className="text-emerald-300">Mergeados reales</span> +{' '}
-                  <span className="text-slate-300">Cerrados sin merge</span> para cuadrar 1:1 con
-                  la curva de cola acumulada (excluyendo lotes de <code className="text-zinc-300">Integration batch</code>).
-                </p>
-              </div>
-
-              {/* Why straight lines? */}
-              <div className="rounded-xl border border-zinc-800/80 bg-zinc-950/60 p-3.5 space-y-1.5 text-[11px] text-zinc-400">
-                <div className="font-semibold text-zinc-200">¿Por qué una línea va recta?</div>
-                <p>
-                  <strong className="text-zinc-200">Equilibrio en 100:</strong> es buena señal —
-                  el ratio PR/Issue estuvo óptimo (<code className="text-zinc-300">≤0.5x</code>).
-                </p>
-                <p>
-                  <strong className="text-zinc-200">Frescura en 100:</strong> no hay tickets
-                  abiertos sin actividad desde hace +60 días (o el repo tiene menos de 60 días).
-                </p>
-                <p>
-                  <strong className="text-zinc-200">Zona ámbar (sin token):</strong> fechas fuera
-                  de la muestra reciente (tanto en líneas como en Flujo por tramo); conecta tu
-                  token para verlas al 100%.
-                </p>
-              </div>
-            </div>
-          )}
-        </div>
-      </aside>
+      <p><strong>¿Qué ha cambiado?</strong> compara las dos últimas mediciones completas guardadas en este navegador.</p>
+      <Steps items={[
+        <>Analiza un repo para tener una referencia.</>,
+        <>Pulsa <strong>Actualizar</strong> en el informe o repite el análisis tras 15 minutos.</>,
+        <>Abre <strong>¿Qué ha cambiado?</strong> para ver qué pilares movieron la nota.</>,
+      ]} />
+      <More title="¿Por qué no veo diferencias?">
+        Los datos de caché, las simulaciones y los informes parciales no crean mediciones. Las demos usan ejemplos ficticios.
+      </More>
+      <More title="¿Cómo comparo la actividad de un bot?">
+        Repite la consulta con el mismo bot, alcance, repos y rango. Las fechas personalizadas deben coincidir. Muestra todos los repos y comprueba que la fuente y la cobertura sean las mismas.
+      </More>
+      <div className="mt-6 space-y-2">
+        <p>Al borrar las mediciones conservas tus listas, el token y la caché.</p>
+        <button type="button" className="rp-control !text-rose-300" onClick={clear}>
+          <Trash2 size={15} /> Borrar historial de cambios
+        </button>
+        <p role="status">{status}</p>
+      </div>
     </>
+  );
+}
+
+function TokenArticle({ hasToken, onOpenTokenModal }: Pick<GuideSidebarProps, 'hasToken' | 'onOpenTokenModal'>) {
+  return (
+    <>
+      <p>Pulsa el indicador <strong>API</strong> de la cabecera para consultar la cuota disponible.</p>
+      <p className="mt-3"><strong>Sin token</strong> puedes analizar repos públicos. Las gráficas usan una muestra reciente y avisan si falta cobertura.</p>
+      <p className="mt-3"><strong>Con token</strong> tienes más consultas, fechas anteriores en Eventos de PRs y acceso al saneamiento del Monitor Bot.</p>
+      <button type="button" className="rp-control my-5 w-full" onClick={onOpenTokenModal}>
+        <KeyRound size={15} />{hasToken ? 'Gestionar GitHub Token' : 'Configurar GitHub Token'}
+      </button>
+      <More title="¿Dónde se guarda mi token?">
+        En este navegador. Se envía a GitHub al hacer consultas. Puedes retirarlo desde <strong>Token activo → Eliminar token</strong>.
+      </More>
+      <More title="¿Qué hago si agoto la cuota?">
+        Espera a que se renueve o usa una demo sin conexión. RepoPulse reutiliza las respuestas durante 15 minutos para ahorrar consultas.
+      </More>
+    </>
+  );
+}
+
+export function GuideSidebar({ mode, onNavigate, onClearHistory, hasToken, onClose, onOpenTokenModal }: GuideSidebarProps) {
+  const [topic, setTopic] = useState<Topic | null>(null);
+  const [mobile, setMobile] = useState(() => !window.matchMedia('(min-width: 1024px)').matches);
+  const dialog = useRef<HTMLDialogElement>(null);
+  const closeButton = useRef<HTMLButtonElement>(null);
+  const backButton = useRef<HTMLButtonElement>(null);
+  const scroll = useRef<HTMLDivElement>(null);
+  const previous = useRef<{ id: Topic; top: number } | null>(null);
+  const section = sections.find(([key]) => key === topic);
+  const article = section ?? help.find(([key]) => key === topic);
+  const Icon = article?.[2];
+  const destination = section ?? (topic === 'events' || topic === 'score' ? sections[0] : null);
+
+  useEffect(() => {
+    const desktop = window.matchMedia('(min-width: 1024px)');
+    const resize = () => setMobile(!desktop.matches);
+    desktop.addEventListener('change', resize);
+    return () => desktop.removeEventListener('change', resize);
+  }, []);
+
+  useLayoutEffect(() => {
+    const source = document.activeElement;
+    const modal = dialog.current;
+    const overflow = document.body.style.overflow;
+    if (modal) {
+      modal.showModal();
+      document.body.style.overflow = 'hidden';
+    }
+    closeButton.current?.focus({ preventScroll: true });
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !document.querySelector('[aria-modal=true]')) onClose();
+    };
+    if (!mobile) document.addEventListener('keydown', escape);
+    return () => {
+      document.removeEventListener('keydown', escape);
+      if (modal) {
+        modal.close();
+        document.body.style.overflow = overflow;
+      }
+      if (source instanceof HTMLElement) source.focus({ preventScroll: true });
+    };
+  }, [mobile, onClose]);
+
+  useLayoutEffect(() => {
+    const panel = scroll.current;
+    if (!panel) return;
+    if (topic) {
+      panel.scrollTop = 0;
+      backButton.current?.focus({ preventScroll: true });
+    } else if (previous.current) {
+      panel.scrollTop = previous.current.top;
+      panel.querySelector<HTMLButtonElement>(`[data-topic="${previous.current.id}"]`)?.focus({ preventScroll: true });
+    }
+  }, [topic]);
+
+  function open(id: Topic) {
+    previous.current = { id, top: scroll.current?.scrollTop ?? 0 };
+    setTopic(id);
+  }
+
+  const content = (
+    <>
+      <div className="rp-guide-header">
+        {topic ? (
+          <button type="button" ref={backButton} onClick={() => setTopic(null)} aria-label="Volver a la guía rápida">
+            <ArrowLeft size={17} /> Guía rápida
+          </button>
+        ) : (
+          <h2><BookOpen size={19} /> Guía rápida</h2>
+        )}
+        <button type="button" onClick={onClose} ref={closeButton} aria-label="Cerrar guía">
+          <X size={18} />
+        </button>
+      </div>
+      <div className="rp-guide-scroll" ref={scroll}>
+        {article && Icon ? (
+          <div className="rp-guide-article" data-topic={topic}>
+            <h3><span className="rp-guide-icon"><Icon size={20} /></span>{article[1]}</h3>
+            {section && <ModeArticle topic={section[0]} />}
+            {topic === 'events' && <EventsArticle />}
+            {topic === 'score' && <ScoreArticle />}
+            {topic === 'history' && <HistoryArticle onClearHistory={onClearHistory} />}
+            {topic === 'token' && <TokenArticle hasToken={hasToken} onOpenTokenModal={onOpenTokenModal} />}
+            {destination && (mode !== destination[0] || mobile) && (
+              <button type="button" className="rp-guide-go" onClick={() => {
+                if (mode !== destination[0]) onNavigate(destination[0]);
+                if (mobile) onClose();
+                else backButton.current?.focus();
+              }}>
+                {mode === destination[0] ? 'Volver a' : 'Ir a'} {destination[1]} <ArrowRight size={16} />
+              </button>
+            )}
+          </div>
+        ) : (
+          <>
+            <h3 className="rp-guide-label">Paso a paso</h3>
+            <div className="space-y-2">
+              {sections.map(([key, title, Symbol]) => (
+                <button type="button" key={key} className="rp-guide-card" data-topic={key}
+                  onClick={() => open(key)} aria-label={`Ver pasos de ${title}`}
+                  aria-describedby={`guide-${key}`} aria-current={mode === key ? 'location' : undefined}>
+                  <span className="rp-guide-icon"><Symbol size={19} /></span>
+                  <span>
+                    <strong>{title}{mode === key && <small>En uso</small>}</strong>
+                    <span id={`guide-${key}`}>{guides[key].summary}</span>
+                  </span>
+                  <ChevronRight size={16} />
+                </button>
+              ))}
+            </div>
+            <h3 className="rp-guide-label mt-6">Consultas rápidas</h3>
+            {help.map(([key, title, Symbol]) => (
+              <button key={key} type="button" className="rp-guide-link" data-topic={key} onClick={() => open(key)}>
+                <Symbol size={16} />{title}<ChevronRight size={15} />
+              </button>
+            ))}
+          </>
+        )}
+      </div>
+    </>
+  );
+
+  // The wide guide stays docked. A native dialog keeps keyboard focus inside the mobile drawer.
+  return mobile ? (
+    <dialog ref={dialog} id="quick-guide" className="rp-guide" aria-label="Guía rápida de RepoPulse" aria-modal="true"
+      onCancel={event => { event.preventDefault(); onClose(); }}
+      onClick={event => { if (event.target === event.currentTarget) onClose(); }}>
+      {content}
+    </dialog>
+  ) : (
+    <aside id="quick-guide" className="rp-guide" aria-label="Guía rápida de RepoPulse">{content}</aside>
   );
 }

@@ -980,22 +980,26 @@ export default function App() {
           </footer>
         </div>
 
-        <GuideSidebar
-          onClearHistory={handleClearHistory}
-          isOpen={guideOpen}
-          hasToken={Boolean(storedToken)}
-          onClose={handleToggleGuide}
-          onOpenTokenModal={() => setTokenModalOpen(true)}
-        />
+        {guideOpen && (
+          <GuideSidebar
+            mode={mode}
+            onNavigate={navigate}
+            onClearHistory={handleClearHistory}
+            hasToken={Boolean(storedToken)}
+            onClose={handleToggleGuide}
+            onOpenTokenModal={() => setTokenModalOpen(true)}
+          />
+        )}
       </div>
 
-      <TokenModal
-        isOpen={tokenModalOpen}
-        initialToken={storedToken}
-        rateLimit={rateLimit}
-        onClose={() => setTokenModalOpen(false)}
-        onSaveToken={handleSaveToken}
-      />
+      {tokenModalOpen && (
+        <TokenModal
+          initialToken={storedToken}
+          rateLimit={rateLimit}
+          onClose={() => setTokenModalOpen(false)}
+          onSaveToken={handleSaveToken}
+        />
+      )}
     </div>
   );
 }

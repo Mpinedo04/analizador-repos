@@ -15,9 +15,9 @@ Aplicación 100% cliente construida con **React + TypeScript + Vite + Tailwind C
 - **Diagnóstico accionable en 3 segundos:** detecta automáticamente tu mayor fortaleza, el mayor cuello de botella (cuántos puntos resta y cuánto ganaría) con salto en 1 clic al simulador *What-If*, botones **Añadir al comparador** y **Copiar resumen**, historial de **Recientes** y sincronización con URL (`?repo=owner/repo`).
 - **Desglose de 5 pilares + 4 KPIs con tooltips `?`:** aportación exacta en puntos de cada pilar (`+X/35 pts`), etiquetas de estado en lenguaje humano y fórmulas desplegables.
 - **Flujo 30d, Cola estancada (+60d) y Bus Factor:** gráfica de barras de entradas vs. salidas, detección de tickets sin actividad y concentración de los últimos 50 commits (alerta si 1–2 personas concentran `>70%`).
-- **Evolución de la salud en el tiempo (GraphQL + REST):** gráfica interactiva (`24h`, `3 días`, `1 semana`, `1 mes`, `Desde creación`) con 3 vistas (*Salud 0–100*, *Métricas brutas* y *Flujo por tramo*), chips activables con valor actual y **motor automático vía GitHub GraphQL** con token para lograr **100% de cobertura real** incluso en repos con +10.000 tickets/mes (~2 pts de 5.000/h).
+- **Evolución** reúne Salud, Métricas brutas, Flujo por tramo y Eventos de PRs. Esta última vista permite investigar días con muchos cierres y separar los lotes de integración.
 - **Simulador *What-If*:** 4 sliders (PRs, issues, absorción y cola `+60d`), 3 escenarios rápidos en 1 clic y comparativa antes → después de los 5 pilares.
-- **Guía rápida lateral acoplada (por pestañas):** panel ligero en 3 pestañas (*Usar*, *Métricas*, *Gráfica y API*) para consultar sin tapar la app.
+- **Guía rápida** con tres pasos para cada sección, preguntas desplegables y accesos a la nota, los eventos de PRs, el historial y el token.
 
 ### 2. Comparador y Escáner de Organización
 - **Comparativa multi-repo o por organización:** añade repositorios manualmente o escribe el nombre de una organización/usuario para analizar sus 10–12 repos más activos, con **barra de resumen ejecutivo** (salud media, más saludable, mayor atención requerida y PRs combinados).

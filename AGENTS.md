@@ -52,8 +52,8 @@
 
 ### UI Components (`src/components/`)
 - **Shared Chrome:**
-  - `Header.tsx` — Top navigation (`Radiografía` \| `Usuario / Org` \| `Comparador` \| `Monitor Bot`), rate-limit badge, GitHub Token button, Guide toggle.
-  - `GuideSidebar.tsx` — Collapsible 3-tab right drawer (`Usar`, `Métricas`, `Gráfica y API`).
+  - `Header.tsx` — Top navigation, rate-limit badge, GitHub Token button, Guide toggle. Shares the four mode labels, icons and order in `src/data/sections.ts` with the guide.
+  - `GuideSidebar.tsx` — Docked guide on desktop and a native modal drawer on mobile. Mode walkthroughs, expandable answers, PR events, score, local history and GitHub token. Opening a topic leaves the current mode intact until the explicit navigation button is used.
   - `TokenModal.tsx` — PAT input/clear modal (saved only in browser `localStorage`).
   - `RateLimitBanner.tsx` — Friendly rate-limit/auth error banner.
   - `ModePanel.tsx` — Keeps visited modes mounted and inactive panels inert. Use `usePanelVisible` to suspend animations and overlays in hidden panels. `App.tsx` saves scroll position per mode.

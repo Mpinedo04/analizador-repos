@@ -1,13 +1,7 @@
-import { BarChart3, BookOpen, Bot, Gauge, KeyRound, Radar, UserSearch } from 'lucide-react';
+import { BookOpen, Gauge, KeyRound } from 'lucide-react';
+import { sections } from '../data/sections';
 import type { AppMode, RateLimitState } from '../types/github';
 import { formatResetCountdown } from '../utils/format';
-
-const sections = [
-  ['radiography', 'Radiografía', Radar],
-  ['profile', 'Usuario / Org', UserSearch],
-  ['comparator', 'Comparador', BarChart3],
-  ['bot', 'Monitor Bot', Bot],
-] as const;
 
 interface HeaderProps {
   mode: AppMode;
@@ -117,6 +111,8 @@ export function Header({
             onClick={onToggleGuide}
             aria-label="Guía"
             aria-pressed={guideOpen}
+            aria-expanded={guideOpen}
+            aria-controls={guideOpen ? 'quick-guide' : undefined}
             title={guideOpen ? 'Ocultar guía lateral' : 'Mostrar guía lateral'}
             className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors ${
               guideOpen
