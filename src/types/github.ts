@@ -251,6 +251,39 @@ export interface RepoIssueEvent {
   createdAt: number; // epoch ms
   closedAt: number | null; // epoch ms
   updatedAt: number; // epoch ms
+  pr?: PrFacts;
+}
+
+export interface PrFacts {
+  title: string;
+  merged: boolean | null;
+  authorBot: boolean | null;
+  actor: { login: string; bot: boolean | null } | null;
+  commits?: number;
+  infra?: boolean;
+  batchRefs?: number[];
+}
+
+export interface PrDay {
+  startMs: number;
+  endMs: number;
+  partial: boolean;
+  created: number;
+  closed: number;
+  merged: number | null;
+}
+
+export interface PrBacklog {
+  fetchedAt: number;
+  openAtEnd: number | null;
+  days: PrDay[];
+}
+
+export interface PrDayDetail {
+  fetchedAt: number;
+  events: RepoIssueEvent[];
+  total: number;
+  truncated: boolean;
 }
 
 export interface RepoHistoryBundle {

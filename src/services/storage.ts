@@ -7,6 +7,8 @@ import type {
   PortfolioAttentionTimeline,
   PortfolioDevelopersBundle,
   PortfolioMotionBundle,
+  PrBacklog,
+  PrDayDetail,
   RepoActivityMetrics,
   RepoHistoryBundle,
   RepoMetadata,
@@ -17,7 +19,8 @@ import type {
 
 const TOKEN_KEY = 'repopulse_github_token';
 const CACHE_PREFIX = 'repopulse_repo_cache_v1:';
-const HISTORY_CACHE_PREFIX = 'repopulse_history_cache_v2:';
+const HISTORY_CACHE_PREFIX = 'repopulse_history_cache_v3:';
+const PR_CACHE_PREFIX = 'repopulse_pr_backlog_v1:';
 const GQL_HISTORY_CACHE_PREFIX = 'repopulse_gql_history_v1:';
 const ATTENTION_TIMELINE_CACHE_PREFIX = 'repopulse_attention_timeline_v1:';
 const MOTION_CACHE_PREFIX = 'repopulse_motion_v1:';
@@ -31,6 +34,8 @@ const RECENT_REPOS_KEY = 'repopulse_recent_repos_v1';
 const ALL_CACHE_PREFIXES = [
   CACHE_PREFIX,
   HISTORY_CACHE_PREFIX,
+  'repopulse_history_cache_v2:',
+  PR_CACHE_PREFIX,
   GQL_HISTORY_CACHE_PREFIX,
   ATTENTION_TIMELINE_CACHE_PREFIX,
   MOTION_CACHE_PREFIX,
@@ -221,6 +226,7 @@ export function clearAttentionTimelineCache(fullName?: string): void {
  * so upgraded GraphQL capabilities take effect immediately instead of serving stale 15-min caches.
  */
 export function clearDegradedCachesOnTokenChange(): void {
+  clearPrefixedCache(PR_CACHE_PREFIX);
   clearPrefixedCache(HISTORY_CACHE_PREFIX);
   clearPrefixedCache(DEV_RANGE_CACHE_PREFIX, ':rest:');
   clearBotReportCache();
@@ -305,6 +311,7 @@ export function setCachedHistory(bundle: RepoHistoryBundle): void {
 }
 
 export function clearHistoryCache(fullName?: string): void {
+  clearPrefixedCache(PR_CACHE_PREFIX, fullName ? `:${fullName}:` : undefined);
   try {
     const prefixes = [HISTORY_CACHE_PREFIX, GQL_HISTORY_CACHE_PREFIX];
     if (fullName) {
@@ -331,6 +338,21 @@ export function clearHistoryCache(fullName?: string): void {
   } catch {
     // Ignore
   }
+}
+
+export function getCachedPrData<T extends PrBacklog | PrDayDetail>(key: string): T | null {
+  try {
+    const raw = localStorage.getItem(PR_CACHE_PREFIX + key);
+    if (!raw) return null;
+    const data = JSON.parse(raw) as T;
+    return Date.now() - data.fetchedAt < CACHE_TTL_MS ? data : null;
+  } catch {
+    return null;
+  }
+}
+
+export function setCachedPrData(key: string, data: PrBacklog | PrDayDetail): void {
+  safeSetCacheItem(PR_CACHE_PREFIX + key, data);
 }
 
 export function getCachedAggregatedHistory(

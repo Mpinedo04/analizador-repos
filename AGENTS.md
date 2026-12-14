@@ -9,7 +9,7 @@
 - **UI Language & Theme:** All user-facing copy, tooltips, and labels are in **Spanish**. Dark theme (`#09090b` page, `#111114` cards, `#27272a` borders, `JetBrains Mono` for metrics).
 - **Commands:**
   - `npm run dev` — Vite dev server (default `http://localhost:5173`)
-  - `npm test` — Vitest unit test suite (`vitest run`, 7 files / 52 tests)
+  - `npm test` — Vitest unit test suite (`vitest run`, 9 files / 65 tests)
   - `npm run build` — TypeScript check + production bundle (`tsc -b && vite build`)
 
 ---
@@ -29,6 +29,7 @@
 | :--- | :--- |
 | `src/services/githubApi.ts` | All GitHub REST + GraphQL calls, Search API throttle queue, rate-limit pub/sub (`subscribeRateLimit`, `getRateLimitState`, `syncRateLimit`), 422 fallback. Key fetchers: `analyzeRepository`, `analyzeRepositoriesBatchGraphQL` (3 repos/call), `fetchGitHubProfileAndRepos`, `fetchOrgTopRepos`, `fetchRepoHistoryEvents` (dual-stream REST), `fetchAggregatedHistoryGraphQL`, `fetchPortfolioAttentionTimelineGraphQL` (6-week flow), `fetchPortfolioMotionGraphQL` (6-frame 2D trajectories), `fetchPortfolioDevelopersByRange` (`24h/7d/30d/90d` via GraphQL + REST fallback; `all` via REST `/contributors`), `fetchBotActivityReport` (custom `[fromMs, toMs]` bot/app monitor via batched GraphQL + REST fallback & automatic `app/<slug>` fallback), `fetchBotBacklogSanitation` & `fetchSanitationSubsetBuckets` (GraphQL batched backlog sanitation excluding configurable merge-train batch titles). |
 | `src/services/githubApi.test.ts` | API utility & error-handling tests. |
+| `src/services/prBacklog.test.ts` | Tests for `fetchPrBacklog` and `fetchPrDayDetail` in `githubApi.ts`, including pagination, cache isolation, REST fields and batch lookup. |
 | `src/services/snapshots.ts` | Local measurement pairs for “¿Qué ha cambiado?” (`recordRepo`, `recordBot`, `getRepoChange`, `getBotChange`, `clearSnapshots`), weighted pillar contributions and isolated demo baselines. |
 | `src/services/snapshots.test.ts` | Pair rotation, freshness, eligibility, scope matching, weighted deltas, storage failures and selective clearing. |
 | `src/services/storage.ts` | `localStorage` persistence with 15-min TTL (`CACHE_TTL_MS`): PAT token, cached repos, REST/GraphQL histories, 2D motion bundles, time-ranged developer bundles, bot monitor reports, backlog sanitation reports & subsets, watchlists, recent repos. |
@@ -40,6 +41,7 @@
 | `src/utils/healthScore.test.ts` | 8 unit tests locking the Health Score formula. |
 | `src/utils/historyBuilder.ts` | Reconstructs historical health timelines from dual-stream REST (`buildHealthTimeline`) or exact GraphQL buckets (`buildTimelineFromAggregatedBuckets`). |
 | `src/utils/historyBuilder.test.ts` | 6 unit tests covering timeline reconstruction & conservation buckets. |
+| `src/utils/prBacklog.ts` and `prBacklog.test.ts` | UTC windows, queue reconstruction, intake and closure signals, rolling five-minute peak, batch reference intersection and actor breakdown. |
 | `src/utils/portfolioAttention.ts` | Portfolio attention & Radar math: `computePortfolioAttention`, `classifyAttentionQuadrant`, `computeDynamicMotionThreshold`, `interpolateMotionFrame`, `buildDemoAttentionTimeline`, `buildDemoMotionBundle`, `buildDemoDevelopersBundle`, `aggregateAndSortDevelopers`. |
 | `src/utils/portfolioAttention.test.ts` | 5 unit tests covering quadrants, 6-week flow, 2D motion interpolation, and developer range/sorting. |
 | `src/utils/botMonitor.ts` | Bot Monitor analytics & route animation math: `parseBotHandle` (`app/<slug>` + GraphQL/REST login normalization), `parseScopeInput`, `normalizeSelectedRepos`, `buildExplicitReposQualifier` (up to 12 manually chosen repos), `getDemoBotOrgRepos`, `extractLinkedIssueNumbersFromBody`, `computeBotRepoSummaries`, `hydrateExactRepoSummaries`, `computeBotTransitions`, `buildBotBucketGrid` (calendar-day aligned grid), `buildBotTimeBuckets`, `layoutRepoStations`, `computeBotAnimationState`, `buildDemoBotMonitorReport`. |
@@ -64,6 +66,7 @@
 - **Mode 1 — Radiografía (`src/components/radiography/`):**
   - `RadiographyView.tsx` — Single-repo query and offline example.
   - `RepoReport.tsx` — Shared single-repo and profile detail report with sticky section navigation, scroll highlighting and controlled simulator.
+  - `PrBacklogChart.tsx`, `PrClosureDetail.tsx` — Evolución → Eventos de PRs. Daily queue and flows, optional title filter and day-level investigation with links to evidence.
   - `VerdictHeader.tsx`, `ActionableInsights.tsx`, `KpiGrid.tsx`, `PillarsBreakdown.tsx` (with 40/70 dividers), `FlowAndRiskPanel.tsx`, `HealthHistoryChart.tsx` (`24h/3d/7d/30d/all` GraphQL/REST chart), `WhatIfSimulator.tsx` (interactive score simulator).
 - **Mode 2 — Usuario / Org & Radar de Atención del Equipo (`src/components/profile/`):**
   - `ProfileExplorerView.tsx` — Search any GitHub user/org, select repos, batch analyze, review movers and Radar, open full radiography and return with filters, focus and scroll preserved, plus shortcut to `Monitor Bot`.
@@ -104,6 +107,9 @@
    - Only persist complete, successful, fresh measurements. Skip cached reads, partial or truncated reports, demo data and What-If simulations. Keep at most two per repo or comparable bot query, independent of the 15-minute API cache.
    - Match bot identity, resolved author, scope, normalized repo set, source, sampling strategy and range preset or exact custom dates. Hide bot deltas during subset filtering. Keep direct bot counters separate from project sanitation.
    - Reuse `calculateHealthScore` and `PILLAR_WEIGHTS` for historical comparisons. Clear only the snapshot namespace from the Guide. Demo fonts, example avatars, reports and drill-downs must work offline.
+7. **PR backlog events**
+   - Use UTC calendar days. Include merges once in closures and distinguish authors from closing actors. Do not infer low intake on an incomplete day or attribute all simultaneous closures to a batch.
+   - Reuse REST history or offline demo events. Load GraphQL counts only when opening the view, and paged details only for the requested day. Cache separately by repo, window and batch filter. Keep this data separate from Health Score and local snapshots.
 
 ---
 

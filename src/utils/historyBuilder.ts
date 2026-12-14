@@ -200,6 +200,37 @@ export function generateDemoHistoryBundle(
     });
   }
 
+  for (const e of events) {
+    if (!e.isPr) continue;
+    e.pr = {
+      title: 'Mejora de la interfaz',
+      merged: e.closedAt != null && rand() > 0.3,
+      authorBot: rand() < 0.15,
+      actor: e.closedAt ? { login: 'elena-core', bot: false } : null,
+    };
+  }
+  // Use one timeline for the demo charts, including a burst of old PRs yesterday.
+  if (metadata.fullName === 'storytold/photocraft') {
+    const peak = Math.floor(now / DAY_MS) * DAY_MS - 13 * HOUR_MS;
+    const batchRefs = Array.from({ length: 14 }, (_, i) => nextNumber + i + 1);
+    for (let i = 0; i < 21; i++) {
+      const batch = i === 0;
+      const closedAt = peak + (i < 16 ? i * 3200 : (i - 15) * HOUR_MS);
+      events.push({
+        number: nextNumber++, isPr: true,
+        createdAt: peak - (batch ? 2 * HOUR_MS : (i + 8) * DAY_MS),
+        closedAt, updatedAt: closedAt,
+        pr: {
+          title: batch ? 'Integration batch · filtros' : i === 1 ? 'Ajustes de CI' : 'Revisión del editor de capas',
+          merged: i < 16, authorBot: batch || i === 4,
+          actor: batch ? { login: 'autocraft-bot', bot: true } : { login: 'elena-core', bot: false },
+          commits: batch ? 128 : 2, infra: i === 1,
+          batchRefs: batch ? batchRefs : undefined,
+        },
+      });
+    }
+  }
+
   return {
     fullName: metadata.fullName,
     fetchedAt: now,

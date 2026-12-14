@@ -15,7 +15,16 @@ Pega una URL de GitHub o escribe `propietario/repositorio` y pulsa **Analizar**.
 - **Resumen** reúne la nota, el diagnóstico, el cambio desde la medición anterior y el principal freno. **Simular mejora** indica la ganancia estimada.
 - **Pilares** muestra el peso de cada métrica y permite consultar las fórmulas.
 - **Evolución** reconstruye la salud, las métricas y el flujo de entradas y salidas con datos de GitHub. Puedes elegir desde 24 horas hasta toda la vida del proyecto. Comprueba los avisos de cobertura si hay una muestra limitada.
+- **Evolución → Eventos de PRs** explica un salto de la cola. También está en la radiografía abierta desde un perfil. Para probarlo sin conexión usa **Probar modo demo** en Radiografía y selecciona el día de mayor cambio de PhotoCraft.
 - **Simulador** permite cambiar PRs, issues, absorción y cola estancada. Pulsa **Restablecer valores reales** para deshacer la simulación.
+
+#### Cómo investigar una caída de PRs
+
+1. Elige 7 o 14 días. Con token, **Hasta** permite volver a una fecha anterior. Los días se calculan en UTC. Las barras separan entradas, merges y cierres sin merge. La línea azul usa el eje derecho y estima los abiertos al final de cada día. GitHub devuelve el último cierre de cada PR y las reaperturas pueden afectar a la reconstrucción.
+2. Selecciona un día en la gráfica o usa las flechas. El balance es entradas menos todos los cierres, incluidos los merges. Los puntos blancos indican entradas que se reducen al menos a la mitad con una media previa de 5 o más, o entradas o cierres que al menos duplican la media con un mínimo de 10. Se usan los 7 días completos anteriores. El día actual no genera avisos por pocas entradas. También se marca un repunte sin merge cuando hay al menos 5, representan al menos el 10 % de los cierres y triplican la cifra del día anterior.
+3. Prueba **Excluir lotes de integración** para omitir títulos como `Integration batch` o `integration-batch`. Los PRs individuales siguen contando. La autoría de un bot y la cuenta que efectuó el cierre son datos distintos.
+4. Con token, **Investigar** consulta hasta 1.000 PRs cerrados ese día. Sin token se reutiliza el historial REST disponible. Los datos se guardan en la caché durante 15 minutos. El detalle indica qué proporción llevaba más de 14 días abierta y qué cuentas registraron más cierres. Los filtros de **Ver PRs y filtrar cierres** solo afectan al listado del día.
+5. Si se concentran al menos 10 cierres en menos de 5 minutos, se muestra la ventana más concurrida. Si coincide con lotes integrados, se contrasta la descripción del de más commits con los PRs de esa ventana. Las referencias y los cambios de CI o CODEOWNERS son indicios. Comprueba el PR enlazado antes de atribuir una causa. La pista de CI solo revisa los primeros cinco archivos de cada merge con token.
 
 ### Usuario / Org
 

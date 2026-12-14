@@ -417,9 +417,9 @@ export function GuideSidebar({
                 </button>
               </div>
 
-              {/* 3 chart views */}
+              {/* Chart views */}
               <div className="rounded-xl border border-zinc-800/80 bg-zinc-950/60 p-3.5 space-y-1.5 text-[11px] text-zinc-400">
-                <div className="font-semibold text-zinc-200">3 vistas de la gráfica temporal</div>
+                <div className="font-semibold text-zinc-200">Evolución en la radiografía</div>
                 <p>
                   <strong className="text-zinc-200">Métricas brutas:</strong>{' '}
                   evolución de PRs e issues abiertos reales.
@@ -431,6 +431,20 @@ export function GuideSidebar({
                 <p>
                   <strong className="text-zinc-200">Flujo por tramo:</strong> barras de entradas
                   vs. salidas en el periodo elegido (muestra sombreado ámbar si falta cobertura).
+                </p>
+                <p>
+                  En <strong className="text-violet-200">Eventos de PRs</strong> la línea azul muestra
+                  la cola estimada y las barras separan entradas, merges y cierres sin merge.
+                  Pulsa un día o usa las flechas. Con token, elige la fecha final y pulsa
+                  «Investigar» para consultar los cierres de ese día. Puedes excluir los PRs
+                  de integración y comprobar si cambia el balance.
+                </p>
+                <p>
+                  Los puntos blancos señalan cambios de ritmo. Se comparan las entradas y
+                  los cierres con los siete días completos anteriores, y los cierres sin
+                  merge con el día anterior. El detalle identifica la mayor concentración
+                  de al menos diez cierres en cinco minutos. Una coincidencia con un lote
+                  o un cambio de CI es una pista. Comprueba los enlaces a los PRs.
                 </p>
                 <p>
                   <strong className="text-zinc-200">Saneamiento del Backlog (Monitor Bot):</strong>{' '}

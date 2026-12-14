@@ -1,5 +1,6 @@
 import {
   CalendarClock,
+  GitPullRequest,
   History,
   Info,
   KeyRound,
@@ -42,6 +43,7 @@ import {
   generateDemoHistoryBundle,
 } from '../../utils/historyBuilder';
 import { InfoTooltip } from '../Tooltip';
+import { PrBacklogChart } from './PrBacklogChart';
 
 interface HealthHistoryChartProps {
   metadata: RepoMetadata;
@@ -52,7 +54,7 @@ interface HealthHistoryChartProps {
   onOpenTokenModal: () => void;
 }
 
-type ChartSeriesMode = 'scores' | 'volumes' | 'flow';
+type ChartSeriesMode = 'scores' | 'volumes' | 'flow' | 'prs';
 
 interface SeriesDefinition {
   key: keyof HealthHistoryPoint;
@@ -518,11 +520,13 @@ export function HealthHistoryChart({
           <div className="flex flex-wrap items-center gap-2">
             <CalendarClock className="h-4 w-4 text-indigo-400" />
             <h2 className="rp-report-title">
-              Evolución de la salud en el tiempo
+              {seriesMode === 'prs' ? 'Cola de PRs' : 'Evolución de la salud en el tiempo'}
             </h2>
             <InfoTooltip
               text={
-                isDemo
+                seriesMode === 'prs'
+                  ? 'Balance diario de PRs creados menos cerrados. La línea estima la cola al final de cada día a partir del último cierre registrado por GitHub. Las reaperturas pueden afectar a la estimación.'
+                  : isDemo
                   ? 'Evolución histórica simulada y anclada a las métricas actuales del repositorio demo.'
                   : matchedGqlHistory
                     ? 'Tramos exactos vía GitHub GraphQL (100% de cobertura por fecha) reconstruyendo la cola abierta hacia atrás desde el estado real de hoy.'
@@ -530,7 +534,7 @@ export function HealthHistoryChart({
               }
               align="left"
             />
-            {scoreDelta !== 0 && !loadingHistory && (
+            {seriesMode !== 'prs' && scoreDelta !== 0 && !loadingHistory && (
               <span
                 className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 font-mono text-[11px] font-medium ${
                   scoreDelta > 0
@@ -547,8 +551,11 @@ export function HealthHistoryChart({
               </span>
             )}
           </div>
+          {seriesMode === 'prs' && <p className="mt-1 break-all font-mono text-xs text-violet-300">{metadata.fullName}</p>}
           <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-zinc-500">
-            {loadingHistory ? (
+            {seriesMode === 'prs' ? (
+              <span>{isDemo ? 'Datos simulados' : hasToken ? 'GitHub GraphQL' : 'GitHub REST'} · Días en UTC</span>
+            ) : loadingHistory ? (
               <span className="inline-flex items-center gap-1.5 text-indigo-300">
                 <Loader2 className="h-3 w-3 animate-spin" />
                 {hasToken
@@ -580,7 +587,7 @@ export function HealthHistoryChart({
               </button>
             )}
 
-            {!hasToken && !isDemo && history?.truncated && !loadingHistory && (
+            {seriesMode !== 'prs' && !hasToken && !isDemo && history?.truncated && !loadingHistory && (
               <button
                 type="button"
                 onClick={onOpenTokenModal}
@@ -594,7 +601,7 @@ export function HealthHistoryChart({
         </div>
 
         {/* Series Mode Toggle */}
-        <div className="inline-flex w-fit flex-wrap items-center rounded-lg border border-zinc-800 bg-zinc-950/80 p-0.5 text-xs">
+        <div className="grid w-fit grid-cols-2 items-center rounded-lg border border-zinc-800 bg-zinc-950/80 p-0.5 text-xs sm:flex sm:flex-wrap [&>button]:min-h-8">
           <button
             type="button"
             onClick={() => setSeriesMode('scores')}
@@ -628,9 +635,29 @@ export function HealthHistoryChart({
           >
             Flujo por tramo
           </button>
+          <button
+            type="button"
+            aria-pressed={seriesMode === 'prs'}
+            onClick={() => setSeriesMode('prs')}
+            className={`inline-flex items-center justify-center gap-1.5 rounded-md px-2.5 py-1 font-medium transition-colors ${seriesMode === 'prs' ? 'bg-violet-500/25 text-violet-100' : 'text-violet-300 hover:bg-violet-400/10'}`}
+          >
+            <GitPullRequest size={14} className="hidden min-[360px]:block" />Eventos de PRs
+          </button>
         </div>
       </div>
 
+      {seriesMode === 'prs' ? (
+        <PrBacklogChart
+          key={`${metadata.fullName}:${isDemo}:${hasToken}:${cachedAt}`}
+          metadata={metadata}
+          open={metrics.partial ? null : metrics.openPrs}
+          history={matchedRestHistory}
+          graphql={!isDemo && hasToken}
+          loadingHistory={loadingHistory || expandingHistory}
+          onOpenTokenModal={onOpenTokenModal}
+        />
+      ) : (
+      <>
       {/* Timeframe Selector */}
       <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-b border-zinc-800/80 pb-3.5">
         <div className="flex flex-wrap items-center gap-1.5">
@@ -899,6 +926,8 @@ export function HealthHistoryChart({
             </div>
           ))}
         </div>
+      )}
+      </>
       )}
     </section>
   );
