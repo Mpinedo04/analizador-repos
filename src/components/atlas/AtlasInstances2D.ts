@@ -113,6 +113,7 @@ function createFilesBatch(capacity: number) {
     uniforms: {
       uZoom: { value: 1 },
       uDpr: { value: 1 },
+      uTime: { value: 0 },
     },
     vertexShader: /* glsl */ `
       attribute vec4 aPos;
@@ -137,6 +138,7 @@ function createFilesBatch(capacity: number) {
     fragmentShader: /* glsl */ `
       uniform float uZoom;
       uniform float uDpr;
+      uniform float uTime;
       varying vec2 vLocal;
       varying vec4 vColor;
       varying float vHalf;
@@ -160,10 +162,11 @@ function createFilesBatch(capacity: number) {
         float cssPx = max(0.001, 1.0 / max(0.05, vHalf * uZoom));
         float aaPx = cssPx / max(1.0, uDpr);
 
-        // Optional soft outer glow for hovered/selected/hot squares
+        // Optional soft outer glow for hovered/selected/hot squares (GPU thermal heartbeat on hot!)
         float glowAlpha = 0.0;
         if (isHi > 0.5 || isHot > 0.5) {
-          glowAlpha = exp(-max(0.0, d) * 5.2) * (isHi > 0.5 ? 0.42 : 0.32);
+          float pulse = isHot > 0.5 && uTime > 0.0 ? (0.82 + 0.36 * (0.5 + 0.5 * sin(uTime * 3.1))) : 1.0;
+          glowAlpha = exp(-max(0.0, d) * 4.8) * (isHi > 0.5 ? 0.44 : 0.36 * pulse);
         }
 
         // Crisp rounded square fill with diagonal gradient (node.color -> #181822)
@@ -312,6 +315,7 @@ function createSpheresBatch(capacity: number) {
     uniforms: {
       uZoom: { value: 1 },
       uDpr: { value: 1 },
+      uTime: { value: 0 },
     },
     vertexShader: /* glsl */ `
       attribute vec4 aPos;
@@ -337,6 +341,7 @@ function createSpheresBatch(capacity: number) {
     fragmentShader: /* glsl */ `
       uniform float uZoom;
       uniform float uDpr;
+      uniform float uTime;
       varying vec2 vLocal;
       varying vec4 vColor;
       varying vec3 vGlow;
@@ -358,9 +363,10 @@ function createSpheresBatch(capacity: number) {
         float aaPx = cssPx / max(1.0, uDpr);
         float dist = length(vLocal);
 
-        // 1. Ambient outer aura (0.6..1.75 * radius)
+        // 1. Ambient outer aura (0.6..1.75 * radius) with gentle GPU heartbeat on hot folders
         float auraT = clamp((dist - 0.6) / 1.15, 0.0, 1.0);
-        float auraStrength = isHot > 0.5 ? 0.42 : (isHi > 0.5 ? 0.32 : 0.16);
+        float heatPulse = isHot > 0.5 && uTime > 0.0 ? (0.82 + 0.36 * (0.5 + 0.5 * sin(uTime * 3.1))) : 1.0;
+        float auraStrength = isHot > 0.5 ? 0.44 * heatPulse : (isHi > 0.5 ? 0.32 : 0.16);
         float auraA = (1.0 - auraT) * (1.0 - auraT) * auraStrength;
         vec3 col = vGlow;
         float outA = auraA;
@@ -643,14 +649,24 @@ export class AtlasInstances2D {
     this.lastGraph = graph;
   }
 
-  updateBackdrop(width: number, height: number, camX: number, camY: number, zoom: number, dpr: number) {
+  updateBackdrop(
+    width: number,
+    height: number,
+    camX: number,
+    camY: number,
+    zoom: number,
+    dpr: number,
+    timeSec = 0
+  ) {
     this.backdrop.material.uniforms.uResolution.value.set(width, height);
     this.backdrop.material.uniforms.uCam.value.set(camX, camY, zoom);
     this.files.material.uniforms.uZoom.value = zoom;
     this.files.material.uniforms.uDpr.value = dpr;
+    this.files.material.uniforms.uTime.value = timeSec;
     this.rings.material.uniforms.uZoomDpr.value = zoom * dpr;
     this.spheres.material.uniforms.uZoom.value = zoom;
     this.spheres.material.uniforms.uDpr.value = dpr;
+    this.spheres.material.uniforms.uTime.value = timeSec;
   }
 
   updateNode(
@@ -709,7 +725,8 @@ export class AtlasInstances2D {
   flush(
     focusPathSet: ReadonlySet<string>,
     hasFilter: boolean,
-    matches: (node: AtlasGraphNode) => boolean
+    matches: (node: AtlasGraphNode) => boolean,
+    hideEdges = false
   ) {
     this.files.aPos.needsUpdate = true;
     this.files.aColor.needsUpdate = true;
@@ -718,6 +735,9 @@ export class AtlasInstances2D {
     this.spheres.aGlow.needsUpdate = true;
     this.rings.aPos.needsUpdate = true;
     this.rings.aArc.needsUpdate = true;
+
+    this.edges.lines.visible = !hideEdges;
+    if (hideEdges) return;
 
     const { positions, colors } = this.edges;
     let vi = 0;

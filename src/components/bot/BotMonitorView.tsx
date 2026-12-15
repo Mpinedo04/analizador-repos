@@ -26,6 +26,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useSlidingIndicator } from '../../hooks/useSlidingIndicator';
 import {
   GitHubApiError,
   fetchBotActivityReport,
@@ -124,6 +125,11 @@ export function BotMonitorView({
   const [activeTab, setActiveTab] = useState<MonitorTab>('sanitation');
   const [hoveredRepoFullName, setHoveredRepoFullName] = useState<string | null>(null);
   const [visibleRepos, setVisibleRepos] = useState<Set<string>>(() => new Set());
+  const botTabSlider = useSlidingIndicator<HTMLDivElement>(
+    report ? activeTab : null,
+    [Boolean(report)],
+    { trackVertical: true }
+  );
 
   // Backlog Sanitation tab state (shares unified visibleRepos + hoveredRepoFullName)
   const [batchPattern, setBatchPattern] = useState<string>(DEFAULT_BATCH_PATTERN);
@@ -1298,16 +1304,23 @@ export function BotMonitorView({
 
           {/* 4 Visual Lens Tabs (Saneamiento del Backlog featured first) */}
           <div
-            className="rp-bot-tabs grid grid-cols-2 gap-1.5 text-xs lg:grid-cols-4"
+            ref={botTabSlider.containerRef}
+            className="rp-bot-tabs relative grid grid-cols-2 gap-1.5 text-xs lg:grid-cols-4"
           >
+            <span
+              aria-hidden="true"
+              className="rp-slide-pill rounded-lg border border-emerald-400/30 bg-emerald-400/12"
+              style={botTabSlider.indicatorStyle}
+            />
             <button
               type="button"
+              data-slide-key="sanitation"
               aria-pressed={activeTab === 'sanitation'}
               onClick={() => setActiveTab('sanitation')}
-              className={`inline-flex min-h-10 items-center justify-center gap-1.5 rounded-lg border px-2 py-2 font-medium transition-colors sm:px-3 ${
+              className={`relative z-10 inline-flex min-h-10 items-center justify-center gap-1.5 rounded-lg border px-2 py-2 font-medium transition-colors sm:px-3 ${
                 activeTab === 'sanitation'
-                  ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-200'
-                  : 'border-zinc-800 bg-zinc-950/60 text-zinc-300 hover:border-emerald-500/35 hover:text-emerald-200'
+                  ? 'border-transparent text-emerald-200'
+                  : 'border-zinc-800/70 text-zinc-300 hover:border-emerald-500/35 hover:text-emerald-200'
               }`}
             >
               <ShieldCheck className="h-3.5 w-3.5" />
@@ -1315,12 +1328,13 @@ export function BotMonitorView({
             </button>
             <button
               type="button"
+              data-slide-key="route"
               aria-pressed={activeTab === 'route'}
               onClick={() => setActiveTab('route')}
-              className={`inline-flex min-h-10 items-center justify-center gap-1.5 rounded-lg border px-2 py-2 font-medium transition-colors sm:px-3 ${
+              className={`relative z-10 inline-flex min-h-10 items-center justify-center gap-1.5 rounded-lg border px-2 py-2 font-medium transition-colors sm:px-3 ${
                 activeTab === 'route'
-                  ? 'border-indigo-500/50 bg-indigo-500/15 text-indigo-200'
-                  : 'border-zinc-800 bg-zinc-950/60 text-zinc-400 hover:text-zinc-200'
+                  ? 'border-transparent text-emerald-200'
+                  : 'border-zinc-800/70 text-zinc-400 hover:text-zinc-200'
               }`}
             >
               <Route className="h-3.5 w-3.5" />
@@ -1328,12 +1342,13 @@ export function BotMonitorView({
             </button>
             <button
               type="button"
+              data-slide-key="timeline"
               aria-pressed={activeTab === 'timeline'}
               onClick={() => setActiveTab('timeline')}
-              className={`inline-flex min-h-10 items-center justify-center gap-1.5 rounded-lg border px-2 py-2 font-medium transition-colors sm:px-3 ${
+              className={`relative z-10 inline-flex min-h-10 items-center justify-center gap-1.5 rounded-lg border px-2 py-2 font-medium transition-colors sm:px-3 ${
                 activeTab === 'timeline'
-                  ? 'border-indigo-500/50 bg-indigo-500/15 text-indigo-200'
-                  : 'border-zinc-800 bg-zinc-950/60 text-zinc-400 hover:text-zinc-200'
+                  ? 'border-transparent text-emerald-200'
+                  : 'border-zinc-800/70 text-zinc-400 hover:text-zinc-200'
               }`}
             >
               <BarChart3 className="h-3.5 w-3.5" />
@@ -1341,12 +1356,13 @@ export function BotMonitorView({
             </button>
             <button
               type="button"
+              data-slide-key="worklog"
               aria-pressed={activeTab === 'worklog'}
               onClick={() => setActiveTab('worklog')}
-              className={`inline-flex min-h-10 items-center justify-center gap-1.5 rounded-lg border px-2 py-2 font-medium transition-colors sm:px-3 ${
+              className={`relative z-10 inline-flex min-h-10 items-center justify-center gap-1.5 rounded-lg border px-2 py-2 font-medium transition-colors sm:px-3 ${
                 activeTab === 'worklog'
-                  ? 'border-indigo-500/50 bg-indigo-500/15 text-indigo-200'
-                  : 'border-zinc-800 bg-zinc-950/60 text-zinc-400 hover:text-zinc-200'
+                  ? 'border-transparent text-emerald-200'
+                  : 'border-zinc-800/70 text-zinc-400 hover:text-zinc-200'
               }`}
             >
               <ListChecks className="h-3.5 w-3.5" />
@@ -1360,7 +1376,17 @@ export function BotMonitorView({
               <span className="inline-flex items-center gap-2 font-semibold"><Activity size={17} className="text-emerald-300"/>Actividad directa del bot</span>
               <span><GitPullRequest size={16}/><strong>{displayTotals.prsCreated}</strong> PRs creados</span>
               <span><GitMerge size={16}/><strong>{displayTotals.prsMerged}</strong> fusionados</span>
-              <span><Clock size={16}/><strong>{visibleActiveOpenPrs.length}</strong> en curso</span>
+              <span className="inline-flex items-center gap-1.5">
+                {visibleActiveOpenPrs.length > 0 ? (
+                  <span className="relative flex h-2 w-2 items-center justify-center">
+                    <span className="rp-radar-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400" />
+                    <span className="relative inline-flex h-1.5 w-1.5 rounded-full bg-emerald-400" />
+                  </span>
+                ) : (
+                  <Clock size={16} />
+                )}
+                <strong>{visibleActiveOpenPrs.length}</strong> en curso
+              </span>
             </summary>
             <div className="mt-3 space-y-3">
               {/* 6 KPI Summary Cards (direct bot activity, includes merge train) */}
@@ -1482,7 +1508,7 @@ export function BotMonitorView({
                 <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
                   <div className="flex items-center gap-2">
                     <span className="relative flex h-2.5 w-2.5">
-                      <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-60" />
+                      <span className="rp-radar-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-60" />
                       <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-emerald-400" />
                     </span>
                     <h2 className="text-sm font-semibold text-zinc-100">

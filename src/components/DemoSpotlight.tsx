@@ -1,5 +1,6 @@
 import { ArrowRight, GitMerge, GitPullRequest, RadioTower, Sparkles } from 'lucide-react';
 import { useMemo } from 'react';
+import { handleGlowPointerMove } from '../hooks/useSlidingIndicator';
 import { buildDemoAtlasFamily } from '../data/demoAtlasData';
 import { getDemoRepoAnalysis, getDemoOrgAnalyses } from '../data/demoData';
 import { getRepoChange } from '../services/snapshots';
@@ -232,7 +233,10 @@ function ExampleAtlas() {
 export function DemoSpotlight({ mode, onOpen }: { mode: AppMode; onOpen: () => void }) {
   const item = examples[mode];
   return (
-    <section className="rp-example">
+    <section
+      onPointerMove={handleGlowPointerMove}
+      className="rp-example rp-glow-card"
+    >
       <div>
         <div className="mb-3 flex flex-wrap items-center gap-2.5 text-xs">
           <span className="inline-flex items-center gap-1.5 font-medium text-[#c2afff]">

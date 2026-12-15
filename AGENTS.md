@@ -9,7 +9,7 @@
 - **UI Language & Theme:** All user-facing copy, tooltips, and labels are in **Spanish**. Dark theme (`#09090b` page, `#111114` cards, `#27272a` borders, `JetBrains Mono` for metrics).
 - **Commands:**
   - `npm run dev` — Vite dev server (default `http://localhost:5173`)
-  - `npm test` — Vitest unit test suite (`vitest run`, 16 files / 100 tests)
+  - `npm test` — Vitest unit test suite (`vitest run`, 24 files / 119 tests)
   - `npm run build` — TypeScript check + production bundle (`tsc -b && vite build`)
 
 ---
@@ -19,8 +19,9 @@
 ### Entry & Core Shell
 | File | Responsibility |
 | :--- | :--- |
-| `src/App.tsx` | Root state & 5-mode switcher (`radiography` \| `profile` \| `comparator` \| `bot` \| `atlas`), repo loading, demo loaders, Token modal & Guide sidebar state. |
-| `src/index.css` | Local Inter and JetBrains Mono fonts, responsive report styles, shared controls, keyboard focus, mobile navigation, reduced motion and range slider styles. |
+| `src/App.tsx` | Root state & 5-mode switcher (`radiography` \| `profile` \| `comparator` \| `bot` \| `atlas`), repo loading, demo loaders, Token modal, Guide sidebar, global `Ctrl+K` / `⌘K` Command Palette (`atlasBridgeRef`) & Share Card modal state. |
+| `src/hooks/useSlidingIndicator.ts` | GPU sliding pill/underline hook (`useSlidingIndicator`, supporting horizontal & vertical tracking via `ResizeObserver`) + zero-rerender card pointer glow handler (`handleGlowPointerMove`). |
+| `src/index.css` | Local Inter and JetBrains Mono fonts, responsive report styles, shared controls, sliding indicators (`.rp-nav-indicator`, `.rp-slide-pill`), shimmer skeletons, card glow, radar pings, focus ripple, holographic 3D tilt, modal/drawer animations, keyboard focus, mobile navigation, reduced motion and range slider styles. |
 | `src/types/github.ts` | All domain types (`RepoAnalysis`, `HealthPillars`, `HealthDerivedMetrics`, `HealthScoreResult`, `PortfolioAttentionTimeline`, `PortfolioMotionBundle`, `PortfolioDevelopersBundle`, `BotMonitorReport`, `BotActivityEvent`, `BotBacklogSanitationReport`, `SanitationTimeBucket`, `SanitationRepoEntry`, `AtlasRepoModel`, `AtlasDirAgg`, `AtlasFileEntry`, `AtlasLanguageStat`, `AtlasViewDimension`, `AtlasSizeMetric`, `TimeRangeKey`, `MotionRangeKey`, `DeveloperRangeKey`, `BotRangePreset`). |
 | `src/data/demoData.ts` | Built-in offline demo repos & `storytold` Craft family (`getAllDemoAnalyses`, `getDemoRepoAnalysis`, `getDemoProfileBundle`). |
 | `src/data/demoAtlasData.ts` | Offline 5-repo `storytold` universe (`buildDemoAtlasFamily`, `buildDemoAtlasSingle`, `demoHeat`, `demoTrack`) with 100% exact line counts, 3–4 folder levels, and diverse languages for `Tamaño repos`. |
@@ -30,6 +31,7 @@
 | :--- | :--- |
 | `src/services/githubApi.ts` | All GitHub REST + GraphQL calls, Search API throttle queue, rate-limit pub/sub (`subscribeRateLimit`, `getRateLimitState`, `syncRateLimit`), 422 fallback. Key fetchers: `analyzeRepository`, `analyzeRepositoriesBatchGraphQL` (3 repos/call), `fetchGitHubProfileAndRepos`, `fetchOrgTopRepos`, `fetchRepoHistoryEvents` (dual-stream REST), `fetchAggregatedHistoryGraphQL`, `fetchPortfolioAttentionTimelineGraphQL` (6-week flow), `fetchPortfolioMotionGraphQL` (6-frame 2D trajectories), `fetchPortfolioDevelopersByRange` (`24h/7d/30d/90d` via GraphQL + REST fallback; `all` via REST `/contributors`), `fetchBotActivityReport` (custom `[fromMs, toMs]` bot/app monitor via batched GraphQL + REST fallback & automatic `app/<slug>` fallback), `fetchBotBacklogSanitation` & `fetchSanitationSubsetBuckets` (GraphQL batched backlog sanitation excluding configurable merge-train batch titles), `fetchRepoGitTree` (resolves immutable `commitSha` & `isPrivate`), `fetchBlobRawCDN` (`raw.githubusercontent.com`, 0 API quota for public repos), `fetchBlobRawREST`, `fetchBlobsBatchGraphQL`. |
 | `src/services/codeAtlasLoader.ts` | Exact LOC loader (`CodeAtlasLoader`) with strict anti-loop finite state machine: public repos read immutable commit-pinned snapshots via `raw.githubusercontent.com` (0 API quota, 6 concurrent GETs); private repos/fallback use serialized GraphQL batches (~40 blobs/pt, max 1 in flight + spacing to avoid secondary rate limits) and throttled REST fallback (max 2 concurrent, single attempt). |
+| `src/services/atlasCodeFetcher.ts` and `atlasCodeFetcher.test.ts` | LRU SHA-cached file source fetcher for Atlas hover code peek & double-click in-page viewer (`raw.githubusercontent.com` 0-quota primary for public repos, REST fallback for private, offline realistic demo source for demo repos). |
 | `src/services/atlasHistory.ts` and `atlasHistory.test.ts` | On-demand REST commit details (bounded concurrency 2–4) and sampled trees through `fetchAtlasPage` with cancellation, request budgets and a bounded 15-minute memory cache in `storage.ts`. |
 | `src/services/codeAtlasLoader.test.ts` | 6 unit tests covering multi-path priority, 0 API quota on public repos, zero infinite loops on GraphQL `null` misses, throttled REST fallback, serial GraphQL concurrency, and clean raw-CDN demotion for private repos. |
 | `src/services/githubApi.test.ts` | API utility & error-handling tests. |
@@ -58,11 +60,20 @@
 | `src/utils/codeAtlasPhysics.ts` | Multi-repo floating bubble graph & 2D/3D force physics with spatial neighbor lookup (`buildVisibleAtlasGraph` with shared global scale + 80-file expandable cluster grouping, `syncPhysicsBodies`, `stepAtlasPhysics` with frame-rate-compensated `dt`, `warmUpPhysics` time-budgeted settle, `collectSubtreeKeys`, `translateSubtree`, `countPinnedBodies`, `unpinAllBodies`). |
 | `src/utils/atlasSimulation.ts`, `atlasPhysics.worker.ts` and `atlasSimulation.test.ts` | Shared simulation (`WORKER_THRESHOLD = 512`), transferable position buffers, real `dt` compensation, live drag merge (`markManualMove` preserves dragged nodes while neighbors keep reacting), settling, worker fallback and parity checks against all-pairs physics. |
 | `src/utils/codeAtlasPhysics.test.ts` | 3 unit tests covering shared multi-repo sizing, folder expansion/collapse, cluster grouping, finite 2D/3D physics settling, and drag-and-pin subtree translation. |
+| `src/utils/repoPulseEcg.ts` and `repoPulseEcg.test.ts` | Deterministic P-QRS-T cardiac waveform & ECG telemetry profile (`buildRepoEcgProfile`, `sampleEcgWaveform`) derived strictly from real health score and 30d flow. |
+| `src/utils/botComets.ts` and `botComets.test.ts` | Deterministic air-traffic comet trails, landing shockwaves and floating `+1` action badges (`computeBotCometVisuals`) for `BotRouteMap`. |
+| `src/utils/atlasTour.ts` and `atlasTour.test.ts` | Guided cinematic tour stop builder (`buildAtlasTourStops`) for `Tamaño repos` (Size top modules & Heat top active files). |
+| `src/utils/atlasGridLayout.ts` and `atlasGridLayout.test.ts` | Collision-free 2-section size-sorted grid engine (`computeAtlasGridLayout`: Folders/Repos spheres top section + Files/Clusters squares bottom section, largest top-left → right → down, Y-axis aligned for both 2D & 3D). |
+| `src/utils/codeHighlight.ts` and `codeHighlight.test.ts` | Zero-dependency XSS-safe single-line syntax tokenizer (`tokenizeCodeLine`) for Atlas hover code peek & in-page code viewer. |
+| `src/utils/commandPalette.ts` and `commandPalette.test.ts` | Universal `Ctrl+K` command builder & accent-insensitive scored filter (`buildCommandItems`, `filterCommandItems`) covering modes, actions, repos and loaded Atlas files. |
+| `src/utils/shareCardExport.ts` and `shareCardExport.test.ts` | Client-side 1200×630 2× HiDPI Canvas PNG card renderer (`renderShareCardCanvas`, 3 themes) & payload builders for Radiografía, Comparador and Tamaño repos. |
 | `src/utils/format.ts` | `formatCompactNumber`, `getISODateDaysAgo`, `parseRepoInput`, relative date helpers. |
 
 ### UI Components (`src/components/`)
 - **Shared Chrome:**
-  - `Header.tsx` — Top navigation, rate-limit badge, GitHub Token button, Guide toggle. Shares the five mode labels, icons and order in `src/data/sections.ts` with the guide.
+  - `Header.tsx` — Top navigation with sliding indicator, ECG busy logo, `Ctrl K` launcher, rate-limit badge, GitHub Token button (with live `.rp-radar-ping`), Guide toggle. Shares the five mode labels, icons and order in `src/data/sections.ts` with the guide.
+  - `CommandPaletteModal.tsx` — Universal glassmorphic `Ctrl+K` / `⌘K` `<dialog>` searching modes, actions, recent/open repos, and loaded Atlas files/folders.
+  - `ShareCardModal.tsx` — Interactive 3D holographic tilt preview `<dialog>` with 3-theme sliding switcher, PNG download and clipboard image copy.
   - `GuideSidebar.tsx` — Docked guide on desktop and a native modal drawer on mobile. Mode walkthroughs, expandable answers, PR events, score, local history and GitHub token. Opening a topic leaves the current mode intact until the explicit navigation button is used.
   - `TokenModal.tsx` — PAT input/clear modal (saved only in browser `localStorage`).
   - `RateLimitBanner.tsx` — Friendly rate-limit/auth error banner.
@@ -77,7 +88,7 @@
   - `RadiographyView.tsx` — Single-repo query and offline example.
   - `RepoReport.tsx` — Shared single-repo and profile detail report with sticky section navigation, scroll highlighting and controlled simulator.
   - `PrBacklogChart.tsx`, `PrClosureDetail.tsx` — Evolución → Eventos de PRs. Daily queue and flows, optional title filter and day-level investigation with links to evidence.
-  - `VerdictHeader.tsx`, `ActionableInsights.tsx`, `KpiGrid.tsx`, `PillarsBreakdown.tsx` (with 40/70 dividers), `FlowAndRiskPanel.tsx`, `HealthHistoryChart.tsx` (`24h/3d/7d/30d/all` GraphQL/REST chart), `WhatIfSimulator.tsx` (interactive score simulator).
+  - `VerdictHeader.tsx`, `RepoPulseEcg.tsx` (live canvas ECG oscilloscope), `ActionableInsights.tsx`, `KpiGrid.tsx` (`.rp-glow-card` + shimmer), `PillarsBreakdown.tsx` (animated mount bars + 40/70 dividers), `FlowAndRiskPanel.tsx`, `HealthHistoryChart.tsx` (`24h/3d/7d/30d/all` GraphQL/REST chart), `WhatIfSimulator.tsx` (interactive score simulator with live animated `ScoreDial` and pillar bars).
 - **Mode 2 — Usuario / Org & Radar de Atención del Equipo (`src/components/profile/`):**
   - `ProfileExplorerView.tsx` — Search any GitHub user/org, select repos, batch analyze, review movers and Radar, open full radiography and return with filters, focus and scroll preserved, plus shortcut to `Monitor Bot`.
   - `DeveloperAttentionPanel.tsx` — **Radar de Atención del Equipo**: owns unified `visibleRepos` (hiding/showing a repo recalculates the top 100% stacked ribbon, verdict banner, Matrix, Flow & Shared Devs simultaneously) and `hoveredRepoFullName` (cross-hover spotlight across all tabs); directly renders the 100% ribbon, share pills (click to toggle, Aislar button or double-click to solo, `↗` to open radiography), and Tab 2 (`Flujo en el tiempo` 6-week Recharts stacked `AreaChart`).
@@ -89,11 +100,11 @@
   - `BotMonitorView.tsx` — Custom date/time range bot tracker (`6h..6m` + custom, pre-configured for `autocraft-bot[bot]` in `storytold` + offline Demo), manual pre-analysis org repo picker integration, 6 KPIs, live "En qué está trabajando ahora mismo" open PRs panel, unified repo visibility ribbon/pills (`visibleRepos` + `hoveredRepoFullName`), and 4 tabs (default: `Saneamiento del Backlog`).
   - `BotRepoPicker.tsx` — Collapsible pre-analysis checkbox selector for organization scopes (fetches org repos via `fetchGitHubProfileAndRepos` or offline `getDemoBotOrgRepos`), with search, sort (`Recientes` \| `Estrellas` \| `A–Z`), fork/archived toggles, `Top 6` / `Top 12` / `Limpiar`, up to 12 selected repos, and `Volver a automático`.
   - `BotBacklogSanitation.tsx` — Featured Tab 1 (`Saneamiento del Backlog`): configurable merge-train batch exclusion (`Integration batch`), separate merge-train load pill, auto/manual milestones (`Inicio del bot` / `Merge train`), Before-vs-With-Bot verdict & 4 comparative KPIs, dual-view Recharts chart (`Flujo y % absorción` with 100% line & milestone markers | `Backlog acumulado` via backward conservation) for `PRs reales | Issues | Ambos`, and sortable Family Repo Sanitation Matrix with sparklines, coverage tiers, diagnosis badges, and `↗ Radiografía` links.
-  - `BotRouteMap.tsx` — 60fps `requestAnimationFrame` SVG constellation (`viewBox 920x420`) animating the bot flying along curved Bézier arcs between repo stations with action ripples, Play/Pause/Reset, `0.5x/1x/2x/4x`, `Solo saltos`, scrubber with repo-switch ticks, live telemetry HUD, and top transition corridors.
+  - `BotRouteMap.tsx` — 60fps `requestAnimationFrame` SVG constellation (`viewBox 920x446`) animating the bot flying along curved Bézier arcs between repo stations with toggleable color-coded `Cometas` trails, landing shockwaves & floating `+1` badges, action ripples, Play/Pause/Reset, `0.5x/1x/2x/4x`, `Solo saltos`, scrubber with repo-switch ticks, live telemetry HUD, and top transition corridors.
   - `BotTimelineChart.tsx` — Adaptive-granularity stacked bar chart (by repo or by action kind) + per-repo breakdown table with direct `↗ Radiografía` links.
   - `BotWorkLog.tsx` — Searchable & filterable reverse-chronological feed of PRs created/merged, issues solved, issues created, and triage comments with linked-issue badges.
 - **Mode 5 — Tamaño repos (`src/components/atlas/`):**
-  - `CodeAtlasView.tsx` — Standalone edge-to-edge full-viewport multi-repo studio (`1..12` repos) with real Fullscreen mode (`requestFullscreen` + fixed viewport fallback), collapsible right Inspector rail, integrated bottom visual legend HUD, inline multi-repo/org picker drawer, 2D/3D toggle, metric selector (`Líneas` | `Sin vacías` | `Bytes`), `Soltar fijos`, exact counting status/pause/resume, and immutable SHA cache management.
+  - `CodeAtlasView.tsx` — Standalone edge-to-edge full-viewport multi-repo studio (`1..12` repos) with real Fullscreen mode (`requestFullscreen` + fixed viewport fallback), collapsible right Inspector rail, integrated bottom visual legend HUD, inline multi-repo/org picker drawer, sliding pills (`2D | 3D`, `Líneas | Sin vacías | Bytes`), guided cinematic `Tour`, `Rayos X` language isolation, `Tarjeta PNG` export, `atlasBridgeRef` for `Ctrl+K`, `Soltar fijos`, exact counting status/pause/resume (with live `.rp-radar-ping`), and immutable SHA cache management.
   - `useAtlasHistory.ts` and `AtlasHistoryBar.tsx` — Tamaño, Calor · 30 d and Evolución controls, activity ranking, partial coverage, common playback clock and graph transitions.
   - `useAtlasSimulation.ts` — Owns the lazy physics worker and releases it on hide or unmount.
   - `atlasFileSprites.ts` — Shared 2D file drawing, bounded file sprite cache (`AtlasFileSprites`) and glossy depth/heat sphere+aura sprite cache (`AtlasSphereSprites`). Zoomed or highlighted nodes keep crisp vector rendering.
@@ -101,8 +112,9 @@
   - `CodeAtlas2DWebGLCanvas.tsx` — Lazy-loaded Three.js Orthographic WebGL 2D canvas (shares async `three` chunk) for 60fps rendering of 5,000+ nodes, cursor zoom (`{ passive: false }`), drag-and-pin subtrees, rAF-coalesced hover HUD, style-diffed HTML labels (capped at 96), and automatic fallback to `CodeAtlas2DCanvas`.
   - `CodeAtlas2DCanvas.tsx` — Optimized Canvas 2D fallback (unit-scaled file/sphere sprites, batched edges, screen-space LOD, native `{ passive: false }` wheel zoom, non-overlapping labels capped at 96). Suspends `requestAnimationFrame` via `usePanelVisible()`.
   - `CodeAtlas3DCanvas.tsx` — Lazy-loaded Three.js WebGL 3D universe (`MeshPhysicalMaterial` spheres, tilted planetary language torus rings, lit 3D cubes with `EdgesGeometry`, `OrbitControls`, camera-plane raycast 3D node drag-and-pin with subtree follow, starfield, non-overlapping projected HTML labels, and graceful WebGL fallback to 2D).
-  - `AtlasInspectorPanel.tsx` — Side inspector with multi-repo comparative size bars, clickable breadcrumb navigation, exact LOC/non-blank/bytes/files breakdown, full language percentages, sortable children list, and `↗ Radiografía` / GitHub links.
-  - `AtlasHoverHud.tsx` — Floating dark telemetry card showing exact lines, language breakdown bar, and click hints on hover.
+  - `AtlasInspectorPanel.tsx` — Side inspector with multi-repo comparative size bars, clickable breadcrumb navigation, exact LOC/non-blank/bytes/files breakdown, full language percentages, sortable children list, **`Ver código`** in-page modal trigger, and `↗ Radiografía` / GitHub links.
+  - `AtlasHoverHud.tsx` — Floating dark telemetry card showing exact lines, language breakdown bar, debounced **Vista previa del código** peek for files, and click/double-click hints on hover.
+  - `AtlasCodeModal.tsx` — In-page native `<dialog>` source code viewer (works in normal & Fullscreen modes) opened via left double-click on any 2D/3D file or Inspector `Ver código`, featuring syntax highlighting, inline search, line-wrap toggle, copy, and GitHub link.
 
 ---
 

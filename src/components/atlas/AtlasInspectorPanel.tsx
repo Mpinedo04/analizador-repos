@@ -46,6 +46,7 @@ interface AtlasInspectorPanelProps {
   onFocusCurrent: (nodeKey: string) => void;
   onCountFolderNow: (repoFullName: string, dirPath: string) => void;
   onOpenRadiography: (fullName: string, fromDemo?: boolean) => void;
+  onOpenFileCode?: (repo: AtlasRepoModel, file: AtlasFileEntry) => void;
 }
 
 type ChildSortKey = 'metric' | 'bytes' | 'name';
@@ -63,6 +64,7 @@ export function AtlasInspectorPanel({
   onFocusCurrent,
   onCountFolderNow,
   onOpenRadiography,
+  onOpenFileCode,
 }: AtlasInspectorPanelProps) {
   const [childSort, setChildSort] = useState<ChildSortKey>('metric');
 
@@ -335,6 +337,16 @@ export function AtlasInspectorPanel({
             </div>
 
             <div className="flex flex-wrap items-center gap-1.5">
+              {activeFile && onOpenFileCode && (
+                <button
+                  type="button"
+                  onClick={() => onOpenFileCode(activeRepo, activeFile)}
+                  className="inline-flex items-center gap-1 rounded-lg border border-indigo-500/50 bg-indigo-500/20 px-2.5 py-1 text-[11px] font-medium text-indigo-100 transition-colors hover:bg-indigo-500/30 hover:text-white"
+                >
+                  <FileCode2 className="h-3 w-3" />
+                  Ver código
+                </button>
+              )}
               {selectedNode && (
                 <button
                   type="button"
@@ -596,6 +608,12 @@ export function AtlasInspectorPanel({
                           onToggleExpandDir(activeRepo.fullName, item.path);
                         }
                         onSelectAndFocus(item.key, activeRepo.fullName, item.kind, item.path);
+                      }}
+                      onDoubleClick={() => {
+                        if (item.kind === 'file' && onOpenFileCode) {
+                          const f = activeRepo.files.get(item.path);
+                          if (f) onOpenFileCode(activeRepo, f);
+                        }
                       }}
                       className={`flex w-full items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-left text-xs transition-colors ${
                         isSel

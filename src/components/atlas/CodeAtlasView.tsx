@@ -6,13 +6,18 @@ import {
   Building2,
   Check,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   ChevronUp,
   Circle,
+  Compass,
   Focus,
   FoldVertical,
+  ImageDown,
   Import,
   KeyRound,
   Layers,
+  LayoutGrid,
   Loader2,
   Maximize2,
   Minimize2,
@@ -23,6 +28,7 @@ import {
   Play,
   Plus,
   RotateCw,
+  ScanEye,
   Search,
   Sparkles,
   Tag,
@@ -33,6 +39,7 @@ import {
 } from 'lucide-react';
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { buildDemoAtlasFamily } from '../../data/demoAtlasData';
+import { useSlidingIndicator } from '../../hooks/useSlidingIndicator';
 import { CodeAtlasLoader } from '../../services/codeAtlasLoader';
 import {
   GitHubApiError,
@@ -45,12 +52,14 @@ import {
   getLocCacheCount,
 } from '../../services/storage';
 import type {
+  AtlasFileEntry,
   AtlasRepoModel,
   AtlasSizeMetric,
   AtlasViewDimension,
   ProfileRepoItem,
   Watchlist,
 } from '../../types/github';
+import type { AtlasLayoutMode } from '../../utils/atlasGridLayout';
 import {
   DEPTH_LEVEL_PALETTE,
   buildAtlasRepoModel,
@@ -60,6 +69,7 @@ import {
   makeNodeKey,
   mergeRepoLanguages,
 } from '../../utils/codeAtlas';
+import { buildAtlasTourStops, type AtlasTourStop } from '../../utils/atlasTour';
 import { type AtlasGraphNode, buildVisibleAtlasGraph } from '../../utils/codeAtlasPhysics';
 import { formatCompactNumber, parseOrgInput, parseRepoInput } from '../../utils/format';
 import { DemoSpotlight } from '../DemoSpotlight';
@@ -67,12 +77,37 @@ import { QueryPanel } from '../QueryPanel';
 import { RateLimitBanner } from '../RateLimitBanner';
 import { AtlasHistoryBar, HeatRanking } from './AtlasHistoryBar';
 import { useAtlasHistory, useFrameTransition } from './useAtlasHistory';
+import { AtlasCodeModal } from './AtlasCodeModal';
 import { AtlasInspectorPanel } from './AtlasInspectorPanel';
 import { CodeAtlas2DCanvas } from './CodeAtlas2DCanvas';
 
 // Lazy-load Three.js WebGL canvases into an async chunk so initial page load stays fast
 const CodeAtlas2DWebGLCanvas = lazy(() => import('./CodeAtlas2DWebGLCanvas'));
 const CodeAtlas3DCanvas = lazy(() => import('./CodeAtlas3DCanvas'));
+
+export interface AtlasSearchableItem {
+  nodeKey: string;
+  repoFullName: string;
+  kind: 'dir' | 'file';
+  path: string;
+  name: string;
+  detail: string;
+}
+
+export interface AtlasCommandBridge {
+  hasRepos: boolean;
+  dimension: AtlasViewDimension;
+  layoutMode: AtlasLayoutMode;
+  lens: 'size' | 'heat' | 'history';
+  toggleDimension: () => void;
+  toggleLayoutMode: () => void;
+  openLens: (lens: 'size' | 'heat' | 'history') => void;
+  startTour: () => void;
+  loadDemo: () => void;
+  focusItem: (item: AtlasSearchableItem) => void;
+  getSearchableItems: () => AtlasSearchableItem[];
+  openShareCard: () => void;
+}
 
 interface CodeAtlasViewProps {
   hasToken: boolean;
@@ -81,6 +116,12 @@ interface CodeAtlasViewProps {
   importableRepoNames: string[];
   onOpenRadiography: (fullName: string, fromDemo?: boolean) => void;
   onOpenTokenModal: () => void;
+  onOpenShareCard?: (
+    visibleRepos: AtlasRepoModel[],
+    merged: ReturnType<typeof mergeRepoLanguages>,
+    metric: AtlasSizeMetric
+  ) => void;
+  atlasBridgeRef?: React.MutableRefObject<AtlasCommandBridge | null>;
 }
 
 const MAX_MULTI_REPOS = 12;
@@ -91,6 +132,8 @@ export function CodeAtlasView({
   importableRepoNames,
   onOpenRadiography,
   onOpenTokenModal,
+  onOpenShareCard,
+  atlasBridgeRef,
 }: CodeAtlasViewProps) {
   // Multi-repo loaded models
   const [repos, setRepos] = useState<AtlasRepoModel[]>([]);
@@ -102,16 +145,30 @@ export function CodeAtlasView({
 
   // Visualization options
   const [dimension, setDimension] = useState<AtlasViewDimension>('2d');
+  const [layoutMode, setLayoutMode] = useState<AtlasLayoutMode>('graph');
+  const [codeViewerTarget, setCodeViewerTarget] = useState<{
+    repo: AtlasRepoModel;
+    file: AtlasFileEntry;
+  } | null>(null);
   const [webgl2DFailed, setWebgl2DFailed] = useState(false);
   const [baseMetric, setMetric] = useState<AtlasSizeMetric>('lines');
   const [showLabels, setShowLabels] = useState(true);
   const [autoRotate3D, setAutoRotate3D] = useState(true);
   const [languageFilter, setLanguageFilter] = useState<string | null>(null);
+  const [xrayMode, setXrayMode] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [focusRequest, setFocusRequest] = useState<{ key: string; seq: number } | null>(null);
   const [fitSignal, setFitSignal] = useState(0);
   const [unpinSignal, setUnpinSignal] = useState(0);
   const [pinnedCount, setPinnedCount] = useState(0);
+
+  // Guided Cinematic Tour state (2D & 3D)
+  const [tourStops, setTourStops] = useState<AtlasTourStop[]>([]);
+  const [tourIndex, setTourIndex] = useState<number>(-1);
+  const [tourPlaying, setTourPlaying] = useState(false);
+
+  const dimSlider = useSlidingIndicator<HTMLDivElement>(dimension, [repos.length]);
+  const metricSlider = useSlidingIndicator<HTMLDivElement>(baseMetric, [repos.length]);
 
   // Full-viewport studio chrome state (real fullscreen, collapsible inspector, bottom legend, inline add drawer)
   const atlasStageRef = useRef<HTMLDivElement | null>(null);
@@ -148,7 +205,7 @@ export function CodeAtlasView({
       }
     };
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && isFullscreen) {
+      if (e.key === 'Escape' && isFullscreen && !codeViewerTarget) {
         setIsFullscreen(false);
         if (document.fullscreenElement) {
           void document.exitFullscreen().catch(() => {});
@@ -161,7 +218,7 @@ export function CodeAtlasView({
       document.removeEventListener('fullscreenchange', onFsChange);
       window.removeEventListener('keydown', onKeyDown);
     };
-  }, [isFullscreen]);
+  }, [isFullscreen, codeViewerTarget]);
 
   // Inputs & Org multi-repo picker state
   const [repoInput, setRepoInput] = useState('');
@@ -722,6 +779,212 @@ export function CodeAtlasView({
     [visibleRepos]
   );
 
+  // Guided Cinematic Tour helpers
+  const activeTourStop =
+    tourIndex >= 0 && tourIndex < tourStops.length ? tourStops[tourIndex] : null;
+
+  const stopTour = useCallback(() => {
+    setTourPlaying(false);
+    setTourIndex(-1);
+    setTourStops([]);
+  }, []);
+
+  const applyTourStop = useCallback((stop: AtlasTourStop) => {
+    setExpandedKeys((prev) => {
+      const next = new Set(prev);
+      for (const k of stop.ancestorsToExpand) next.add(k);
+      return next;
+    });
+    if (stop.kind === 'file') {
+      const folderPath = stop.path.includes('/') ? stop.path.slice(0, stop.path.lastIndexOf('/')) : '';
+      const clusterKey = makeNodeKey(stop.repoFullName, 'cluster', folderPath);
+      setExpandedClusterKeys((prev) => new Set(prev).add(clusterKey));
+    }
+    setSelectedKey(stop.nodeKey);
+    // Defer focus by 1 frame so newly expanded bodies exist before camera glides
+    setTimeout(() => {
+      setFocusRequest((prev) => ({ key: stop.nodeKey, seq: (prev?.seq ?? 0) + 1 }));
+    }, 60);
+  }, []);
+
+  const handleStartTour = useCallback(() => {
+    const stops = buildAtlasTourStops({
+      repos: visibleRepos,
+      visibleRepoKeys,
+      metric,
+      heat: history.heat,
+      maxStops: 5,
+    });
+    if (stops.length === 0) return;
+    setTourStops(stops);
+    setTourIndex(0);
+    setTourPlaying(true);
+    applyTourStop(stops[0]);
+  }, [visibleRepos, visibleRepoKeys, metric, history.heat, applyTourStop]);
+
+  const handleStepTour = useCallback(
+    (delta: number) => {
+      if (tourStops.length === 0) return;
+      const nextIdx = (tourIndex + delta + tourStops.length) % tourStops.length;
+      setTourIndex(nextIdx);
+      applyTourStop(tourStops[nextIdx]);
+    },
+    [tourStops, tourIndex, applyTourStop]
+  );
+
+  useEffect(() => {
+    if (!tourPlaying || tourStops.length === 0 || tourIndex < 0) return;
+    const timer = setTimeout(() => {
+      if (tourIndex + 1 >= tourStops.length) {
+        setTourPlaying(false);
+        setFitSignal((n) => n + 1);
+      } else {
+        const nextIdx = tourIndex + 1;
+        setTourIndex(nextIdx);
+        applyTourStop(tourStops[nextIdx]);
+      }
+    }, 2800);
+    return () => clearTimeout(timer);
+  }, [tourPlaying, tourStops, tourIndex, applyTourStop]);
+
+  // Cancel Tour cleanly on Escape
+  useEffect(() => {
+    if (tourIndex < 0) return;
+    const onEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') stopTour();
+    };
+    window.addEventListener('keydown', onEsc);
+    return () => window.removeEventListener('keydown', onEsc);
+  }, [tourIndex, stopTour]);
+
+  // Toggle Rayos X language isolation cleanly
+  const handleToggleXray = useCallback(() => {
+    if (xrayMode) {
+      setXrayMode(false);
+      setLanguageFilter(null);
+      return;
+    }
+    setXrayMode(true);
+    if (!languageFilter && portfolioMerged.stats.length > 0) {
+      setLanguageFilter(portfolioMerged.stats[0].language);
+    }
+  }, [xrayMode, languageFilter, portfolioMerged.stats]);
+
+  // Toggle size-sorted 2-section Grid layout (Folders + Files largest -> smallest)
+  const handleToggleLayoutMode = useCallback(() => {
+    setLayoutMode((prev) => {
+      const next: AtlasLayoutMode = prev === 'grid' ? 'graph' : 'grid';
+      if (next === 'grid' && fileNodeCount === 0 && visibleRepos.length > 0) {
+        const totalFiles = visibleRepos.reduce((sum, r) => sum + r.files.size, 0);
+        const expandAll = totalFiles <= 400;
+        const nextExpanded = new Set(expandedKeys);
+        for (const repo of visibleRepos) {
+          for (const dir of repo.dirs.values()) {
+            if (dir.childDirs.length === 0 && dir.childFiles.length === 0) continue;
+            if (expandAll || dir.depth === 0) {
+              nextExpanded.add(makeNodeKey(repo.fullName, 'dir', dir.path));
+            }
+          }
+        }
+        setExpandedKeys(nextExpanded);
+      }
+      return next;
+    });
+  }, [fileNodeCount, visibleRepos, expandedKeys]);
+
+  const handleOpenFileCode = useCallback((repo: AtlasRepoModel, file: AtlasFileEntry) => {
+    setCodeViewerTarget({ repo, file });
+  }, []);
+
+  const handleFileDoubleClick = useCallback(
+    (node: AtlasGraphNode) => {
+      if (node.kind !== 'file' || !node.fileEntry) return;
+      const repo = reposByFullName.get(node.repoFullName.toLowerCase());
+      if (!repo) return;
+      setSelectedKey(node.key);
+      setCodeViewerTarget({ repo, file: node.fileEntry });
+    },
+    [reposByFullName]
+  );
+
+  // Expose live Atlas bridge for global Ctrl+K Command Palette
+  useEffect(() => {
+    if (!atlasBridgeRef) return;
+    atlasBridgeRef.current = {
+      hasRepos: repos.length > 0,
+      dimension,
+      layoutMode,
+      lens: history.lens,
+      toggleDimension: () => {
+        setFocusRequest(null);
+        setDimension((d) => (d === '2d' ? '3d' : '2d'));
+      },
+      toggleLayoutMode: handleToggleLayoutMode,
+      openLens: (lens) => {
+        if (repos.length > 0) void history.open(lens);
+      },
+      startTour: () => {
+        if (repos.length > 0) handleStartTour();
+      },
+      loadDemo: () => handleLoadDemoFamily(),
+      focusItem: (item) => {
+        if (item.kind === 'file') {
+          const folder = item.path.includes('/') ? item.path.slice(0, item.path.lastIndexOf('/')) : '';
+          setExpandedClusterKeys((prev) =>
+            new Set(prev).add(makeNodeKey(item.repoFullName, 'cluster', folder))
+          );
+        }
+        handleSelectAndFocus(item.nodeKey, item.repoFullName, item.kind, item.path);
+      },
+      getSearchableItems: () => {
+        const out: AtlasSearchableItem[] = [];
+        for (const repo of visibleRepos) {
+          for (const dir of repo.dirs.values()) {
+            if (dir.depth === 0 || dir.depth > 3) continue;
+            out.push({
+              nodeKey: makeNodeKey(repo.fullName, 'dir', dir.path),
+              repoFullName: repo.fullName,
+              kind: 'dir',
+              path: dir.path,
+              name: `${repo.name}/${dir.path}`,
+              detail: `${dir.files} archivos · ${formatBytes(dir.size)}`,
+            });
+          }
+          for (const file of repo.files.values()) {
+            out.push({
+              nodeKey: makeNodeKey(repo.fullName, 'file', file.path),
+              repoFullName: repo.fullName,
+              kind: 'file',
+              path: file.path,
+              name: file.name,
+              detail: `${repo.name}/${file.path} · ${file.language}`,
+            });
+          }
+        }
+        return out;
+      },
+      openShareCard: () => {
+        if (visibleRepos.length > 0) {
+          onOpenShareCard?.(visibleRepos, portfolioMerged, metric);
+        }
+      },
+    };
+  }, [
+    atlasBridgeRef,
+    repos.length,
+    dimension,
+    layoutMode,
+    history,
+    handleToggleLayoutMode,
+    handleStartTour,
+    handleLoadDemoFamily,
+    handleSelectAndFocus,
+    visibleRepos,
+    portfolioMerged,
+    metric,
+    onOpenShareCard,
+  ]);
+
   const multiRepoLoaderSection = (
     <section
       className={
@@ -1209,9 +1472,12 @@ export function CodeAtlasView({
                     100% exacto
                   </span>
                 ) : (
-                  <span className="inline-flex items-center gap-1 text-amber-200">
+                  <span className="inline-flex items-center gap-1.5 text-amber-200">
                     {!loaderStatus.paused && !loaderStatus.rateLimited ? (
-                      <Loader2 className="h-3 w-3 animate-spin text-indigo-400" />
+                      <span className="relative flex h-2 w-2 items-center justify-center">
+                        <span className="rp-radar-ping absolute inline-flex h-full w-full rounded-full bg-indigo-400" />
+                        <span className="relative inline-flex h-1.5 w-1.5 rounded-full bg-indigo-400" />
+                      </span>
                     ) : (
                       <AlertTriangle className="h-3 w-3 text-amber-400" />
                     )}
@@ -1317,15 +1583,24 @@ export function CodeAtlasView({
         {/* Row 2: Main Interactive Controls + Real Fullscreen + Collapsible Inspector Toggle */}
         <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5">
           <div className="flex flex-wrap items-center gap-1.5 max-sm:w-full max-sm:flex-nowrap max-sm:overflow-x-auto max-sm:[&>*]:shrink-0">
-            {/* 2D vs 3D WebGL Switcher */}
-            <div className="inline-flex items-center rounded-lg border border-zinc-800 bg-zinc-950/90 p-0.5 text-[11px]">
+            {/* 2D vs 3D WebGL Switcher with sliding pill */}
+            <div
+              ref={dimSlider.containerRef}
+              className="relative inline-flex items-center rounded-lg border border-zinc-800 bg-zinc-950/90 p-0.5 text-[11px]"
+            >
+              <span
+                aria-hidden="true"
+                className="rp-slide-pill bg-indigo-500 shadow-sm"
+                style={dimSlider.indicatorStyle}
+              />
               <button
                 type="button"
+                data-slide-key="2d"
                 onClick={() => { setFocusRequest(null); setDimension('2d'); }}
                 aria-pressed={dimension === '2d'}
-                className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 font-semibold transition-colors ${
+                className={`relative z-10 inline-flex items-center gap-1 rounded-md px-2.5 py-1 font-semibold transition-colors ${
                   dimension === '2d'
-                    ? 'bg-indigo-500 text-white shadow-sm'
+                    ? 'text-white'
                     : 'text-zinc-400 hover:text-zinc-200'
                 }`}
               >
@@ -1334,11 +1609,12 @@ export function CodeAtlasView({
               </button>
               <button
                 type="button"
+                data-slide-key="3d"
                 onClick={() => { setFocusRequest(null); setDimension('3d'); }}
                 aria-pressed={dimension === '3d'}
-                className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 font-semibold transition-colors ${
+                className={`relative z-10 inline-flex items-center gap-1 rounded-md px-2.5 py-1 font-semibold transition-colors ${
                   dimension === '3d'
-                    ? 'bg-indigo-500 text-white shadow-sm'
+                    ? 'text-white'
                     : 'text-zinc-400 hover:text-zinc-200'
                 }`}
               >
@@ -1347,8 +1623,16 @@ export function CodeAtlasView({
               </button>
             </div>
 
-            {/* Exact Metric Selector (Lines | Non-Blank | Real Bytes) */}
-            <div className="inline-flex items-center rounded-lg border border-zinc-800 bg-zinc-950/80 p-0.5 text-[11px]">
+            {/* Exact Metric Selector (Lines | Non-Blank | Real Bytes) with sliding pill */}
+            <div
+              ref={metricSlider.containerRef}
+              className="relative inline-flex items-center rounded-lg border border-zinc-800 bg-zinc-950/80 p-0.5 text-[11px]"
+            >
+              <span
+                aria-hidden="true"
+                className="rp-slide-pill bg-zinc-800"
+                style={metricSlider.indicatorStyle}
+              />
               {([
                 ['lines', 'Líneas'],
                 ['nonBlank', 'Sin vacías'],
@@ -1357,12 +1641,13 @@ export function CodeAtlasView({
                 <button
                   key={key}
                   type="button"
+                  data-slide-key={key}
                   onClick={() => setMetric(key)}
                   disabled={historical && key !== 'bytes'}
                   title={historical ? 'La evolución muestra el tamaño de cada versión en bytes' : undefined}
-                  className={`rounded-md px-2 py-1 font-medium transition-colors disabled:opacity-40 ${
+                  className={`relative z-10 rounded-md px-2 py-1 font-medium transition-colors disabled:opacity-40 ${
                     metric === key
-                      ? 'bg-zinc-800 text-zinc-100'
+                      ? 'text-zinc-100'
                       : 'text-zinc-400 hover:text-zinc-200'
                   }`}
                 >
@@ -1370,6 +1655,25 @@ export function CodeAtlasView({
                 </button>
               ))}
             </div>
+
+            <button
+              type="button"
+              onClick={handleToggleLayoutMode}
+              aria-pressed={layoutMode === 'grid'}
+              title={
+                layoutMode === 'grid'
+                  ? 'Volver al mapa flotante interactivo (constelación)'
+                  : 'Ordenar carpetas (bolas) y archivos (cuadrados) en cuadrícula de mayor a menor'
+              }
+              className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-medium transition-colors ${
+                layoutMode === 'grid'
+                  ? 'border-sky-400/55 bg-sky-500/20 text-sky-100'
+                  : 'border-zinc-800 bg-zinc-950/70 text-zinc-300 hover:border-sky-400/40 hover:text-sky-200'
+              }`}
+            >
+              <LayoutGrid className="h-3.5 w-3.5" />
+              Ordenar por tamaño
+            </button>
 
             <button
               type="button"
@@ -1443,6 +1747,48 @@ export function CodeAtlasView({
               <Focus className="h-3 w-3" />
               Encuadrar
             </button>
+
+            <button
+              type="button"
+              onClick={() => (activeTourStop ? stopTour() : handleStartTour())}
+              aria-pressed={Boolean(activeTourStop)}
+              title="Tour guiado automático por los módulos más grandes o archivos más calientes"
+              className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-medium transition-colors ${
+                activeTourStop
+                  ? 'border-violet-400/50 bg-violet-500/20 text-violet-200'
+                  : 'border-zinc-800 bg-zinc-950/70 text-zinc-300 hover:border-violet-400/40 hover:text-violet-200'
+              }`}
+            >
+              <Compass className="h-3 w-3" />
+              Tour
+            </button>
+
+            <button
+              type="button"
+              onClick={handleToggleXray}
+              aria-pressed={xrayMode}
+              title="Modo Rayos X: aísla el lenguaje seleccionado atenuando el resto del árbol"
+              className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-medium transition-colors ${
+                xrayMode
+                  ? 'border-cyan-400/50 bg-cyan-500/20 text-cyan-200'
+                  : 'border-zinc-800 bg-zinc-950/70 text-zinc-300 hover:border-cyan-400/40 hover:text-cyan-200'
+              }`}
+            >
+              <ScanEye className="h-3 w-3" />
+              Rayos X
+            </button>
+
+            {onOpenShareCard && (
+              <button
+                type="button"
+                onClick={() => onOpenShareCard(visibleRepos, portfolioMerged, metric)}
+                title="Generar tarjeta visual 3D en PNG para compartir"
+                className="inline-flex items-center gap-1 rounded-lg border border-zinc-800 bg-zinc-950/70 px-2 py-1 text-[11px] font-medium text-zinc-300 hover:border-indigo-400/40 hover:text-indigo-200"
+              >
+                <ImageDown className="h-3 w-3" />
+                <span className="hidden xl:inline">Tarjeta PNG</span>
+              </button>
+            )}
           </div>
 
           <div className="flex items-center gap-1.5">
@@ -1582,9 +1928,13 @@ export function CodeAtlasView({
                 fitSignal={fitSignal}
                 unpinSignal={unpinSignal}
                 isFullscreen={isFullscreen}
+                layoutMode={layoutMode}
+                xrayActive={xrayMode}
+                onUserInteract={stopTour}
                 onToggleFullscreen={toggleFullscreen}
                 onPinnedCountChange={setPinnedCount}
                 onNodeClick={handleNodeClick}
+                onFileDoubleClick={handleFileDoubleClick}
               />
             ) : (
               <Suspense
@@ -1601,9 +1951,13 @@ export function CodeAtlasView({
                     fitSignal={fitSignal}
                     unpinSignal={unpinSignal}
                     isFullscreen={isFullscreen}
+                    layoutMode={layoutMode}
+                    xrayActive={xrayMode}
+                    onUserInteract={stopTour}
                     onToggleFullscreen={toggleFullscreen}
                     onPinnedCountChange={setPinnedCount}
                     onNodeClick={handleNodeClick}
+                    onFileDoubleClick={handleFileDoubleClick}
                   />
                 }
               >
@@ -1619,9 +1973,13 @@ export function CodeAtlasView({
                   fitSignal={fitSignal}
                   unpinSignal={unpinSignal}
                   isFullscreen={isFullscreen}
+                  layoutMode={layoutMode}
+                  xrayActive={xrayMode}
+                  onUserInteract={stopTour}
                   onToggleFullscreen={toggleFullscreen}
                   onPinnedCountChange={setPinnedCount}
                   onNodeClick={handleNodeClick}
+                  onFileDoubleClick={handleFileDoubleClick}
                   onFallbackToCanvas={() => setWebgl2DFailed(true)}
                 />
               </Suspense>
@@ -1648,12 +2006,73 @@ export function CodeAtlasView({
                 fitSignal={fitSignal}
                 unpinSignal={unpinSignal}
                 isFullscreen={isFullscreen}
+                layoutMode={layoutMode}
+                xrayActive={xrayMode}
+                onUserInteract={stopTour}
                 onToggleFullscreen={toggleFullscreen}
                 onPinnedCountChange={setPinnedCount}
                 onNodeClick={handleNodeClick}
+                onFileDoubleClick={handleFileDoubleClick}
                 onFallbackTo2D={() => setDimension('2d')}
               />
             </Suspense>
+          )}
+
+          {/* Floating Guided Tour HUD */}
+          {activeTourStop && (
+            <div className="pointer-events-auto absolute left-1/2 top-12 z-20 flex w-[min(460px,calc(100%-1.5rem))] -translate-x-1/2 items-center justify-between gap-3 rounded-xl border border-violet-400/40 bg-[#0d0d16]/92 px-3 py-2 text-xs shadow-2xl backdrop-blur-md">
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center gap-2">
+                  <span
+                    className="h-2 w-2 shrink-0 rounded-full"
+                    style={{ backgroundColor: activeTourStop.accentColor }}
+                  />
+                  <span className="font-mono text-[10px] font-semibold uppercase tracking-wider text-violet-300">
+                    Tour {tourIndex + 1}/{tourStops.length}
+                  </span>
+                  <span className="truncate font-mono text-xs font-semibold text-zinc-100">
+                    {activeTourStop.title}
+                  </span>
+                </div>
+                <p className="mt-0.5 truncate text-[11px] text-zinc-400">
+                  {activeTourStop.caption}
+                </p>
+              </div>
+              <div className="flex shrink-0 items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => handleStepTour(-1)}
+                  aria-label="Parada anterior del tour"
+                  className="rounded-md border border-zinc-800 bg-zinc-900/80 p-1 text-zinc-300 hover:border-zinc-700 hover:text-white"
+                >
+                  <ChevronLeft className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setTourPlaying((p) => !p)}
+                  aria-label={tourPlaying ? 'Pausar tour' : 'Reanudar tour'}
+                  className="rounded-md border border-violet-400/40 bg-violet-500/20 p-1 text-violet-200 hover:bg-violet-500/30"
+                >
+                  {tourPlaying ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleStepTour(1)}
+                  aria-label="Siguiente parada del tour"
+                  className="rounded-md border border-zinc-800 bg-zinc-900/80 p-1 text-zinc-300 hover:border-zinc-700 hover:text-white"
+                >
+                  <ChevronRight className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={stopTour}
+                  aria-label="Cerrar tour"
+                  className="rounded-md p-1 text-zinc-400 hover:bg-zinc-800 hover:text-white"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </div>
           )}
 
           {/* Integrated Translucent Bottom Visual Legend HUD (zero loose boxes!) */}
@@ -1810,11 +2229,20 @@ export function CodeAtlasView({
                   }
                 }}
                 onOpenRadiography={onOpenRadiography}
+                onOpenFileCode={handleOpenFileCode}
               />
             </div>
           </aside>
         )}
       </div>
+
+      {codeViewerTarget && (
+        <AtlasCodeModal
+          repo={codeViewerTarget.repo}
+          file={codeViewerTarget.file}
+          onClose={() => setCodeViewerTarget(null)}
+        />
+      )}
     </div>
   );
 }

@@ -5,6 +5,11 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import type { AtlasRepoModel, AtlasSizeMetric } from '../../types/github';
+import {
+  computeAtlasGridLayout,
+  type AtlasGridLayoutResult,
+  type AtlasLayoutMode,
+} from '../../utils/atlasGridLayout';
 import { WORKER_THRESHOLD } from '../../utils/atlasSimulation';
 import { formatBytes } from '../../utils/codeAtlas';
 import type { AtlasGraphNode, AtlasVisibleGraph, PhysicsBody } from '../../utils/codeAtlasPhysics';
@@ -33,9 +38,13 @@ interface CodeAtlas3DCanvasProps {
   fitSignal: number;
   unpinSignal: number;
   isFullscreen: boolean;
+  layoutMode?: AtlasLayoutMode;
+  xrayActive?: boolean;
+  onUserInteract?: () => void;
   onToggleFullscreen: () => void;
   onPinnedCountChange: (count: number) => void;
   onNodeClick: (node: AtlasGraphNode) => void;
+  onFileDoubleClick?: (node: AtlasGraphNode) => void;
   onFallbackTo2D: () => void;
 }
 
@@ -106,15 +115,23 @@ export default function CodeAtlas3DCanvas({
   fitSignal,
   unpinSignal,
   isFullscreen,
+  layoutMode = 'graph',
+  xrayActive = false,
+  onUserInteract,
   onToggleFullscreen,
   onPinnedCountChange,
   onNodeClick,
+  onFileDoubleClick,
   onFallbackTo2D,
 }: CodeAtlas3DCanvasProps) {
   const panelVisible = usePanelVisible();
   const simulation = useAtlasSimulation(true, panelVisible);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const labelOverlayRef = useRef<HTMLDivElement | null>(null);
+  const foldersHeaderRef = useRef<HTMLDivElement | null>(null);
+  const filesHeaderRef = useRef<HTMLDivElement | null>(null);
+  const gridLayoutRef = useRef<AtlasGridLayoutResult | null>(null);
+  const lastClickRef = useRef<{ key: string; time: number }>({ key: '', time: 0 });
 
   const bodiesRef = useRef<Map<string, PhysicsBody>>(new Map());
   const graphRef = useRef<AtlasVisibleGraph>(graph);
@@ -144,6 +161,7 @@ export default function CodeAtlas3DCanvas({
   const [hoveredNode, setHoveredNode] = useState<AtlasGraphNode | null>(null);
   const [hudRight, setHudRight] = useState(false);
   const [webglError, setWebglError] = useState<string | null>(null);
+  const [focusPulseSeq, setFocusPulseSeq] = useState<number | null>(null);
 
   const propsRef = useRef({
     metric,
@@ -152,7 +170,11 @@ export default function CodeAtlas3DCanvas({
     searchQuery,
     showLabels,
     autoRotate,
+    layoutMode,
+    xrayActive,
+    onUserInteract,
     onNodeClick,
+    onFileDoubleClick,
     onPinnedCountChange,
   });
   propsRef.current = {
@@ -162,7 +184,11 @@ export default function CodeAtlas3DCanvas({
     searchQuery,
     showLabels,
     autoRotate,
+    layoutMode,
+    xrayActive,
+    onUserInteract,
     onNodeClick,
+    onFileDoubleClick,
     onPinnedCountChange,
   };
 
@@ -191,6 +217,30 @@ export default function CodeAtlas3DCanvas({
     const nodes = graphRef.current.nodes;
     const bodies = bodiesRef.current;
     if (!cam || !ctrl || nodes.length === 0) return;
+
+    if (propsRef.current.layoutMode === 'grid' && gridLayoutRef.current) {
+      const gl = gridLayoutRef.current;
+      const cx = (gl.minX + gl.maxX) * 0.5;
+      const cy = (gl.minY + gl.maxY) * 0.5;
+      const spanX = Math.max(220, gl.maxX - gl.minX + 120);
+      const spanY = Math.max(220, gl.maxY - gl.minY + 140);
+      const vFov = (cam.fov * Math.PI) / 180;
+      const hFov = 2 * Math.atan(Math.tan(vFov / 2) * Math.max(0.5, cam.aspect));
+      const distY = spanY / (2 * Math.tan(vFov / 2));
+      const distX = spanX / (2 * Math.tan(hFov / 2));
+      const dist = Math.max(260, Math.min(2800, Math.max(distX, distY) * 1.08));
+      const center = new THREE.Vector3(cx, cy, 0);
+      const camPos = new THREE.Vector3(cx, cy, dist);
+      if (immediate) {
+        flyTargetRef.current.active = false;
+        cam.position.copy(camPos);
+        ctrl.target.copy(center);
+        ctrl.update();
+      } else {
+        flyTargetRef.current = { active: true, lookAt: center, camPos };
+      }
+      return;
+    }
 
     const box = new THREE.Box3();
     for (const node of nodes) {
@@ -361,9 +411,10 @@ export default function CodeAtlas3DCanvas({
     // Capture phase runs BEFORE OrbitControls' bubble-phase listener so grabbing a sphere disables orbit cleanly
     const onDownCapture = (ev: PointerEvent) => {
       initialFitFrames.current = 0;
+      propsRef.current.onUserInteract?.();
       if (ev.button !== 0) return;
       const hit = pickNode(ev.clientX, ev.clientY);
-      if (hit) {
+      if (hit && propsRef.current.layoutMode !== 'grid') {
         const rec = instancesRef.current?.records.get(hit.key);
         if (rec) {
           camera.getWorldDirection(camForward);
@@ -431,7 +482,11 @@ export default function CodeAtlas3DCanvas({
         hoveredKeyRef.current = nextKey;
         hoverDirtyRef.current = true;
       }
-      renderer.domElement.style.cursor = hit ? 'grab' : 'move';
+      renderer.domElement.style.cursor = hit
+        ? propsRef.current.layoutMode === 'grid'
+          ? 'pointer'
+          : 'grab'
+        : 'move';
       if (hit) {
         const bounds = renderer.domElement.getBoundingClientRect();
         const nextRight = ev.clientX - bounds.left < bounds.width * 0.48;
@@ -439,6 +494,21 @@ export default function CodeAtlas3DCanvas({
           hudRightRef.current = nextRight;
           hoverDirtyRef.current = true;
         }
+      }
+    };
+
+    const handleCleanNodeClick = (hit: AtlasGraphNode) => {
+      propsRef.current.onNodeClick(hit);
+      if (hit.kind === 'file') {
+        const now = performance.now();
+        if (lastClickRef.current.key === hit.key && now - lastClickRef.current.time <= 380) {
+          lastClickRef.current = { key: '', time: 0 };
+          propsRef.current.onFileDoubleClick?.(hit);
+        } else {
+          lastClickRef.current = { key: hit.key, time: now };
+        }
+      } else {
+        lastClickRef.current = { key: '', time: 0 };
       }
     };
 
@@ -452,11 +522,13 @@ export default function CodeAtlas3DCanvas({
         renderer.domElement.style.cursor = 'grab';
         if (!wasMoved && ev) {
           const hit = graphRef.current.nodeByKey.get(draggedKey) ?? null;
-          if (hit) {
-            propsRef.current.onNodeClick(hit);
-          }
+          if (hit) handleCleanNodeClick(hit);
         }
         return;
+      }
+      if (bgDownPos && ev && Math.hypot(ev.clientX - bgDownPos.x, ev.clientY - bgDownPos.y) <= 5) {
+        const hit = pickNode(ev.clientX, ev.clientY);
+        if (hit) handleCleanNodeClick(hit);
       }
       bgDownPos = null;
     };
@@ -516,10 +588,25 @@ export default function CodeAtlas3DCanvas({
   useEffect(() => {
     graphRef.current = graph;
     const spawned = syncPhysicsBodies(graph, bodiesRef.current, true);
-    if (spawned > 0 && graph.nodes.length < WORKER_THRESHOLD) {
-      warmUpPhysics(graph, bodiesRef.current, { is3D: true, maxSteps: 6, budgetMs: 4 });
+    if (layoutMode === 'grid') {
+      gridLayoutRef.current = computeAtlasGridLayout(graph, true);
+      if (spawned > 0) {
+        for (const [k, pt] of gridLayoutRef.current.positions) {
+          const b = bodiesRef.current.get(k);
+          if (b && Math.hypot(b.x, b.y, b.z) < 1) {
+            b.x = pt.x;
+            b.y = pt.y;
+            b.z = pt.z;
+          }
+        }
+      }
+    } else {
+      gridLayoutRef.current = null;
+      if (spawned > 0 && graph.nodes.length < WORKER_THRESHOLD) {
+        warmUpPhysics(graph, bodiesRef.current, { is3D: true, maxSteps: 6, budgetMs: 4 });
+      }
+      if (spawned > 0) simulation.wake();
     }
-    if (spawned > 0) simulation.wake();
     syncSceneMeshes(graph);
 
     if (hoveredKeyRef.current && !graph.nodeByKey.has(hoveredKeyRef.current)) {
@@ -529,7 +616,21 @@ export default function CodeAtlas3DCanvas({
       setHoveredNode(graph.nodeByKey.get(hoveredKeyRef.current) ?? null);
     }
     propsRef.current.onPinnedCountChange(countPinnedBodies(bodiesRef.current));
-  }, [graph, syncSceneMeshes, simulation]);
+  }, [graph, layoutMode, syncSceneMeshes, simulation]);
+
+  // Smoothly frame frontal 3D gallery wall when entering Grid mode, or wake constellation returning to Graph
+  useEffect(() => {
+    if (layoutMode === 'grid') {
+      gridLayoutRef.current = computeAtlasGridLayout(graphRef.current, true);
+      initialFitFrames.current = 0;
+      fitCamera3D(false);
+    } else {
+      gridLayoutRef.current = null;
+      simulation.wake();
+      const timer = setTimeout(() => fitCamera3D(false), 180);
+      return () => clearTimeout(timer);
+    }
+  }, [layoutMode, fitCamera3D, simulation]);
 
   useEffect(() => {
     if (fitSignal > 0) fitCamera3D(false);
@@ -561,6 +662,12 @@ export default function CodeAtlas3DCanvas({
       lookAt: target,
       camPos: target.clone().add(dir.multiplyScalar(offsetDist)),
     };
+    setFocusPulseSeq(focusRequest.seq);
+    const timer = setTimeout(
+      () => setFocusPulseSeq((prev) => (prev === focusRequest.seq ? null : prev)),
+      760
+    );
+    return () => clearTimeout(timer);
   }, [focusRequest]);
 
   // 60fps animation loop (suspended automatically when panel is inactive via usePanelVisible)
@@ -597,15 +704,32 @@ export default function CodeAtlas3DCanvas({
         searchQuery: activeSearch,
         showLabels: activeLabels,
         autoRotate: activeAutoRotate,
+        layoutMode: activeLayout,
+        xrayActive: activeXray,
       } = propsRef.current;
 
-      simulation.tick(
-        currentGraph,
-        bodies,
-        draggingNodeKeyRef.current ?? hoveredKeyRef.current,
-        reducedMotion,
-        ts
-      );
+      const isGrid = activeLayout === 'grid' && gridLayoutRef.current !== null;
+      if (isGrid && gridLayoutRef.current) {
+        const lerp = reducedMotion ? 1 : 0.16;
+        for (const [key, pt] of gridLayoutRef.current.positions) {
+          const b = bodies.get(key);
+          if (!b) continue;
+          b.x += (pt.x - b.x) * lerp;
+          b.y += (pt.y - b.y) * lerp;
+          b.z += (pt.z - b.z) * lerp;
+          b.vx = 0;
+          b.vy = 0;
+          b.vz = 0;
+        }
+      } else {
+        simulation.tick(
+          currentGraph,
+          bodies,
+          draggingNodeKeyRef.current ?? hoveredKeyRef.current,
+          reducedMotion,
+          ts
+        );
+      }
 
       // Smooth camera fly-to
       if (initialFitFrames.current > 0 && --initialFitFrames.current === 0) fitCamera3D(reducedMotion);
@@ -621,6 +745,7 @@ export default function CodeAtlas3DCanvas({
       }
 
       controls.autoRotate =
+        !isGrid &&
         activeAutoRotate &&
         !reducedMotion &&
         !hoveredKeyRef.current &&
@@ -642,7 +767,7 @@ export default function CodeAtlas3DCanvas({
         const matches = !hasFilter || nodeMatchesFilters(node, activeLang, activeSearch);
         const dimmed = hasFilter && !matches && !isHovered && !isSelected;
 
-        const isStatic = reducedMotion || isHovered || Boolean(b.pinned) || draggingNodeKeyRef.current === node.key;
+        const isStatic = isGrid || reducedMotion || isHovered || Boolean(b.pinned) || draggingNodeKeyRef.current === node.key;
         const bobY = isStatic ? 0 : Math.sin(t * 1.15 + b.phase) * 2.4;
         const bobX = isStatic ? 0 : Math.cos(t * 0.8 + b.phase * 1.2) * 1.4;
         rec.position.set(b.x + bobX, b.y + bobY, b.z);
@@ -651,17 +776,56 @@ export default function CodeAtlas3DCanvas({
         const baseScale = node.kind === 'file' || node.kind === 'cluster' ? radius * 1.85 : radius;
         const boost = isHovered ? 1.14 : isSelected ? 1.07 : 1;
         const isBox = node.kind === 'file' || node.kind === 'cluster';
-        const spin = reducedMotion ? 0 : t * (isBox ? 0.45 : 0.22) + b.phase;
-        const tilt = reducedMotion || !isBox ? 0 : Math.sin(t * 0.32 + b.phase) * 0.35;
+        const spin = reducedMotion ? 0 : t * (isBox ? (isGrid ? 0.25 : 0.45) : 0.22) + b.phase;
+        const tilt = reducedMotion || !isBox ? 0 : Math.sin(t * 0.32 + b.phase) * (isGrid ? 0.18 : 0.35);
         const fade = node.transition?.exiting ? radius / node.transition.from : 1;
-        const baseLight = (node.touches ?? 0) >= 3 ? 0.55 : node.kind === 'repo' ? 0.28 : 0.2;
-        const light = isHovered ? 0.65 : isSelected ? 0.46 : dimmed ? 0.04 : baseLight;
-        const outline = dimmed ? 0.08 : isHovered || isSelected ? 0.98 : 0.65;
-        const opacity = (dimmed ? 0.14 : 0.96) * fade;
+        const isHot = (node.touches ?? 0) >= 3;
+        const heatBeat = isHot && !reducedMotion ? 0.5 + 0.5 * Math.sin(t * 3.1 + b.phase) : 0.5;
+        const baseLight = isHot
+          ? 0.44 + heatBeat * 0.3
+          : node.kind === 'repo'
+            ? 0.28
+            : 0.2;
+        const light = isHovered ? 0.68 : isSelected ? 0.48 : dimmed ? 0.03 : baseLight;
+        const outline = dimmed ? (activeXray ? 0.04 : 0.08) : isHovered || isSelected ? 0.98 : 0.65;
+        const opacity = (dimmed ? (activeXray ? 0.06 : 0.14) : 0.96) * fade;
         instances.update(rec, baseScale * boost, spin, tilt, light, opacity, outline * fade, !dimmed);
       }
-      instances.flush(node => !hasFilter || nodeMatchesFilters(node, activeLang, activeSearch));
+      instances.flush(node => !hasFilter || nodeMatchesFilters(node, activeLang, activeSearch), isGrid);
       renderer.render(scene, camera);
+
+      // Project 3D Grid section headers cleanly onto viewport
+      const wView = renderer.domElement.clientWidth;
+      const hView = renderer.domElement.clientHeight;
+      const gl3d = gridLayoutRef.current;
+      const updateSection3D = (
+        el: HTMLDivElement | null,
+        sec: NonNullable<AtlasGridLayoutResult['folders']> | null,
+        prefix: string
+      ) => {
+        if (!el) return;
+        if (!isGrid || !sec) {
+          el.style.display = 'none';
+          return;
+        }
+        tempVec.set(sec.headerX, sec.headerY, 0).project(camera);
+        if (tempVec.z > 1 || tempVec.z < -1) {
+          el.style.display = 'none';
+          return;
+        }
+        const sx = (tempVec.x * 0.5 + 0.5) * wView;
+        const sy = (-tempVec.y * 0.5 + 0.5) * hView - 10;
+        if (sy < 18 || sy > hView + 20) {
+          el.style.display = 'none';
+          return;
+        }
+        el.style.display = 'inline-flex';
+        el.style.transform = `translate3d(${Math.max(12, Math.min(wView - 260, sx)).toFixed(1)}px, ${sy.toFixed(1)}px, 0) translateY(-100%)`;
+        const nextText = `${prefix} · ${sec.count} (mayor → menor)`;
+        if (el.textContent !== nextText) el.textContent = nextText;
+      };
+      updateSection3D(foldersHeaderRef.current, gl3d?.folders ?? null, '● CARPETAS Y REPOS');
+      updateSection3D(filesHeaderRef.current, gl3d?.files ?? null, '■ ARCHIVOS');
 
       // Update crisp non-overlapping HTML projected labels overlay (zero React state churn per frame!)
       const overlay = labelOverlayRef.current;
@@ -697,7 +861,7 @@ export default function CodeAtlas3DCanvas({
             node.kind === 'repo' ||
             node.kind === 'cluster' ||
             (hasFilter && matches && node.kind === 'dir') ||
-            (activeLabels && node.kind === 'dir');
+            (activeLabels && (node.kind === 'dir' || (isGrid && node.kind === 'file')));
 
           if (!shouldLabel) continue;
           const rec = meshes.get(node.key);
@@ -898,10 +1062,29 @@ export default function CodeAtlas3DCanvas({
     >
       {/* Crisp projected Retina HTML labels layer */}
       <div ref={labelOverlayRef} className="pointer-events-none absolute inset-0 z-10 overflow-hidden" />
+      <div
+        ref={foldersHeaderRef}
+        style={{ display: 'none' }}
+        className="pointer-events-none absolute left-0 top-0 z-10 items-center rounded-md border border-indigo-400/35 bg-[#12121f]/90 px-2.5 py-1 font-mono text-[10px] font-semibold tracking-wider text-indigo-200 backdrop-blur-sm"
+      />
+      <div
+        ref={filesHeaderRef}
+        style={{ display: 'none' }}
+        className="pointer-events-none absolute left-0 top-0 z-10 items-center rounded-md border border-sky-400/35 bg-[#12121f]/90 px-2.5 py-1 font-mono text-[10px] font-semibold tracking-wider text-sky-200 backdrop-blur-sm"
+      />
+      {focusPulseSeq !== null && (
+        <span
+          key={`focus-3d-${focusPulseSeq}`}
+          aria-hidden="true"
+          className="rp-focus-ripple left-1/2 top-1/2 z-10"
+        />
+      )}
 
       {/* Top-left 3D interaction hint */}
-      <div className="rp-atlas-hint pointer-events-none absolute left-3 top-3 z-20 rounded-lg border border-zinc-800/80 bg-zinc-950/75 px-2.5 py-1 text-[10px] text-zinc-400 backdrop-blur-sm">
-        3D WebGL · Clic en bola: desplegar · Arrastrar bola: mover y fijar · Arrastrar fondo: orbitar 360° · Rueda: zoom
+      <div className="rp-atlas-hint pointer-events-none absolute left-3 top-3 z-20 max-w-[calc(100%-175px)] truncate rounded-lg border border-zinc-800/80 bg-zinc-950/75 px-2.5 py-1 text-[10px] text-zinc-400 backdrop-blur-sm">
+        {layoutMode === 'grid'
+          ? '3D WebGL · Cuadrícula mayor → menor · Hover archivo: código · Doble clic: abrir · Arrastrar: orbitar 3D'
+          : '3D WebGL · Clic bola: desplegar · Doble clic archivo: código · Arrastrar fondo: orbitar 360° · Rueda: zoom'}
       </div>
 
       {/* Top-right 3D zoom, frame & real fullscreen controls */}

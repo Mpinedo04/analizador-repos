@@ -1,4 +1,5 @@
 import { Activity, CircleDot, GitPullRequest, Scale } from 'lucide-react';
+import { handleGlowPointerMove } from '../../hooks/useSlidingIndicator';
 import type { HealthScoreResult, RepoActivityMetrics } from '../../types/github';
 import { formatCompactNumber, formatDecimal } from '../../utils/format';
 import { getScoreTone } from '../../utils/healthScore';
@@ -25,9 +26,9 @@ export function KpiGrid({ metrics, health, loading }: KpiGridProps) {
             key={idx}
             className="rp-panel min-w-0 overflow-hidden p-3 sm:p-4"
           >
-            <div className="h-3.5 w-28 animate-pulse rounded bg-zinc-800" />
-            <div className="mt-3 h-7 w-20 animate-pulse rounded bg-zinc-800" />
-            <div className="mt-2.5 h-3 w-36 animate-pulse rounded bg-zinc-800/70" />
+            <div className="rp-shimmer h-3.5 w-28 rounded" />
+            <div className="rp-shimmer mt-3 h-7 w-20 rounded" />
+            <div className="rp-shimmer mt-2.5 h-3 w-36 rounded opacity-75" />
           </div>
         ))}
       </section>
@@ -86,7 +87,8 @@ export function KpiGrid({ metrics, health, loading }: KpiGridProps) {
         return (
           <div
             key={kpi.label}
-            className="rp-panel min-w-0 overflow-hidden p-3 sm:p-4 transition-colors hover:border-zinc-700/80"
+            onPointerMove={handleGlowPointerMove}
+            className="rp-panel rp-glow-card min-w-0 overflow-hidden p-3 sm:p-4 hover:border-indigo-400/35"
           >
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-1.5 text-xs font-medium text-zinc-400">

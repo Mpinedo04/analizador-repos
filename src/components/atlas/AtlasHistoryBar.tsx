@@ -11,6 +11,7 @@ import {
   X,
 } from 'lucide-react';
 import { useMemo, type CSSProperties } from 'react';
+import { useSlidingIndicator } from '../../hooks/useSlidingIndicator';
 import type { AtlasRepoModel } from '../../types/github';
 import { formatBytes } from '../../utils/codeAtlas';
 import { HEAT_STOPS, heatColor, type HeatReport } from '../../utils/atlasHistory';
@@ -26,6 +27,7 @@ const iconButton =
   'inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-zinc-700 text-zinc-200 hover:bg-zinc-800 disabled:opacity-30';
 
 export function AtlasHistoryBar({ state: s }: { state: ReturnType<typeof useAtlasHistory> }) {
+  const lensSlider = useSlidingIndicator<HTMLDivElement>(s.lens);
   const partial = s.reports.some((r) => r.more || r.incomplete);
   const total = s.reports.reduce((n, r) => n + r.commits, 0);
   const peak = Math.max(1, ...s.timeline.sizes);
@@ -33,10 +35,16 @@ export function AtlasHistoryBar({ state: s }: { state: ReturnType<typeof useAtla
   return (
     <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-zinc-800 bg-[#0c0d14] px-3 py-2 text-[11px]">
       <div
+        ref={lensSlider.containerRef}
         role="group"
         aria-label="Vista de tamaño"
-        className="inline-flex shrink-0 gap-0.5 rounded-lg border border-zinc-800 bg-zinc-950 p-0.5"
+        className="relative inline-flex shrink-0 gap-0.5 rounded-lg border border-zinc-800 bg-zinc-950 p-0.5"
       >
+        <span
+          aria-hidden="true"
+          className={`rp-slide-pill ${s.lens === 'heat' ? 'bg-orange-500/20' : 'bg-indigo-500/25'}`}
+          style={lensSlider.indicatorStyle}
+        />
         {(
           [
             ['size', 'Tamaño', Layers, 'Tamaño actual'],
@@ -52,17 +60,18 @@ export function AtlasHistoryBar({ state: s }: { state: ReturnType<typeof useAtla
           <button
             type="button"
             key={key}
+            data-slide-key={key}
             aria-pressed={s.lens === key}
             title={hint}
             onClick={() => {
               if (key !== s.lens) void s.open(key);
             }}
-            className={`inline-flex items-center gap-1 rounded-md px-2 py-1.5 font-semibold transition-colors ${
+            className={`relative z-10 inline-flex items-center gap-1 rounded-md px-2 py-1.5 font-semibold transition-colors ${
               s.lens !== key
-                ? 'text-zinc-400 hover:bg-zinc-900 hover:text-white'
+                ? 'text-zinc-400 hover:text-white'
                 : key === 'heat'
-                  ? 'bg-orange-500/20 text-orange-300'
-                  : 'bg-indigo-500/25 text-indigo-200'
+                  ? 'text-orange-300'
+                  : 'text-indigo-200'
             }`}
           >
             <Icon size={13} />

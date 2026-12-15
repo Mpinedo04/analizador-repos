@@ -1,5 +1,10 @@
-import { memo } from 'react';
-import type { AtlasRepoModel, AtlasSizeMetric } from '../../types/github';
+import { memo, useEffect, useState } from 'react';
+import type { AtlasFileEntry, AtlasRepoModel, AtlasSizeMetric } from '../../types/github';
+import {
+  fetchAtlasFileCode,
+  getCachedAtlasFileCode,
+  type AtlasCodeFetchResult,
+} from '../../services/atlasCodeFetcher';
 import {
   formatBytes,
   formatDirLinesLabel,
@@ -8,6 +13,7 @@ import {
   getDepthPalette,
   getLanguageBreakdown,
 } from '../../utils/codeAtlas';
+import { TOKEN_COLOR_CLASS, tokenizeCodeLine } from '../../utils/codeHighlight';
 import type { AtlasGraphNode } from '../../utils/codeAtlasPhysics';
 
 interface AtlasHoverHudProps {
@@ -16,6 +22,116 @@ interface AtlasHoverHudProps {
   metric: AtlasSizeMetric;
   /** Place HUD on right or left corner so it stays clear of the pointer */
   alignRight?: boolean;
+}
+
+const PREVIEW_MAX_LINES = 11;
+const HOVER_FETCH_DEBOUNCE_MS = 190;
+
+function FileCodePeek({ repo, file }: { repo: AtlasRepoModel; file: AtlasFileEntry }) {
+  const [peek, setPeek] = useState<{
+    loading: boolean;
+    result: AtlasCodeFetchResult | null;
+  }>(() => {
+    const cached = getCachedAtlasFileCode(repo, file);
+    if (cached) return { loading: false, result: cached };
+    return { loading: file.text && !file.binary && !file.symlink, result: null };
+  });
+
+  useEffect(() => {
+    if (file.symlink) {
+      setPeek({ loading: false, result: { status: 'symlink', message: 'Enlace simbólico (symlink).' } });
+      return;
+    }
+    if (file.binary || !file.text) {
+      setPeek({
+        loading: false,
+        result: { status: 'binary', message: 'Archivo binario · sin vista previa de texto.' },
+      });
+      return;
+    }
+
+    const cached = getCachedAtlasFileCode(repo, file);
+    if (cached) {
+      setPeek({ loading: false, result: cached });
+      return;
+    }
+
+    const controller = new AbortController();
+    setPeek({ loading: true, result: null });
+
+    // Brief hover dwell debounce so sweeping across many squares makes 0 unnecessary requests
+    const timer = window.setTimeout(() => {
+      fetchAtlasFileCode(repo, file, controller.signal)
+        .then((res) => {
+          if (!controller.signal.aborted) {
+            setPeek({ loading: false, result: res });
+          }
+        })
+        .catch(() => {
+          if (!controller.signal.aborted) {
+            setPeek({
+              loading: false,
+              result: { status: 'error', message: 'Vista previa no disponible.' },
+            });
+          }
+        });
+    }, repo.isDemo ? 0 : HOVER_FETCH_DEBOUNCE_MS);
+
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [repo, file]);
+
+  return (
+    <div className="mt-2.5 overflow-hidden rounded-lg border border-zinc-800/90 bg-[#09090f]">
+      <div className="flex items-center justify-between border-b border-zinc-800/80 bg-[#11111a] px-2.5 py-1 text-[10px]">
+        <span className="font-medium text-zinc-300">Vista previa del código</span>
+        <span className="font-mono text-indigo-300">Doble clic → abrir</span>
+      </div>
+
+      {peek.loading ? (
+        <div className="space-y-1.5 p-2.5">
+          <div className="rp-shimmer h-2.5 w-3/4 rounded" />
+          <div className="rp-shimmer h-2.5 w-5/6 rounded opacity-80" />
+          <div className="rp-shimmer h-2.5 w-2/3 rounded opacity-65" />
+          <div className="rp-shimmer h-2.5 w-4/5 rounded opacity-55" />
+        </div>
+      ) : peek.result?.status === 'ready' ? (
+        <div className="max-h-[188px] overflow-hidden px-2 py-1.5 font-mono text-[10px] leading-[1.45]">
+          {peek.result.lines.slice(0, PREVIEW_MAX_LINES).map((line, idx) => {
+            const clipped = line.length > 68 ? `${line.slice(0, 68)}…` : line;
+            const tokens = tokenizeCodeLine(clipped, file.language);
+            return (
+              <div key={idx} className="flex gap-2 whitespace-pre">
+                <span className="w-4 shrink-0 select-none text-right tabular-nums text-zinc-600">
+                  {idx + 1}
+                </span>
+                <span className="min-w-0 truncate">
+                  {tokens.length === 0
+                    ? ' '
+                    : tokens.map((tok, ti) => (
+                        <span key={ti} className={TOKEN_COLOR_CLASS[tok.kind]}>
+                          {tok.text}
+                        </span>
+                      ))}
+                </span>
+              </div>
+            );
+          })}
+          {peek.result.lines.length > PREVIEW_MAX_LINES && (
+            <div className="mt-1 border-t border-zinc-800/60 pt-1 text-[9.5px] text-zinc-500">
+              +{formatExactInt(peek.result.lines.length - PREVIEW_MAX_LINES)} líneas más · Doble clic para ver completo
+            </div>
+          )}
+        </div>
+      ) : (
+        <div className="px-2.5 py-2 text-[10px] text-zinc-400">
+          {peek.result?.message ?? 'Sin vista previa.'}
+        </div>
+      )}
+    </div>
+  );
 }
 
 export const AtlasHoverHud = memo(function AtlasHoverHud({
@@ -73,7 +189,7 @@ export const AtlasHoverHud = memo(function AtlasHoverHud({
 
     return (
       <div
-        className={`pointer-events-none absolute bottom-14 z-30 w-[285px] rounded-xl border border-zinc-700/90 bg-[#14141b]/95 p-3 text-xs shadow-2xl backdrop-blur-md ${
+        className={`pointer-events-none absolute bottom-14 z-30 w-[360px] max-w-[calc(100%-1.5rem)] rounded-xl border border-zinc-700/90 bg-[#14141b]/96 p-3 text-xs shadow-2xl backdrop-blur-md ${
           alignRight ? 'right-3' : 'left-3'
         }`}
       >
@@ -132,8 +248,10 @@ export const AtlasHoverHud = memo(function AtlasHoverHud({
           )}
         </div>
 
+        {repo && <FileCodePeek repo={repo} file={f} />}
+
         <div className="mt-2 border-t border-zinc-800/80 pt-1.5 text-[10px] text-zinc-400">
-          Archivo (cuadrado/cubo) · Clic para inspeccionar
+          Clic: inspeccionar · <span className="text-indigo-300">Doble clic: abrir código aquí</span>
         </div>
       </div>
     );

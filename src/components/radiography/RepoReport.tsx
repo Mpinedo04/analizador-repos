@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { ChartNoAxesCombined, Columns3, LayoutDashboard, SlidersHorizontal } from 'lucide-react';
+import { useSlidingIndicator } from '../../hooks/useSlidingIndicator';
 import { usePanelVisible } from '../ModePanel';
 import { flushSync } from 'react-dom';
 import type { RepoAnalysis, WhatIfPresetRequest } from '../../types/github';
@@ -19,6 +20,7 @@ interface RepoReportProps {
   onAddToComparator: (item: RepoAnalysis) => void;
   onRefresh: () => void;
   onOpenTokenModal: () => void;
+  onOpenShareCard?: (analysis: RepoAnalysis) => void;
 }
 
 export function RepoReport({
@@ -28,6 +30,7 @@ export function RepoReport({
   onAddToComparator,
   onRefresh,
   onOpenTokenModal,
+  onOpenShareCard,
 }: RepoReportProps) {
   const [expanded, setExpanded] = useState(false);
   const [preset, setPreset] = useState<WhatIfPresetRequest | null>(null);
@@ -41,6 +44,7 @@ export function RepoReport({
   const visible = usePanelVisible();
   const nav = useRef<HTMLElement>(null);
   const [active, setActive] = useState(0);
+  const sectionSlider = useSlidingIndicator<HTMLElement>(complete ? active : null, [complete, visible]);
 
   useEffect(() => {
     if (!visible || !complete) return;
@@ -78,17 +82,24 @@ export function RepoReport({
   ] as const;
 
   return (
-    <div className="space-y-4">
+    <div key={complete ? `${analysis.fullName}:ready` : analysis.fullName} className={`space-y-4 ${complete ? 'rp-stagger' : ''}`}>
       {complete && (
         <nav
-          ref={nav}
+          ref={(el) => {
+            (nav as React.MutableRefObject<HTMLElement | null>).current = el;
+            (sectionSlider.containerRef as React.MutableRefObject<HTMLElement | null>).current = el;
+          }}
+          data-has-slider={sectionSlider.ready ? 'true' : 'false'}
           className="rp-section-nav sticky z-20"
           aria-label="Secciones de la radiografía"
         >
+          <span aria-hidden="true" className="rp-slide-pill" style={sectionSlider.indicatorStyle} />
           {sections.map(([label, ref, Icon], index) => (
             <button
               type="button"
               key={label}
+              data-slide-key={index}
+              className="relative z-10"
               aria-current={index === active ? 'location' : undefined}
               onClick={() => {
                 if (ref === simulator) flushSync(() => setExpanded(true));
@@ -108,6 +119,7 @@ export function RepoReport({
           isInComparator={isInComparator}
           onRefresh={onRefresh}
           onAddToComparator={onAddToComparator}
+          onOpenShareCard={onOpenShareCard ? () => onOpenShareCard(analysis) : undefined}
         />
         {complete && metrics && health && (
           <>

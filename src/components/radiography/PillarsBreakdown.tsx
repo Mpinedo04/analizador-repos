@@ -1,5 +1,5 @@
 import { Calculator } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { HealthScoreResult, RepoMetadata } from '../../types/github';
 import { PILLAR_WEIGHTS, getScoreTone } from '../../utils/healthScore';
 import { InfoTooltip } from '../Tooltip';
@@ -19,19 +19,29 @@ function getStatusLabel(score: number): string {
 
 export function PillarsBreakdown({ health, metadata, loading }: PillarsBreakdownProps) {
   const [showFormulas, setShowFormulas] = useState(false);
+  const [revealed, setRevealed] = useState(false);
+
+  useEffect(() => {
+    if (loading || !health) {
+      setRevealed(false);
+      return;
+    }
+    const raf = requestAnimationFrame(() => setRevealed(true));
+    return () => cancelAnimationFrame(raf);
+  }, [loading, health, metadata?.fullName]);
 
   if (loading || !health) {
     return (
       <section className="rp-panel sm:p-5">
-        <div className="h-4 w-52 animate-pulse rounded bg-zinc-800" />
+        <div className="rp-shimmer h-4 w-52 rounded" />
         <div className="mt-5 space-y-4">
           {Array.from({ length: 5 }).map((_, i) => (
             <div key={i} className="space-y-1.5">
               <div className="flex justify-between">
-                <div className="h-3.5 w-36 animate-pulse rounded bg-zinc-800" />
-                <div className="h-3.5 w-10 animate-pulse rounded bg-zinc-800" />
+                <div className="rp-shimmer h-3.5 w-36 rounded" />
+                <div className="rp-shimmer h-3.5 w-10 rounded" />
               </div>
-              <div className="h-2 w-full animate-pulse rounded-full bg-zinc-800" />
+              <div className="rp-shimmer h-2 w-full rounded-full" />
             </div>
           ))}
         </div>
@@ -219,8 +229,10 @@ export function PillarsBreakdown({ health, metadata, loading }: PillarsBreakdown
 
                 {/* Actual pillar fill */}
                 <div
-                  className={`relative z-10 h-full rounded-full transition-all duration-700 ease-out ${barColor}`}
-                  style={{ width: `${Math.min(100, Math.max(2, item.score))}%` }}
+                  className={`relative z-10 h-full rounded-full transition-[width,background-color] duration-500 ease-out ${barColor}`}
+                  style={{
+                    width: revealed ? `${Math.min(100, Math.max(2, item.score))}%` : '0%',
+                  }}
                 />
 
                 {/* Crisp threshold divider notches at 40 (red/amber) and 70 (amber/green) */}

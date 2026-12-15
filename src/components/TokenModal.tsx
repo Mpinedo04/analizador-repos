@@ -42,7 +42,7 @@ export function TokenModal({
   return (
     <dialog
       ref={dialog}
-      className="m-auto max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-md rounded-2xl border border-zinc-800 bg-[#111114] text-inherit shadow-2xl backdrop:bg-black/70 backdrop:backdrop-blur-sm"
+      className="rp-modal-anim m-auto max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-md rounded-2xl border border-zinc-800 bg-[#111114] text-inherit shadow-2xl backdrop:bg-black/70 backdrop:backdrop-blur-sm"
       aria-modal="true"
       aria-labelledby="token-modal-title"
       onCancel={event => { event.preventDefault(); onClose(); }}

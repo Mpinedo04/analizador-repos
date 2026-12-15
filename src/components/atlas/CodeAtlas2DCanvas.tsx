@@ -3,6 +3,11 @@ import { useAtlasSimulation } from './useAtlasSimulation';
 import { Focus, Maximize2, Minimize2, Minus, Plus } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { AtlasRepoModel, AtlasSizeMetric } from '../../types/github';
+import {
+  computeAtlasGridLayout,
+  type AtlasGridLayoutResult,
+  type AtlasLayoutMode,
+} from '../../utils/atlasGridLayout';
 import { WORKER_THRESHOLD } from '../../utils/atlasSimulation';
 import { formatBytes } from '../../utils/codeAtlas';
 import type { AtlasGraphNode, AtlasVisibleGraph, PhysicsBody } from '../../utils/codeAtlasPhysics';
@@ -30,9 +35,13 @@ interface CodeAtlas2DCanvasProps {
   fitSignal: number;
   unpinSignal: number;
   isFullscreen: boolean;
+  layoutMode?: AtlasLayoutMode;
+  xrayActive?: boolean;
+  onUserInteract?: () => void;
   onToggleFullscreen: () => void;
   onPinnedCountChange: (count: number) => void;
   onNodeClick: (node: AtlasGraphNode) => void;
+  onFileDoubleClick?: (node: AtlasGraphNode) => void;
 }
 
 function nodeMatchesFilters(
@@ -88,14 +97,20 @@ export function CodeAtlas2DCanvas({
   fitSignal,
   unpinSignal,
   isFullscreen,
+  layoutMode = 'graph',
+  xrayActive = false,
+  onUserInteract,
   onToggleFullscreen,
   onPinnedCountChange,
   onNodeClick,
+  onFileDoubleClick,
 }: CodeAtlas2DCanvasProps) {
   const panelVisible = usePanelVisible();
   const simulation = useAtlasSimulation(false, panelVisible);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const gridLayoutRef = useRef<AtlasGridLayoutResult | null>(null);
+  const lastClickRef = useRef<{ key: string; time: number }>({ key: '', time: 0 });
 
   const bodiesRef = useRef<Map<string, PhysicsBody>>(new Map());
   const graphRef = useRef<AtlasVisibleGraph>(graph);
@@ -146,7 +161,11 @@ export function CodeAtlas2DCanvas({
     languageFilter,
     searchQuery,
     showLabels,
+    layoutMode,
+    xrayActive,
+    onUserInteract,
     onNodeClick,
+    onFileDoubleClick,
     onPinnedCountChange,
   });
   propsRef.current = {
@@ -155,7 +174,11 @@ export function CodeAtlas2DCanvas({
     languageFilter,
     searchQuery,
     showLabels,
+    layoutMode,
+    xrayActive,
+    onUserInteract,
     onNodeClick,
+    onFileDoubleClick,
     onPinnedCountChange,
   };
 
@@ -163,10 +186,15 @@ export function CodeAtlas2DCanvas({
   useEffect(() => {
     graphRef.current = graph;
     const spawned = syncPhysicsBodies(graph, bodiesRef.current, false);
-    if (spawned > 0 && graph.nodes.length < WORKER_THRESHOLD) {
-      warmUpPhysics(graph, bodiesRef.current, { is3D: false, maxSteps: 6, budgetMs: 4 });
+    if (layoutMode === 'grid') {
+      gridLayoutRef.current = computeAtlasGridLayout(graph, false);
+    } else {
+      gridLayoutRef.current = null;
+      if (spawned > 0 && graph.nodes.length < WORKER_THRESHOLD) {
+        warmUpPhysics(graph, bodiesRef.current, { is3D: false, maxSteps: 6, budgetMs: 4 });
+      }
+      if (spawned > 0) simulation.wake();
     }
-    if (spawned > 0) simulation.wake();
     if (hoveredKeyRef.current && !graph.nodeByKey.has(hoveredKeyRef.current)) {
       hoveredKeyRef.current = null;
       setHoveredNode(null);
@@ -174,7 +202,7 @@ export function CodeAtlas2DCanvas({
       setHoveredNode(graph.nodeByKey.get(hoveredKeyRef.current) ?? null);
     }
     propsRef.current.onPinnedCountChange(countPinnedBodies(bodiesRef.current));
-  }, [graph, simulation]);
+  }, [graph, layoutMode, simulation]);
 
   // Attach native non-passive wheel listener to avoid browser passive-event console errors
   useEffect(() => {
@@ -209,14 +237,22 @@ export function CodeAtlas2DCanvas({
     let minY = Infinity;
     let maxY = -Infinity;
 
-    for (const node of nodes) {
-      const b = bodies.get(node.key);
-      if (!b) continue;
-      const pad = node.radius + 38;
-      minX = Math.min(minX, b.x - pad);
-      maxX = Math.max(maxX, b.x + pad);
-      minY = Math.min(minY, b.y - pad);
-      maxY = Math.max(maxY, b.y + pad);
+    if (propsRef.current.layoutMode === 'grid' && gridLayoutRef.current) {
+      const gl = gridLayoutRef.current;
+      minX = gl.minX - 48;
+      maxX = gl.maxX + 48;
+      minY = gl.minY - 56;
+      maxY = gl.maxY + 56;
+    } else {
+      for (const node of nodes) {
+        const b = bodies.get(node.key);
+        if (!b) continue;
+        const pad = node.radius + 38;
+        minX = Math.min(minX, b.x - pad);
+        maxX = Math.max(maxX, b.x + pad);
+        minY = Math.min(minY, b.y - pad);
+        maxY = Math.max(maxY, b.y + pad);
+      }
     }
 
     if (!Number.isFinite(minX)) return;
@@ -235,6 +271,18 @@ export function CodeAtlas2DCanvas({
       fitView();
     }
   }, [fitSignal, fitView]);
+
+  useEffect(() => {
+    if (layoutMode === 'grid') {
+      gridLayoutRef.current = computeAtlasGridLayout(graphRef.current, false);
+      fitView();
+    } else {
+      gridLayoutRef.current = null;
+      simulation.wake();
+      const timer = setTimeout(fitView, 160);
+      return () => clearTimeout(timer);
+    }
+  }, [layoutMode, fitView, simulation]);
 
   // A metric or color change should not cancel the initial fit.
   const hasNodes = graph.nodes.length > 0;
@@ -347,16 +395,30 @@ export function CodeAtlas2DCanvas({
         languageFilter: activeLang,
         searchQuery: activeSearch,
         showLabels: activeLabels,
+        layoutMode: activeLayout,
       } = propsRef.current;
 
-      // Advance floating physics gently with real frame dt compensation
-      simulation.tick(
-        currentGraph,
-        bodies,
-        draggingNodeKeyRef.current ?? hoveredKeyRef.current,
-        reducedMotion,
-        ts
-      );
+      const isGrid = activeLayout === 'grid' && gridLayoutRef.current !== null;
+      if (isGrid && gridLayoutRef.current) {
+        const lerp = reducedMotion ? 1 : 0.18;
+        for (const [key, pt] of gridLayoutRef.current.positions) {
+          const b = bodies.get(key);
+          if (!b) continue;
+          b.x += (pt.x - b.x) * lerp;
+          b.y += (pt.y - b.y) * lerp;
+          b.vx = 0;
+          b.vy = 0;
+        }
+      } else {
+        // Advance floating physics gently with real frame dt compensation
+        simulation.tick(
+          currentGraph,
+          bodies,
+          draggingNodeKeyRef.current ?? hoveredKeyRef.current,
+          reducedMotion,
+          ts
+        );
+      }
 
       // Smooth camera interpolation
       cam.x += (cam.targetX - cam.x) * 0.14;
@@ -428,17 +490,17 @@ export function CodeAtlas2DCanvas({
           positions.set(b, p);
         }
         const fixed =
-          reducedMotion || b.pinned || draggingNodeKeyRef.current === b.key || hoveredKeyRef.current === b.key;
+          isGrid || reducedMotion || b.pinned || draggingNodeKeyRef.current === b.key || hoveredKeyRef.current === b.key;
         p.x = b.x + (fixed ? 0 : Math.cos(frameTime * 0.85 + b.phase) * 1.8);
         p.y = b.y + (fixed ? 0 : Math.sin(frameTime * 1.15 + b.phase * 1.3) * 2.1);
       }
 
-      // 1. Draw parent -> child glowing filaments batched by color (1 stroke per color instead of per edge!)
+      // 1. Draw parent -> child glowing filaments (omitted in Grid mode for clean visual separation)
       for (const coords of edgeBatches.values()) coords.length = 0;
       dimEdges.length = 0;
       hiEdges.length = 0;
 
-      for (const edge of currentGraph.edges) {
+      if (!isGrid) for (const edge of currentGraph.edges) {
         const bSrc = bodies.get(edge.sourceKey);
         const bDst = bodies.get(edge.targetKey);
         if (!bSrc || !bDst) continue;
@@ -531,7 +593,12 @@ export function CodeAtlas2DCanvas({
         const isHovered = hoveredKeyRef.current === node.key;
         const isSelected = activeSelected === node.key;
         const matches = !hasFilter || nodeMatchesFilters(node, activeLang, activeSearch);
-        const alpha = hasFilter && !matches && !isHovered && !isSelected ? 0.16 : 1;
+        const alpha =
+          hasFilter && !matches && !isHovered && !isSelected
+            ? propsRef.current.xrayActive
+              ? 0.06
+              : 0.16
+            : 1;
 
         const radius = displayRadius(node, ts);
         const pad = 2 * radius + 16 + 32 / cam.zoom;
@@ -811,11 +878,12 @@ export function CodeAtlas2DCanvas({
   // Pointer handlers (node drag-and-pin + background pan + click distinction + hover)
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     if (e.button !== 0) return;
+    propsRef.current.onUserInteract?.();
     e.currentTarget.setPointerCapture(e.pointerId);
     const hit = hitTest(e.clientX, e.clientY);
     dragRef.current = {
       active: true,
-      mode: hit ? 'node' : 'pan',
+      mode: hit && propsRef.current.layoutMode !== 'grid' ? 'node' : 'pan',
       nodeKey: hit?.key ?? null,
       moved: false,
       startX: e.clientX,
@@ -901,6 +969,17 @@ export function CodeAtlas2DCanvas({
       const hit = hitTest(e.clientX, e.clientY);
       if (hit) {
         propsRef.current.onNodeClick(hit);
+        if (hit.kind === 'file') {
+          const now = performance.now();
+          if (lastClickRef.current.key === hit.key && now - lastClickRef.current.time <= 380) {
+            lastClickRef.current = { key: '', time: 0 };
+            propsRef.current.onFileDoubleClick?.(hit);
+          } else {
+            lastClickRef.current = { key: hit.key, time: now };
+          }
+        } else {
+          lastClickRef.current = { key: '', time: 0 };
+        }
       }
     }
   };

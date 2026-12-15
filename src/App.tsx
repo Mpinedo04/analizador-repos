@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { CommandPaletteModal } from './components/CommandPaletteModal';
 import { GuideSidebar } from './components/GuideSidebar';
 import { ModePanel } from './components/ModePanel';
+import { ShareCardModal } from './components/ShareCardModal';
 import { recordRepo, clearSnapshots } from './services/snapshots';
 import { Header } from './components/Header';
 import { TokenModal } from './components/TokenModal';
 import { BotMonitorView } from './components/bot/BotMonitorView';
-import { CodeAtlasView } from './components/atlas/CodeAtlasView';
+import { CodeAtlasView, type AtlasCommandBridge } from './components/atlas/CodeAtlasView';
 import { ComparatorView } from './components/comparator/ComparatorView';
 import { ProfileExplorerView } from './components/profile/ProfileExplorerView';
 import { RadiographyView } from './components/radiography/RadiographyView';
@@ -42,14 +44,24 @@ import {
 } from './services/storage';
 import type {
   AppMode,
+  AtlasRepoModel,
+  AtlasSizeMetric,
   GitHubProfile,
   ProfileRepoItem,
   RateLimitState,
   RepoAnalysis,
   Watchlist,
 } from './types/github';
+import type { mergeRepoLanguages } from './utils/codeAtlas';
+import { buildCommandItems } from './utils/commandPalette';
 import { parseRepoInput } from './utils/format';
 import { calculateHealthScore } from './utils/healthScore';
+import {
+  buildAtlasShareCard,
+  buildComparatorShareCard,
+  buildRadiographyShareCard,
+  type ShareCardPayload,
+} from './utils/shareCardExport';
 
 export default function App() {
   const [mode, setMode] = useState<AppMode>('radiography');
@@ -73,6 +85,10 @@ export default function App() {
   };
   const [rateLimit, setRateLimit] = useState<RateLimitState>(() => getRateLimitState());
   const [tokenModalOpen, setTokenModalOpen] = useState(false);
+  const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
+  const [shareCardPayload, setShareCardPayload] = useState<ShareCardPayload | null>(null);
+  const atlasBridgeRef = useRef<AtlasCommandBridge | null>(null);
+  const pendingAtlasDemoRef = useRef(false);
   const [storedToken, setStoredTokenState] = useState<string>(() => getStoredToken());
   const [guideOpen, setGuideOpen] = useState<boolean>(() => {
     try {
@@ -901,6 +917,146 @@ export default function App() {
     return list;
   }, [comparedRepos, profileAnalyses, radiographyAnalysis]);
 
+  // Execute deferred Demo Atlas load right after switching into the Atlas tab for the first time
+  useEffect(() => {
+    if (mode === 'atlas' && pendingAtlasDemoRef.current && atlasBridgeRef.current) {
+      pendingAtlasDemoRef.current = false;
+      atlasBridgeRef.current.loadDemo();
+    }
+  }, [mode]);
+
+  // Global Ctrl+K / ⌘K shortcut for the Command Palette
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setCommandPaletteOpen((open) => !open);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
+  const handleOpenShareCardRadiography = useCallback((analysis: RepoAnalysis) => {
+    const payload = buildRadiographyShareCard(analysis);
+    if (payload) setShareCardPayload(payload);
+  }, []);
+
+  const handleOpenShareCardComparator = useCallback((items: RepoAnalysis[]) => {
+    const payload = buildComparatorShareCard(items);
+    if (payload) setShareCardPayload(payload);
+  }, []);
+
+  const handleOpenShareCardAtlas = useCallback(
+    (
+      visibleRepos: AtlasRepoModel[],
+      merged: ReturnType<typeof mergeRepoLanguages>,
+      metric: AtlasSizeMetric
+    ) => {
+      const payload = buildAtlasShareCard(visibleRepos, merged, metric);
+      if (payload) setShareCardPayload(payload);
+    },
+    []
+  );
+
+  const handleOpenShareCardCurrent = useCallback(() => {
+    if (mode === 'radiography' && radiographyAnalysis?.loadingPhase === 'complete') {
+      handleOpenShareCardRadiography(radiographyAnalysis);
+      return;
+    }
+    if (mode === 'comparator' && comparedRepos.some((r) => r.loadingPhase === 'complete')) {
+      handleOpenShareCardComparator(comparedRepos);
+      return;
+    }
+    if (mode === 'atlas' && atlasBridgeRef.current?.hasRepos) {
+      atlasBridgeRef.current.openShareCard();
+      return;
+    }
+    if (mode === 'profile' && profileActiveRepo) {
+      const active = profileAnalyses[profileActiveRepo.toLowerCase()];
+      if (active?.loadingPhase === 'complete') {
+        handleOpenShareCardRadiography(active);
+      }
+    }
+  }, [
+    mode,
+    radiographyAnalysis,
+    comparedRepos,
+    profileActiveRepo,
+    profileAnalyses,
+    handleOpenShareCardRadiography,
+    handleOpenShareCardComparator,
+  ]);
+
+  const handleOpenDemoAtlasFromPalette = useCallback(() => {
+    if (atlasBridgeRef.current) {
+      atlasBridgeRef.current.loadDemo();
+    } else {
+      pendingAtlasDemoRef.current = true;
+    }
+  }, []);
+
+  const isAnyLoading =
+    radiographyAnalysis?.loadingPhase === 'metadata' ||
+    radiographyAnalysis?.loadingPhase === 'metrics' ||
+    loadingProfile ||
+    isProfileAnalyzing ||
+    isBatchScanning;
+
+  const paletteCommands = useMemo(() => {
+    if (!commandPaletteOpen) return [];
+    const bridge = atlasBridgeRef.current;
+    const canExportShareCard =
+      (mode === 'radiography' && Boolean(radiographyAnalysis?.loadingPhase === 'complete' && radiographyAnalysis.health)) ||
+      (mode === 'comparator' && comparedRepos.some((r) => r.loadingPhase === 'complete' && r.health)) ||
+      (mode === 'atlas' && Boolean(bridge?.hasRepos)) ||
+      (mode === 'profile' &&
+        Boolean(profileActiveRepo && profileAnalyses[profileActiveRepo.toLowerCase()]?.loadingPhase === 'complete'));
+
+    return buildCommandItems({
+      activeMode: mode,
+      recentRepos,
+      openRepos: atlasImportableRepos,
+      atlasHasRepos: Boolean(bridge?.hasRepos),
+      atlasDimension: bridge?.dimension,
+      atlasLayoutMode: bridge?.layoutMode,
+      atlasItems: bridge?.hasRepos ? bridge.getSearchableItems() : [],
+      canExportShareCard,
+      onNavigate: (nextMode) => navigate(nextMode),
+      onOpenRepo: (fullName) => {
+        const parsed = parseRepoInput(fullName);
+        if (!parsed) return;
+        navigate('radiography', true);
+        void handleAnalyzeSingle(parsed.owner, parsed.repo);
+      },
+      onOpenToken: () => setTokenModalOpen(true),
+      onToggleGuide: handleToggleGuide,
+      onOpenShareCard: handleOpenShareCardCurrent,
+      onLoadDemoRadiography: () => handleLoadDemoSingle('storytold/craft-anything'),
+      onLoadDemoAtlas: handleOpenDemoAtlasFromPalette,
+      onToggleAtlasDimension: bridge?.toggleDimension,
+      onToggleAtlasLayout: bridge?.toggleLayoutMode,
+      onOpenAtlasLens: bridge?.openLens,
+      onStartAtlasTour: bridge?.startTour,
+      onFocusAtlasItem: bridge?.focusItem,
+    });
+  }, [
+    commandPaletteOpen,
+    mode,
+    radiographyAnalysis,
+    comparedRepos,
+    profileActiveRepo,
+    profileAnalyses,
+    recentRepos,
+    atlasImportableRepos,
+    navigate,
+    handleAnalyzeSingle,
+    handleToggleGuide,
+    handleOpenShareCardCurrent,
+    handleLoadDemoSingle,
+    handleOpenDemoAtlasFromPalette,
+  ]);
+
   return (
     <div className="flex min-h-screen flex-col pb-[calc(4.5rem+env(safe-area-inset-bottom))] sm:pb-0">
       <Header
@@ -911,6 +1067,8 @@ export default function App() {
         onOpenTokenModal={() => setTokenModalOpen(true)}
         guideOpen={guideOpen}
         onToggleGuide={handleToggleGuide}
+        isBusy={isAnyLoading}
+        onOpenCommandPalette={() => setCommandPaletteOpen(true)}
       />
 
       <div className="flex flex-1 items-start">
@@ -932,6 +1090,7 @@ export default function App() {
                 onLoadDemo={handleLoadDemoSingle}
                 onOpenTokenModal={() => setTokenModalOpen(true)}
                 onAddToComparator={handleAddCurrentToComparator}
+                onOpenShareCard={handleOpenShareCardRadiography}
               />
             </ModePanel>
             <ModePanel active={mode === 'profile'}>
@@ -959,6 +1118,7 @@ export default function App() {
                 onAddSingleToComparator={handleAddCurrentToComparator}
                 onOpenBotMonitor={handleOpenBotMonitorForOrg}
                 onOpenTokenModal={() => setTokenModalOpen(true)}
+                onOpenShareCard={handleOpenShareCardRadiography}
               />
             </ModePanel>
             <ModePanel active={mode === 'bot'}>
@@ -990,6 +1150,7 @@ export default function App() {
                 onOpenRadiography={handleOpenRadiographyFromComparator}
                 onLoadDemoComparison={handleLoadDemoComparison}
                 onOpenTokenModal={() => setTokenModalOpen(true)}
+                onOpenShareCard={handleOpenShareCardComparator}
               />
             </ModePanel>
             <ModePanel active={mode === 'atlas'}>
@@ -999,6 +1160,8 @@ export default function App() {
                 importableRepoNames={atlasImportableRepos}
                 onOpenRadiography={handleOpenRepoFromBotMonitor}
                 onOpenTokenModal={() => setTokenModalOpen(true)}
+                onOpenShareCard={handleOpenShareCardAtlas}
+                atlasBridgeRef={atlasBridgeRef}
               />
             </ModePanel>
           </main>
@@ -1008,7 +1171,7 @@ export default function App() {
               <span className="inline-flex items-center gap-2 font-semibold text-zinc-400">
                 RepoPulse <span className="font-mono text-[11px] font-normal text-zinc-500">v2.1</span>
               </span>
-              <span>Análisis local · Caché de 15 min</span>
+              <span>Análisis local · Caché de 15 min · Ctrl+K paleta rápida</span>
             </div>
           </footer>
         </div>
@@ -1031,6 +1194,20 @@ export default function App() {
           rateLimit={rateLimit}
           onClose={() => setTokenModalOpen(false)}
           onSaveToken={handleSaveToken}
+        />
+      )}
+
+      {commandPaletteOpen && (
+        <CommandPaletteModal
+          commands={paletteCommands}
+          onClose={() => setCommandPaletteOpen(false)}
+        />
+      )}
+
+      {shareCardPayload && (
+        <ShareCardModal
+          payload={shareCardPayload}
+          onClose={() => setShareCardPayload(null)}
         />
       )}
     </div>

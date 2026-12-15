@@ -1,6 +1,6 @@
 import { PortfolioSummary } from '../PortfolioSummary';
 import { DemoSpotlight } from '../DemoSpotlight';
-import { Building2, KeyRound, Loader2, Plus, Square, Trash2 } from 'lucide-react';
+import { Building2, ImageDown, KeyRound, Loader2, Plus, Square, Trash2 } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import type { RateLimitState, RepoAnalysis, Watchlist } from '../../types/github';
 import { parseOrgInput, parseRepoInput } from '../../utils/format';
@@ -28,6 +28,7 @@ interface ComparatorViewProps {
   onOpenRadiography: (analysis: RepoAnalysis) => void;
   onLoadDemoComparison: () => void;
   onOpenTokenModal: () => void;
+  onOpenShareCard?: (items: RepoAnalysis[]) => void;
 }
 
 export function ComparatorView({
@@ -48,6 +49,7 @@ export function ComparatorView({
   onOpenRadiography,
   onLoadDemoComparison,
   onOpenTokenModal,
+  onOpenShareCard,
 }: ComparatorViewProps) {
   const [repoInput, setRepoInput] = useState('');
   const [orgInput, setOrgInput] = useState('');
@@ -109,14 +111,27 @@ export function ComparatorView({
         onDemo={onLoadDemoComparison}
         actions={
           items.length > 0 && (
-            <button
-              type="button"
-              onClick={onClearAll}
-              className="inline-flex items-center gap-1.5 text-sm text-zinc-400 hover:text-rose-300"
-            >
-              <Trash2 size={15} />
-              Vaciar
-            </button>
+            <div className="inline-flex items-center gap-3">
+              {onOpenShareCard && items.some((item) => item.loadingPhase === 'complete') && (
+                <button
+                  type="button"
+                  onClick={() => onOpenShareCard(items)}
+                  title="Previsualizar y exportar tarjeta PNG 3D con el ranking del comparador"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-500/35 bg-indigo-500/10 px-2.5 py-1 text-xs font-medium text-indigo-200 transition-colors hover:border-indigo-400/60 hover:bg-indigo-500/20 hover:text-white"
+                >
+                  <ImageDown size={14} />
+                  Tarjeta PNG
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={onClearAll}
+                className="inline-flex items-center gap-1.5 text-sm text-zinc-400 hover:text-rose-300"
+              >
+                <Trash2 size={15} />
+                Vaciar
+              </button>
+            </div>
           )
         }
         title="Comparador"

@@ -1,5 +1,6 @@
-import { BookOpen, Gauge, KeyRound } from 'lucide-react';
+import { BookOpen, Gauge, KeyRound, Search } from 'lucide-react';
 import { sections } from '../data/sections';
+import { useSlidingIndicator } from '../hooks/useSlidingIndicator';
 import type { AppMode, RateLimitState } from '../types/github';
 import { formatResetCountdown } from '../utils/format';
 
@@ -11,6 +12,8 @@ interface HeaderProps {
   onCheckQuota: () => void;
   guideOpen: boolean;
   onToggleGuide: () => void;
+  isBusy?: boolean;
+  onOpenCommandPalette?: () => void;
 }
 
 export function Header({
@@ -21,7 +24,10 @@ export function Header({
   onCheckQuota,
   guideOpen,
   onToggleGuide,
+  isBusy = false,
+  onOpenCommandPalette,
 }: HeaderProps) {
+  const navSlider = useSlidingIndicator<HTMLElement>(mode);
   const corePct =
     rateLimit.core.limit > 0
       ? Math.round((rateLimit.core.remaining / rateLimit.core.limit) * 100)
@@ -40,13 +46,47 @@ export function Header({
     <header className="rp-header sticky top-0 z-40">
       <div className="rp-frame mx-auto flex flex-wrap items-center justify-between gap-x-3 lg:flex-nowrap">
         <div className="inline-flex items-center gap-2.5 py-3.5 text-xl font-bold tracking-[-.045em]">
-          <img width="34" height="34" src="/pulse.svg" alt="" />
+          <svg
+            width="34"
+            height="34"
+            viewBox="0 0 36 36"
+            fill="none"
+            aria-hidden="true"
+            className="shrink-0"
+          >
+            <defs>
+              <linearGradient id="rp-brand-grad" x1="0" y1="0" x2=".8" y2="1">
+                <stop stopColor="#b7a3ff" />
+                <stop offset="1" stopColor="#6541ef" />
+              </linearGradient>
+            </defs>
+            <rect
+              x=".5"
+              y=".5"
+              width="35"
+              height="35"
+              rx="10"
+              fill="url(#rp-brand-grad)"
+              stroke="#baa7ff"
+              strokeOpacity=".65"
+            />
+            <path
+              d="M5 19H11L15.5 8L20 27L24 16L26 19H31"
+              stroke="#fff"
+              strokeWidth="2.7"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              className={isBusy ? 'rp-ecg-busy' : undefined}
+            />
+          </svg>
           <span>
             Repo<span className="text-[#b8a5ff]">Pulse</span>
           </span>
         </div>
 
         <nav
+          ref={navSlider.containerRef}
+          data-has-slider={navSlider.ready ? 'true' : 'false'}
           aria-label="Modos de análisis"
           className="rp-nav order-3 flex w-full lg:order-2 lg:w-auto"
         >
@@ -54,6 +94,7 @@ export function Header({
             <button
               type="button"
               key={key}
+              data-slide-key={key}
               aria-current={mode === key ? 'page' : undefined}
               onClick={() => onModeChange(key)}
             >
@@ -61,9 +102,14 @@ export function Header({
               {label}
             </button>
           ))}
+          <span
+            aria-hidden="true"
+            className="rp-nav-indicator"
+            style={navSlider.indicatorStyle}
+          />
         </nav>
 
-        {/* Rate limit + Token */}
+        {/* Rate limit + Command Palette + Token + Guide */}
         <div className="rp-tools order-2 flex shrink-0 items-center gap-2 lg:order-3">
           <button
             type="button"
@@ -89,6 +135,21 @@ export function Header({
             )}
           </button>
 
+          {onOpenCommandPalette && (
+            <button
+              type="button"
+              onClick={onOpenCommandPalette}
+              aria-label="Abrir paleta de comandos (Ctrl+K)"
+              title="Buscar comandos, repos o archivos (Ctrl+K)"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-800 bg-zinc-900/70 px-2 py-1.5 text-xs font-medium text-zinc-300 transition-colors hover:border-indigo-400/50 hover:text-indigo-200"
+            >
+              <Search className="h-3.5 w-3.5" />
+              <kbd className="hidden rounded border border-zinc-700/80 bg-zinc-950/80 px-1 py-0.5 font-mono text-[10px] leading-none text-zinc-400 sm:inline">
+                Ctrl K
+              </kbd>
+            </button>
+          )}
+
           <button
             type="button"
             aria-label={rateLimit.hasToken ? 'Token activo' : 'GitHub Token'}
@@ -103,7 +164,12 @@ export function Header({
             <span className="hidden sm:inline">
               {rateLimit.hasToken ? 'Token activo' : 'GitHub Token'}
             </span>
-            {rateLimit.hasToken && <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />}
+            {rateLimit.hasToken && (
+              <span className="relative flex h-2 w-2 items-center justify-center">
+                <span className="rp-radar-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400" />
+                <span className="relative inline-flex h-1.5 w-1.5 rounded-full bg-emerald-400" />
+              </span>
+            )}
           </button>
 
           <button

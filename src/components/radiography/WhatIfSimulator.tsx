@@ -14,6 +14,7 @@ import type {
   WhatIfPresetRequest,
 } from '../../types/github';
 import { getScoreTone, simulateHealthScore } from '../../utils/healthScore';
+import { ScoreDial } from '../ScoreDial';
 
 interface WhatIfSimulatorProps {
   metadata: RepoMetadata | null;
@@ -362,25 +363,32 @@ export function WhatIfSimulator({
                   Proyección simulada
                 </span>
 
-                <div className="mt-3 flex items-baseline gap-3 font-mono tabular-nums">
-                  <span className="text-2xl font-semibold text-zinc-500">
-                    {health.globalScore}
-                  </span>
-                  <ArrowRight className="h-4 w-4 text-zinc-600" />
-                  <span className={`text-4xl font-bold ${simColorClass}`}>
-                    {simulated.globalScore}
-                  </span>
-                  {delta !== 0 && (
-                    <span
-                      className={`rounded-full px-2 py-0.5 text-xs font-semibold ${
-                        delta > 0
-                          ? 'bg-emerald-500/15 text-emerald-300'
-                          : 'bg-rose-500/15 text-rose-300'
-                      }`}
-                    >
-                      {delta > 0 ? `+${delta} pts` : `${delta} pts`}
-                    </span>
-                  )}
+                <div className="mt-3 flex items-center justify-between gap-3">
+                  <div>
+                    <div className="flex items-baseline gap-2.5 font-mono tabular-nums">
+                      <span className="text-xl font-semibold text-zinc-500">
+                        {health.globalScore}
+                      </span>
+                      <ArrowRight className="h-4 w-4 text-zinc-600" />
+                      <span className={`text-3xl font-bold transition-colors duration-300 ${simColorClass}`}>
+                        {simulated.globalScore}
+                      </span>
+                    </div>
+                    {delta !== 0 && (
+                      <span
+                        className={`mt-1.5 inline-block rounded-full px-2 py-0.5 font-mono text-xs font-semibold ${
+                          delta > 0
+                            ? 'bg-emerald-500/15 text-emerald-300'
+                            : 'bg-rose-500/15 text-rose-300'
+                        }`}
+                      >
+                        {delta > 0 ? `+${delta} pts` : `${delta} pts`}
+                      </span>
+                    )}
+                  </div>
+                  <div className="w-[82px] shrink-0 [&_.rp-dial]:w-[82px]">
+                    <ScoreDial score={simulated.globalScore} />
+                  </div>
                 </div>
 
                 <div className="mt-3 rounded-lg border border-zinc-800/80 bg-zinc-900/60 p-3">
@@ -393,30 +401,42 @@ export function WhatIfSimulator({
                 </div>
 
                 {/* Before -> After per-pillar diff */}
-                <div className="mt-3 space-y-1 rounded-lg border border-zinc-800/60 bg-zinc-900/30 p-2.5 text-[11px]">
+                <div className="mt-3 space-y-2 rounded-lg border border-zinc-800/60 bg-zinc-900/30 p-2.5 text-[11px]">
                   {pillarDiffs.map((p) => {
                     const diff = p.after - p.before;
+                    const barTone = getScoreTone(p.after);
+                    const barClass =
+                      barTone === 'emerald'
+                        ? 'bg-emerald-500'
+                        : barTone === 'amber'
+                          ? 'bg-amber-500'
+                          : 'bg-rose-500';
                     return (
-                      <div
-                        key={p.label}
-                        className="flex items-center justify-between font-mono tabular-nums"
-                      >
-                        <span className="font-sans text-zinc-400">{p.label}</span>
-                        <span className="flex items-center gap-1.5">
-                          <span className="text-zinc-500">{p.before}</span>
-                          <span className="text-zinc-600">→</span>
-                          <span
-                            className={
-                              diff > 0
-                                ? 'font-semibold text-emerald-400'
-                                : diff < 0
-                                  ? 'font-semibold text-rose-400'
-                                  : 'text-zinc-300'
-                            }
-                          >
-                            {p.after}
+                      <div key={p.label} className="space-y-1">
+                        <div className="flex items-center justify-between font-mono tabular-nums">
+                          <span className="font-sans text-zinc-400">{p.label}</span>
+                          <span className="flex items-center gap-1.5">
+                            <span className="text-zinc-500">{p.before}</span>
+                            <span className="text-zinc-600">→</span>
+                            <span
+                              className={
+                                diff > 0
+                                  ? 'font-semibold text-emerald-400'
+                                  : diff < 0
+                                    ? 'font-semibold text-rose-400'
+                                    : 'text-zinc-300'
+                              }
+                            >
+                              {p.after}
+                            </span>
                           </span>
-                        </span>
+                        </div>
+                        <div className="h-1.5 w-full overflow-hidden rounded-full bg-zinc-800/80">
+                          <div
+                            className={`h-full rounded-full transition-[width,background-color] duration-300 ease-out ${barClass}`}
+                            style={{ width: `${Math.min(100, Math.max(2, p.after))}%` }}
+                          />
+                        </div>
                       </div>
                     );
                   })}

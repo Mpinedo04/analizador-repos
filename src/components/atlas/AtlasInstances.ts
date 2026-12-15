@@ -365,12 +365,14 @@ export class AtlasInstances {
     }
   }
 
-  flush(matches: (node: AtlasGraphNode) => boolean) {
+  flush(matches: (node: AtlasGraphNode) => boolean, hideEdges = false) {
     for (const batch of [this.spheres, this.cubes, this.rings]) {
       batch.mesh.instanceMatrix.needsUpdate = true;
       batch.light.needsUpdate = true;
     }
     this.wire.tint.needsUpdate = true;
+    this.links.lines.visible = !hideEdges;
+    if (hideEdges) return;
     const { positions, colors } = this.links;
     let i = 0;
     for (const { a, b, color, target } of this.connections) {

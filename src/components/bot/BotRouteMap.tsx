@@ -22,6 +22,7 @@ import {
   formatEventDateTime,
   layoutRepoStations,
 } from '../../utils/botMonitor';
+import { computeBotCometVisuals } from '../../utils/botComets';
 
 interface BotRouteMapProps {
   botHandle: string;
@@ -51,6 +52,7 @@ export function BotRouteMap({
 }: BotRouteMapProps) {
   const [kindFilter, setKindFilter] = useState<KindFilter>('all');
   const [showTrails, setShowTrails] = useState(true);
+  const [showComets, setShowComets] = useState(true);
   const [hopsOnlyPlayback, setHopsOnlyPlayback] = useState(false);
   const [speed, setSpeed] = useState<0.5 | 1 | 2 | 4>(1);
   const panelVisible = usePanelVisible();
@@ -161,6 +163,14 @@ export function BotRouteMap({
   const snap = useMemo(
     () => computeBotAnimationState(filteredEvents, stationMap, progress),
     [filteredEvents, stationMap, progress]
+  );
+
+  const cometVisuals = useMemo(
+    () =>
+      showComets
+        ? computeBotCometVisuals(filteredEvents, hops, stationMap, progress)
+        : { comets: [], landings: [] },
+    [showComets, filteredEvents, hops, stationMap, progress]
   );
 
   // Count how many times each directed route has already been traversed up to `progress`
@@ -308,6 +318,21 @@ export function BotRouteMap({
           >
             <Route className="h-3 w-3" />
             Estelas
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setShowComets((v) => !v)}
+            aria-pressed={showComets}
+            title="Mostrar paquetes luminosos por tipo de acción, ondas al aterrizar y +1 flotantes"
+            className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-[11px] font-medium transition-colors ${
+              showComets
+                ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-200'
+                : 'border-zinc-800 bg-zinc-900/70 text-zinc-400 hover:text-zinc-200'
+            }`}
+          >
+            <Sparkles className="h-3 w-3" />
+            Cometas
           </button>
 
           <button
@@ -693,6 +718,68 @@ export function BotRouteMap({
               </g>
             );
           })}
+
+          {/* Air-Traffic Comet Packets, Landing Shockwaves & Floating +1 Badges */}
+          {showComets && (
+            <g pointerEvents="none">
+              {cometVisuals.comets.map((comet) => (
+                <g key={comet.id}>
+                  {comet.trail.map((dot, idx) => (
+                    <circle
+                      key={`${comet.id}-t-${idx}`}
+                      cx={dot.x.toFixed(1)}
+                      cy={dot.y.toFixed(1)}
+                      r={dot.r.toFixed(1)}
+                      fill={comet.color}
+                      opacity={dot.opacity.toFixed(2)}
+                    />
+                  ))}
+                  <circle
+                    cx={comet.headX.toFixed(1)}
+                    cy={comet.headY.toFixed(1)}
+                    r="6.2"
+                    fill={comet.color}
+                    opacity="0.32"
+                  />
+                  <circle
+                    cx={comet.headX.toFixed(1)}
+                    cy={comet.headY.toFixed(1)}
+                    r="3.4"
+                    fill="#ffffff"
+                    stroke={comet.color}
+                    strokeWidth="1.6"
+                    filter="url(#rpBotDroneGlow)"
+                  />
+                </g>
+              ))}
+
+              {cometVisuals.landings.map((land) => (
+                <g key={land.id}>
+                  <circle
+                    cx={land.x.toFixed(1)}
+                    cy={land.y.toFixed(1)}
+                    r={land.rippleRadius.toFixed(1)}
+                    fill="none"
+                    stroke={land.color}
+                    strokeWidth="2"
+                    opacity={land.rippleOpacity.toFixed(2)}
+                  />
+                  <text
+                    x={land.x.toFixed(1)}
+                    y={land.badgeY.toFixed(1)}
+                    textAnchor="middle"
+                    fill={land.color}
+                    fontSize="10.5"
+                    fontWeight="700"
+                    fontFamily="JetBrains Mono, monospace"
+                    opacity={land.badgeOpacity.toFixed(2)}
+                  >
+                    {land.badge}
+                  </text>
+                </g>
+              ))}
+            </g>
+          )}
 
           {/* Animated Bot Drone Marker flying between repos */}
           {snap.currentEvent && (

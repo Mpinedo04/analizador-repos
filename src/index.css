@@ -126,7 +126,7 @@ main.rp-frame { container: workspace / inline-size; }
   border-bottom: 1px solid #ffffff16;
 }
 .rp-header .rp-frame { min-height: calc(var(--nav-height) - 1px); }
-.rp-nav { align-self: stretch; gap: clamp(10px, 1.5vw, 24px); }
+.rp-nav { position: relative; align-self: stretch; gap: clamp(10px, 1.5vw, 24px); }
 .rp-nav button {
   position: relative;
   display: inline-flex;
@@ -141,7 +141,18 @@ main.rp-frame { container: workspace / inline-size; }
 }
 .rp-nav button:hover { color: white; }
 .rp-nav button[aria-current] { color: var(--violet); }
-.rp-nav button[aria-current]::after {
+.rp-nav-indicator {
+  pointer-events: none;
+  position: absolute;
+  bottom: -1px;
+  left: 0;
+  height: 2px;
+  border-radius: 9999px;
+  background: #aa91ff;
+  box-shadow: 0 -3px 14px #855bffaa, 0 0 8px #aa91ff88;
+  transition: transform 280ms cubic-bezier(0.22, 1, 0.36, 1), width 280ms cubic-bezier(0.22, 1, 0.36, 1), opacity 160ms ease;
+}
+.rp-nav[data-has-slider='false'] button[aria-current]::after {
   content: '';
   position: absolute;
   bottom: -1px;
@@ -378,7 +389,8 @@ main.rp-frame { container: workspace / inline-size; }
   }
   .rp-nav button svg { width: 18px; height: 18px; }
   .rp-nav button[aria-current] { background: linear-gradient(#8b68fa22, transparent); }
-  .rp-nav button[aria-current]::after { top: 0; bottom: auto; margin: 0 20%; }
+  .rp-nav-indicator { top: 0; bottom: auto; }
+  .rp-nav[data-has-slider='false'] button[aria-current]::after { top: 0; bottom: auto; margin: 0 20%; }
   .rp-intro { display: block; padding: 6px 0 17px; }
   .rp-intro > div { max-width: none; }
   .rp-intro h1 { width: 66%; min-height: 2.2em; display: flex; align-items: center; }
@@ -824,3 +836,155 @@ dialog.rp-guide::backdrop { background: #05050acf; backdrop-filter: blur(2px); }
   border: none;
 }
 .rp-atlas-time:focus-visible { outline: 2px solid #a5b4fc; outline-offset: 3px; }
+
+/* ============================================================================
+   Telemetry Motion System (GPU-composited, zero-flicker, reduced-motion safe)
+   ============================================================================ */
+.rp-slide-pill {
+  pointer-events: none;
+  position: absolute;
+  top: 2px;
+  bottom: 2px;
+  left: 0;
+  border-radius: 6px;
+  transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1), width 240ms cubic-bezier(0.22, 1, 0.36, 1), opacity 160ms ease;
+}
+
+.rp-section-nav .rp-slide-pill {
+  top: 5px;
+  bottom: 5px;
+  border-radius: 8px;
+  background: #9c83ff24;
+  box-shadow: inset 0 0 0 1px #bcacff33;
+}
+.rp-section-nav[data-has-slider='true'] [aria-current] {
+  background: transparent;
+  box-shadow: none;
+}
+
+@keyframes rp-shimmer {
+  0% { background-position: -220% 0; }
+  100% { background-position: 220% 0; }
+}
+.rp-shimmer {
+  background: linear-gradient(
+    110deg,
+    rgba(39, 39, 42, 0.7) 25%,
+    rgba(139, 92, 246, 0.24) 50%,
+    rgba(39, 39, 42, 0.7) 75%
+  );
+  background-size: 220% 100%;
+  animation: rp-shimmer 1.35s linear infinite;
+}
+
+@keyframes rp-stagger-in {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.rp-stagger > * {
+  animation: rp-stagger-in 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.rp-stagger > *:nth-child(2) { animation-delay: 40ms; }
+.rp-stagger > *:nth-child(3) { animation-delay: 80ms; }
+.rp-stagger > *:nth-child(4) { animation-delay: 120ms; }
+.rp-stagger > *:nth-child(5) { animation-delay: 160ms; }
+.rp-stagger > *:nth-child(n+6) { animation-delay: 190ms; }
+
+@keyframes rp-ecg-pulse {
+  0% { stroke-dashoffset: 54; opacity: 0.5; }
+  50% { stroke-dashoffset: 0; opacity: 1; }
+  100% { stroke-dashoffset: -54; opacity: 0.5; }
+}
+.rp-ecg-busy {
+  stroke-dasharray: 54;
+  animation: rp-ecg-pulse 1.15s ease-in-out infinite;
+}
+
+/* Pointer-following radial surface glow (zero size/padding shift -> zero flicker) */
+.rp-glow-card {
+  position: relative;
+  overflow: hidden;
+  transition: border-color 180ms ease;
+}
+.rp-glow-card::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 220ms ease;
+  background: radial-gradient(
+    190px circle at var(--mx, 50%) var(--my, 50%),
+    rgba(167, 139, 250, 0.14),
+    transparent 68%
+  );
+}
+.rp-glow-card:hover::before { opacity: 1; }
+
+/* Live radar ping ring for genuinely active telemetry states */
+@keyframes rp-radar-ping {
+  0% { transform: scale(0.85); opacity: 0.78; }
+  75%, 100% { transform: scale(2.45); opacity: 0; }
+}
+.rp-radar-ping {
+  animation: rp-radar-ping 1.65s cubic-bezier(0, 0, 0.2, 1) infinite;
+}
+[inert] .rp-radar-ping, [inert] .rp-shimmer, [inert] .rp-ecg-busy {
+  animation-play-state: paused;
+}
+
+/* Smooth panel & modal entrances */
+@keyframes rp-modal-in {
+  from { opacity: 0; transform: translateY(8px) scale(0.975); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+dialog.rp-modal-anim[open] {
+  animation: rp-modal-in 190ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+@keyframes rp-guide-slide {
+  from { opacity: 0; transform: translateX(18px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+aside.rp-guide, dialog.rp-guide[open] {
+  animation: rp-guide-slide 210ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* Atlas focus expanding ring ripple */
+@keyframes rp-focus-ring {
+  0% { transform: translate(-50%, -50%) scale(0.35); opacity: 0.95; }
+  100% { transform: translate(-50%, -50%) scale(2.8); opacity: 0; }
+}
+.rp-focus-ripple {
+  pointer-events: none;
+  position: absolute;
+  width: 44px;
+  height: 44px;
+  border-radius: 9999px;
+  border: 2px solid #c4b5fd;
+  box-shadow: 0 0 18px rgba(167, 139, 250, 0.55);
+  animation: rp-focus-ring 720ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+/* 3D Holographic tilt stage for Share Card modal */
+.rp-holo-stage { perspective: 920px; }
+.rp-holo-card {
+  position: relative;
+  transform-style: preserve-3d;
+  transition: transform 140ms ease-out, box-shadow 200ms ease;
+  overflow: hidden;
+}
+.rp-holo-sheen {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 220ms ease;
+  background: radial-gradient(
+    280px circle at var(--hx, 50%) var(--hy, 50%),
+    rgba(255, 255, 255, 0.2),
+    rgba(167, 139, 250, 0.14) 35%,
+    transparent 70%
+  );
+}
+.rp-holo-card:hover .rp-holo-sheen { opacity: 1; }

@@ -7,6 +7,7 @@ import {
   Database,
   ExternalLink,
   GitFork,
+  ImageDown,
   RefreshCw,
   Sparkles,
   Star,
@@ -16,12 +17,14 @@ import { useState } from 'react';
 import type { RepoAnalysis } from '../../types/github';
 import { formatCompactNumber, formatRelativeDate } from '../../utils/format';
 import { ScoreDial } from '../ScoreDial';
+import { RepoPulseEcg } from './RepoPulseEcg';
 
 interface VerdictHeaderProps {
   analysis: RepoAnalysis;
   isInComparator: boolean;
   onRefresh: () => void;
   onAddToComparator: (analysis: RepoAnalysis) => void;
+  onOpenShareCard?: () => void;
 }
 
 export function VerdictHeader({
@@ -29,6 +32,7 @@ export function VerdictHeader({
   isInComparator,
   onRefresh,
   onAddToComparator,
+  onOpenShareCard,
 }: VerdictHeaderProps) {
   const { metadata, health, metrics, loadingPhase, fromCache, isDemo } = analysis;
   const isMetricsLoading = loadingPhase === 'metrics';
@@ -119,8 +123,8 @@ export function VerdictHeader({
           {/* Diagnosis Block */}
           {isMetricsLoading ? (
             <div className="space-y-2 rounded-xl border border-zinc-800/70 bg-zinc-900/40 p-3.5">
-              <div className="h-5 w-48 animate-pulse rounded bg-zinc-800" />
-              <div className="h-4 w-3/4 animate-pulse rounded bg-zinc-800/70" />
+              <div className="rp-shimmer h-5 w-48 rounded" />
+              <div className="rp-shimmer h-4 w-3/4 rounded opacity-75" />
             </div>
           ) : health ? (
             <div className="space-y-1">
@@ -162,7 +166,7 @@ export function VerdictHeader({
             <span className="inline-flex items-center gap-1.5">
               <Tag className="h-3.5 w-3.5 text-zinc-500" />
               {isMetricsLoading ? (
-                <span className="inline-block h-3.5 w-16 animate-pulse rounded bg-zinc-800" />
+                <span className="rp-shimmer inline-block h-3.5 w-16 rounded" />
               ) : metadata.latestRelease ? (
                 <a
                   href={metadata.latestRelease.htmlUrl}
@@ -237,6 +241,18 @@ export function VerdictHeader({
                 )}
               </button>
 
+              {onOpenShareCard && (
+                <button
+                  type="button"
+                  onClick={onOpenShareCard}
+                  title="Previsualizar y exportar tarjeta PNG 3D con la salud y el pulso ECG"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-500/35 bg-indigo-500/10 px-2.5 py-1 text-[11px] font-medium text-indigo-200 transition-colors hover:border-indigo-400/60 hover:bg-indigo-500/20 hover:text-white"
+                >
+                  <ImageDown className="h-3 w-3" />
+                  Tarjeta PNG
+                </button>
+              )}
+
               {!isDemo && <button
                 type="button"
                 onClick={onRefresh}
@@ -256,6 +272,10 @@ export function VerdictHeader({
           <span className="hidden text-sm font-medium text-zinc-300 md:block">Índice de salud</span>
         </div>
       </div>
+
+      {health && metrics && !isMetricsLoading && (
+        <RepoPulseEcg health={health} metrics={metrics} metadata={metadata} />
+      )}
     </section>
   );
 }

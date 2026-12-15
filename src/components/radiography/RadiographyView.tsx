@@ -28,6 +28,7 @@ interface RadiographyViewProps {
   onLoadDemo: (fullName?: string) => void;
   onOpenTokenModal: () => void;
   onAddToComparator: (analysis: RepoAnalysis) => void;
+  onOpenShareCard?: (analysis: RepoAnalysis) => void;
 }
 
 export function RadiographyView({
@@ -39,6 +40,7 @@ export function RadiographyView({
   onLoadDemo,
   onOpenTokenModal,
   onAddToComparator,
+  onOpenShareCard,
 }: RadiographyViewProps) {
   const [query, setQuery] = useState(analysis?.fullName ?? '');
   const [inputError, setInputError] = useState<string | null>(null);
@@ -240,6 +242,7 @@ export function RadiographyView({
             }}
             onOpenTokenModal={onOpenTokenModal}
             onAddToComparator={onAddToComparator}
+            onOpenShareCard={onOpenShareCard}
           />
         </div>
       )}

@@ -2,6 +2,11 @@ import { Focus, Maximize2, Minimize2, Minus, Plus } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import type { AtlasRepoModel, AtlasSizeMetric } from '../../types/github';
+import {
+  computeAtlasGridLayout,
+  type AtlasGridLayoutResult,
+  type AtlasLayoutMode,
+} from '../../utils/atlasGridLayout';
 import { WORKER_THRESHOLD } from '../../utils/atlasSimulation';
 import { formatBytes } from '../../utils/codeAtlas';
 import type { AtlasGraphNode, AtlasVisibleGraph, PhysicsBody } from '../../utils/codeAtlasPhysics';
@@ -31,9 +36,13 @@ interface CodeAtlas2DWebGLCanvasProps {
   fitSignal: number;
   unpinSignal: number;
   isFullscreen: boolean;
+  layoutMode?: AtlasLayoutMode;
+  xrayActive?: boolean;
+  onUserInteract?: () => void;
   onToggleFullscreen: () => void;
   onPinnedCountChange: (count: number) => void;
   onNodeClick: (node: AtlasGraphNode) => void;
+  onFileDoubleClick?: (node: AtlasGraphNode) => void;
   onFallbackToCanvas: () => void;
 }
 
@@ -107,16 +116,24 @@ export default function CodeAtlas2DWebGLCanvas({
   fitSignal,
   unpinSignal,
   isFullscreen,
+  layoutMode = 'graph',
+  xrayActive = false,
+  onUserInteract,
   onToggleFullscreen,
   onPinnedCountChange,
   onNodeClick,
+  onFileDoubleClick,
   onFallbackToCanvas,
 }: CodeAtlas2DWebGLCanvasProps) {
   const panelVisible = usePanelVisible();
   const simulation = useAtlasSimulation(false, panelVisible);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const labelOverlayRef = useRef<HTMLDivElement | null>(null);
+  const foldersHeaderRef = useRef<HTMLDivElement | null>(null);
+  const filesHeaderRef = useRef<HTMLDivElement | null>(null);
   const labelPoolRef = useRef<LabelPoolSlot[]>([]);
+  const gridLayoutRef = useRef<AtlasGridLayoutResult | null>(null);
+  const lastClickRef = useRef<{ key: string; time: number }>({ key: '', time: 0 });
 
   const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
   const sceneRef = useRef<THREE.Scene | null>(null);
@@ -167,6 +184,7 @@ export default function CodeAtlas2DWebGLCanvas({
   const [hoveredNode, setHoveredNode] = useState<AtlasGraphNode | null>(null);
   const [isDraggingNode, setIsDraggingNode] = useState(false);
   const [hudRight, setHudRight] = useState(false);
+  const [focusPulse, setFocusPulse] = useState<{ key: string; seq: number; x: number; y: number } | null>(null);
 
   const propsRef = useRef({
     metric,
@@ -174,7 +192,11 @@ export default function CodeAtlas2DWebGLCanvas({
     languageFilter,
     searchQuery,
     showLabels,
+    layoutMode,
+    xrayActive,
+    onUserInteract,
     onNodeClick,
+    onFileDoubleClick,
     onPinnedCountChange,
     onFallbackToCanvas,
   });
@@ -184,7 +206,11 @@ export default function CodeAtlas2DWebGLCanvas({
     languageFilter,
     searchQuery,
     showLabels,
+    layoutMode,
+    xrayActive,
+    onUserInteract,
     onNodeClick,
+    onFileDoubleClick,
     onPinnedCountChange,
     onFallbackToCanvas,
   };
@@ -220,14 +246,22 @@ export default function CodeAtlas2DWebGLCanvas({
     let minY = Infinity;
     let maxY = -Infinity;
 
-    for (const node of nodes) {
-      const b = bodies.get(node.key);
-      if (!b) continue;
-      const pad = node.radius + 38;
-      minX = Math.min(minX, b.x - pad);
-      maxX = Math.max(maxX, b.x + pad);
-      minY = Math.min(minY, b.y - pad);
-      maxY = Math.max(maxY, b.y + pad);
+    if (propsRef.current.layoutMode === 'grid' && gridLayoutRef.current) {
+      const gl = gridLayoutRef.current;
+      minX = gl.minX - 48;
+      maxX = gl.maxX + 48;
+      minY = gl.minY - 56;
+      maxY = gl.maxY + 56;
+    } else {
+      for (const node of nodes) {
+        const b = bodies.get(node.key);
+        if (!b) continue;
+        const pad = node.radius + 38;
+        minX = Math.min(minX, b.x - pad);
+        maxX = Math.max(maxX, b.x + pad);
+        minY = Math.min(minY, b.y - pad);
+        maxY = Math.max(maxY, b.y + pad);
+      }
     }
 
     if (!Number.isFinite(minX)) return;
@@ -310,9 +344,10 @@ export default function CodeAtlas2DWebGLCanvas({
 
     const onPointerDown = (e: PointerEvent) => {
       if (e.button !== 0) return;
+      propsRef.current.onUserInteract?.();
       renderer.domElement.setPointerCapture(e.pointerId);
       const hit = hitTestClient(e.clientX, e.clientY);
-      if (hit) {
+      if (hit && propsRef.current.layoutMode !== 'grid') {
         dragRef.current = {
           active: true,
           mode: 'node',
@@ -329,7 +364,7 @@ export default function CodeAtlas2DWebGLCanvas({
         dragRef.current = {
           active: true,
           mode: 'pan',
-          nodeKey: null,
+          nodeKey: hit?.key ?? null,
           moved: false,
           startX: e.clientX,
           startY: e.clientY,
@@ -385,7 +420,11 @@ export default function CodeAtlas2DWebGLCanvas({
         hoveredKeyRef.current = nextKey;
         hoverDirtyRef.current = true;
       }
-      renderer.domElement.style.cursor = hit ? 'grab' : 'move';
+      renderer.domElement.style.cursor = hit
+        ? propsRef.current.layoutMode === 'grid'
+          ? 'pointer'
+          : 'grab'
+        : 'move';
       if (hit) {
         const bounds = renderer.domElement.getBoundingClientRect();
         const nextRight = e.clientX - bounds.left < bounds.width * 0.48;
@@ -398,13 +437,16 @@ export default function CodeAtlas2DWebGLCanvas({
 
     const onPointerUp = (e: PointerEvent) => {
       const wasMoved = dragRef.current.moved;
-      const mode = dragRef.current.mode;
       const draggedKey = dragRef.current.nodeKey;
       dragRef.current.active = false;
       dragRef.current.nodeKey = null;
       draggingNodeKeyRef.current = null;
       setIsDraggingNode(false);
-      renderer.domElement.style.cursor = hoveredKeyRef.current ? 'grab' : 'move';
+      renderer.domElement.style.cursor = hoveredKeyRef.current
+        ? propsRef.current.layoutMode === 'grid'
+          ? 'pointer'
+          : 'grab'
+        : 'move';
       try {
         renderer.domElement.releasePointerCapture(e.pointerId);
       } catch {
@@ -412,11 +454,22 @@ export default function CodeAtlas2DWebGLCanvas({
       }
       if (!wasMoved) {
         const hit =
-          mode === 'node' && draggedKey
+          draggedKey
             ? graphRef.current.nodeByKey.get(draggedKey) ?? null
             : hitTestClient(e.clientX, e.clientY);
         if (hit) {
           propsRef.current.onNodeClick(hit);
+          if (hit.kind === 'file') {
+            const now = performance.now();
+            if (lastClickRef.current.key === hit.key && now - lastClickRef.current.time <= 380) {
+              lastClickRef.current = { key: '', time: 0 };
+              propsRef.current.onFileDoubleClick?.(hit);
+            } else {
+              lastClickRef.current = { key: hit.key, time: now };
+            }
+          } else {
+            lastClickRef.current = { key: '', time: 0 };
+          }
         }
       }
     };
@@ -433,6 +486,7 @@ export default function CodeAtlas2DWebGLCanvas({
     // Native non-passive wheel listener: smooth zoom toward pointer with ZERO console warnings!
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
+      propsRef.current.onUserInteract?.();
       const bounds = renderer.domElement.getBoundingClientRect();
       const cam = camStateRef.current;
       const factor = e.deltaY < 0 ? 1.16 : 0.86;
@@ -493,10 +547,25 @@ export default function CodeAtlas2DWebGLCanvas({
   useEffect(() => {
     graphRef.current = graph;
     const spawned = syncPhysicsBodies(graph, bodiesRef.current, false);
-    if (spawned > 0 && graph.nodes.length < WORKER_THRESHOLD) {
-      warmUpPhysics(graph, bodiesRef.current, { is3D: false, maxSteps: 6, budgetMs: 4 });
+    if (layoutMode === 'grid') {
+      gridLayoutRef.current = computeAtlasGridLayout(graph, false);
+      if (spawned > 0) {
+        // Place newly revealed nodes near their grid target so expansion feels immediate
+        for (const [k, pt] of gridLayoutRef.current.positions) {
+          const b = bodiesRef.current.get(k);
+          if (b && Math.hypot(b.x, b.y) < 1) {
+            b.x = pt.x;
+            b.y = pt.y;
+          }
+        }
+      }
+    } else {
+      gridLayoutRef.current = null;
+      if (spawned > 0 && graph.nodes.length < WORKER_THRESHOLD) {
+        warmUpPhysics(graph, bodiesRef.current, { is3D: false, maxSteps: 6, budgetMs: 4 });
+      }
+      if (spawned > 0) simulation.wake();
     }
-    if (spawned > 0) simulation.wake();
     syncInstances(graph);
 
     if (hoveredKeyRef.current && !graph.nodeByKey.has(hoveredKeyRef.current)) {
@@ -506,7 +575,20 @@ export default function CodeAtlas2DWebGLCanvas({
       setHoveredNode(graph.nodeByKey.get(hoveredKeyRef.current) ?? null);
     }
     propsRef.current.onPinnedCountChange(countPinnedBodies(bodiesRef.current));
-  }, [graph, syncInstances, simulation]);
+  }, [graph, layoutMode, syncInstances, simulation]);
+
+  // Reframe smoothly whenever switching between Graph and Grid layout
+  useEffect(() => {
+    if (layoutMode === 'grid') {
+      gridLayoutRef.current = computeAtlasGridLayout(graphRef.current, false);
+      fitView();
+    } else {
+      gridLayoutRef.current = null;
+      simulation.wake();
+      const timer = setTimeout(fitView, 160);
+      return () => clearTimeout(timer);
+    }
+  }, [layoutMode, fitView, simulation]);
 
   useEffect(() => {
     if (unpinSignal > 0) {
@@ -531,9 +613,18 @@ export default function CodeAtlas2DWebGLCanvas({
     if (!focusRequest) return;
     const b = bodiesRef.current.get(focusRequest.key);
     if (!b) return;
-    camStateRef.current.targetX = b.x;
-    camStateRef.current.targetY = b.y;
-    camStateRef.current.targetZoom = Math.max(camStateRef.current.targetZoom, 1.15);
+    const cam = camStateRef.current;
+    cam.targetX = b.x;
+    cam.targetY = b.y;
+    cam.targetZoom = Math.max(cam.targetZoom, 1.15);
+    setFocusPulse({
+      key: focusRequest.key,
+      seq: focusRequest.seq,
+      x: cam.width / 2,
+      y: cam.height / 2,
+    });
+    const timer = setTimeout(() => setFocusPulse((prev) => (prev?.seq === focusRequest.seq ? null : prev)), 760);
+    return () => clearTimeout(timer);
   }, [focusRequest]);
 
   // 60fps WebGL orthographic animation loop (suspended automatically when tab is hidden)
@@ -571,15 +662,30 @@ export default function CodeAtlas2DWebGLCanvas({
         languageFilter: activeLang,
         searchQuery: activeSearch,
         showLabels: activeLabels,
+        layoutMode: activeLayout,
+        xrayActive: activeXray,
       } = propsRef.current;
 
-      simulation.tick(
-        currentGraph,
-        bodies,
-        draggingNodeKeyRef.current ?? hoveredKeyRef.current,
-        reducedMotion,
-        ts
-      );
+      const isGrid = activeLayout === 'grid' && gridLayoutRef.current !== null;
+      if (isGrid && gridLayoutRef.current) {
+        const lerp = reducedMotion ? 1 : 0.18;
+        for (const [key, pt] of gridLayoutRef.current.positions) {
+          const b = bodies.get(key);
+          if (!b) continue;
+          b.x += (pt.x - b.x) * lerp;
+          b.y += (pt.y - b.y) * lerp;
+          b.vx = 0;
+          b.vy = 0;
+        }
+      } else {
+        simulation.tick(
+          currentGraph,
+          bodies,
+          draggingNodeKeyRef.current ?? hoveredKeyRef.current,
+          reducedMotion,
+          ts
+        );
+      }
 
       // Smooth camera interpolation
       cam.x += (cam.targetX - cam.x) * 0.14;
@@ -598,7 +704,15 @@ export default function CodeAtlas2DWebGLCanvas({
       camera.bottom = -cam.y - halfH;
       camera.updateProjectionMatrix();
 
-      instances.updateBackdrop(width, height, cam.x, cam.y, cam.zoom, dpr);
+      instances.updateBackdrop(
+        width,
+        height,
+        cam.x,
+        cam.y,
+        cam.zoom,
+        dpr,
+        reducedMotion ? 0 : frameTime
+      );
 
       const hasFilter = Boolean(activeLang || activeSearch.trim());
       const hoveredKey = hoveredKeyRef.current;
@@ -623,14 +737,15 @@ export default function CodeAtlas2DWebGLCanvas({
 
         const isHovered = hoveredKey === node.key;
         const isSelected = activeSelected === node.key;
-        const fixed = reducedMotion || Boolean(b.pinned) || draggingKey === node.key || isHovered;
+        const fixed = isGrid || reducedMotion || Boolean(b.pinned) || draggingKey === node.key || isHovered;
         const px = b.x + (fixed ? 0 : Math.cos(frameTime * 0.85 + b.phase) * 1.8);
         const py = b.y + (fixed ? 0 : Math.sin(frameTime * 1.15 + b.phase * 1.3) * 2.1);
 
         const matches = !hasFilter || nodeMatchesFilters(node, activeLang, activeSearch);
         const radius = displayRadius(node, ts);
         const fade = node.transition?.exiting ? radius / node.transition.from : 1;
-        const alpha = (hasFilter && !matches && !isHovered && !isSelected ? 0.16 : 1) * fade;
+        const dimAlpha = activeXray ? 0.06 : 0.16;
+        const alpha = (hasFilter && !matches && !isHovered && !isSelected ? dimAlpha : 1) * fade;
 
         instances.updateNode(
           rec,
@@ -641,7 +756,7 @@ export default function CodeAtlas2DWebGLCanvas({
           alpha,
           isHovered,
           isSelected,
-          Boolean(b.pinned),
+          !isGrid && Boolean(b.pinned),
           cam.zoom
         );
       }
@@ -649,9 +764,36 @@ export default function CodeAtlas2DWebGLCanvas({
       instances.flush(
         focusPathSet,
         hasFilter,
-        (node) => !hasFilter || nodeMatchesFilters(node, activeLang, activeSearch)
+        (node) => !hasFilter || nodeMatchesFilters(node, activeLang, activeSearch),
+        isGrid
       );
       renderer.render(scene, camera);
+
+      // Position floating Grid section headers (zero React re-renders)
+      const gl = gridLayoutRef.current;
+      const updateSectionEl = (
+        el: HTMLDivElement | null,
+        sec: NonNullable<AtlasGridLayoutResult['folders']> | null,
+        labelPrefix: string
+      ) => {
+        if (!el) return;
+        if (!isGrid || !sec) {
+          el.style.display = 'none';
+          return;
+        }
+        const sx = (sec.headerX - cam.x) * cam.zoom + width / 2;
+        const sy = (sec.headerY - cam.y) * cam.zoom + height / 2 - 10;
+        if (sy < 18 || sy > height + 20) {
+          el.style.display = 'none';
+          return;
+        }
+        el.style.display = 'inline-flex';
+        el.style.transform = `translate3d(${Math.max(12, Math.min(width - 260, sx)).toFixed(1)}px, ${sy.toFixed(1)}px, 0) translateY(-100%)`;
+        const nextText = `${labelPrefix} · ${sec.count} (mayor → menor)`;
+        if (el.textContent !== nextText) el.textContent = nextText;
+      };
+      updateSectionEl(foldersHeaderRef.current, gl?.folders ?? null, '● CARPETAS Y REPOS');
+      updateSectionEl(filesHeaderRef.current, gl?.files ?? null, '■ ARCHIVOS');
 
       // Crisp screen-space HTML label overlay with style diffing & MAX_LABELS cap
       const overlay = labelOverlayRef.current;
@@ -670,7 +812,7 @@ export default function CodeAtlas2DWebGLCanvas({
         }
 
         const candidates: LabelCandidate2D[] = [];
-        const allowFileLabels = activeLabels && cam.zoom >= 1.1;
+        const allowFileLabels = activeLabels && (isGrid ? cam.zoom >= 0.35 : cam.zoom >= 1.1);
 
         for (let i = 0; i < currentGraph.nodes.length; i += 1) {
           const node = currentGraph.nodes[i];
@@ -687,7 +829,7 @@ export default function CodeAtlas2DWebGLCanvas({
               isHovered ||
               isSelected ||
               (hasFilter && matches) ||
-              (allowFileLabels && node.radius >= 8)
+              (allowFileLabels && (isGrid || node.radius >= 8))
             : activeLabels || node.kind === 'repo' || isHovered || isSelected;
 
           if (!wantsLabel) continue;
@@ -872,10 +1014,30 @@ export default function CodeAtlas2DWebGLCanvas({
         ref={labelOverlayRef}
         className="pointer-events-none absolute inset-0 z-10 overflow-hidden"
       />
+      <div
+        ref={foldersHeaderRef}
+        style={{ display: 'none' }}
+        className="pointer-events-none absolute left-0 top-0 z-10 items-center rounded-md border border-indigo-400/35 bg-[#12121f]/90 px-2.5 py-1 font-mono text-[10px] font-semibold tracking-wider text-indigo-200 backdrop-blur-sm"
+      />
+      <div
+        ref={filesHeaderRef}
+        style={{ display: 'none' }}
+        className="pointer-events-none absolute left-0 top-0 z-10 items-center rounded-md border border-sky-400/35 bg-[#12121f]/90 px-2.5 py-1 font-mono text-[10px] font-semibold tracking-wider text-sky-200 backdrop-blur-sm"
+      />
+      {focusPulse && (
+        <span
+          key={`focus-2d-${focusPulse.seq}`}
+          aria-hidden="true"
+          className="rp-focus-ripple z-10"
+          style={{ left: `${focusPulse.x}px`, top: `${focusPulse.y}px` }}
+        />
+      )}
 
       {/* Top-left subtle interaction hint */}
-      <div className="rp-atlas-hint pointer-events-none absolute left-3 top-3 z-20 rounded-lg border border-zinc-800/80 bg-zinc-950/75 px-2.5 py-1 text-[10px] text-zinc-400 backdrop-blur-sm">
-        2D WebGL · Clic en bola: desplegar · Arrastrar bola: mover y fijar · Arrastrar fondo: desplazar · Rueda: zoom
+      <div className="rp-atlas-hint pointer-events-none absolute left-3 top-3 z-20 max-w-[calc(100%-175px)] truncate rounded-lg border border-zinc-800/80 bg-zinc-950/75 px-2.5 py-1 text-[10px] text-zinc-400 backdrop-blur-sm">
+        {layoutMode === 'grid'
+          ? '2D WebGL · Cuadrícula mayor → menor · Hover archivo: código · Doble clic: abrir completo'
+          : '2D WebGL · Clic bola: desplegar · Doble clic archivo: código · Arrastrar: mover · Rueda: zoom'}
       </div>
 
       {/* Top-right zoom, frame & real fullscreen buttons */}

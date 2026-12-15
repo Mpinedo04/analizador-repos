@@ -61,6 +61,7 @@ interface ProfileExplorerViewProps {
   onAddSingleToComparator: (analysis: RepoAnalysis) => void;
   onOpenBotMonitor?: (orgLogin: string) => void;
   onOpenTokenModal: () => void;
+  onOpenShareCard?: (analysis: RepoAnalysis) => void;
 }
 
 type RepoSortBy = 'pushed' | 'stars' | 'name';
@@ -91,6 +92,7 @@ export function ProfileExplorerView({
   onAddSingleToComparator,
   onOpenBotMonitor,
   onOpenTokenModal,
+  onOpenShareCard,
 }: ProfileExplorerViewProps) {
   const [query, setQuery] = useState(profile?.login ?? '');
   const [inputError, setInputError] = useState<string | null>(null);
@@ -221,6 +223,7 @@ export function ProfileExplorerView({
             }}
             onOpenTokenModal={onOpenTokenModal}
             onAddToComparator={onAddSingleToComparator}
+            onOpenShareCard={onOpenShareCard}
           />
         </div>
       )}
