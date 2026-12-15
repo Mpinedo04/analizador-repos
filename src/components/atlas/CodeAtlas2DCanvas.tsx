@@ -1,3 +1,5 @@
+import { AtlasFileSprites, paintFile } from './atlasFileSprites';
+import { useAtlasSimulation } from './useAtlasSimulation';
 import { Focus, Maximize2, Minimize2, Minus, Plus } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { AtlasRepoModel, AtlasSizeMetric } from '../../types/github';
@@ -6,7 +8,6 @@ import type { AtlasGraphNode, AtlasVisibleGraph, PhysicsBody } from '../../utils
 import {
   countPinnedBodies,
   displayRadius,
-  stepAtlasPhysics,
   syncPhysicsBodies,
   translateSubtree,
   unpinAllBodies,
@@ -90,6 +91,7 @@ export function CodeAtlas2DCanvas({
   onNodeClick,
 }: CodeAtlas2DCanvasProps) {
   const panelVisible = usePanelVisible();
+  const simulation = useAtlasSimulation(false, panelVisible);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
@@ -157,10 +159,7 @@ export function CodeAtlas2DCanvas({
   useEffect(() => {
     graphRef.current = graph;
     syncPhysicsBodies(graph, bodiesRef.current, false);
-    // Warm up a few frames synchronously so newly opened children settle swiftly without explosive jump
-    for (let i = 0; i < (graph.nodes[0]?.transition ? 0 : 6); i += 1) {
-      stepAtlasPhysics(graph, bodiesRef.current, { is3D: false, dt: 0.9 });
-    }
+    simulation.wake();
     if (hoveredKeyRef.current && !graph.nodeByKey.has(hoveredKeyRef.current)) {
       hoveredKeyRef.current = null;
       setHoveredNode(null);
@@ -172,6 +171,7 @@ export function CodeAtlas2DCanvas({
 
   useEffect(() => {
     if (unpinSignal > 0) {
+      simulation.wake();
       unpinAllBodies(bodiesRef.current);
       propsRef.current.onPinnedCountChange(0);
     }
@@ -278,10 +278,19 @@ export function CodeAtlas2DCanvas({
     const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     let rafId = 0;
     let frameTime = 0;
+    let lastGraph: AtlasVisibleGraph | null = null;
+    let sprites: AtlasFileSprites | undefined;
+    const textWidths = new Map<string, number>();
+    const positions = new WeakMap<PhysicsBody, { x: number; y: number }>();
+    let ordered: AtlasGraphNode[] = [];
+    let lastHovered: string | null = null;
+    let lastSelected: string | null = null;
+    let background: CanvasGradient | undefined;
 
     const resize = () => {
       const rect = container.getBoundingClientRect();
       const dpr = Math.min(2, window.devicePixelRatio || 1);
+      background = undefined;
       canvas.width = Math.max(1, Math.round(rect.width * dpr));
       canvas.height = Math.max(1, Math.round(rect.height * dpr));
     };
@@ -310,11 +319,7 @@ export function CodeAtlas2DCanvas({
       } = propsRef.current;
 
       // Advance floating physics gently
-      stepAtlasPhysics(currentGraph, bodies, {
-        is3D: false,
-        pinnedKey: draggingNodeKeyRef.current ?? hoveredKeyRef.current,
-        reducedMotion,
-      });
+      simulation.tick(currentGraph, bodies, draggingNodeKeyRef.current ?? hoveredKeyRef.current, reducedMotion);
 
       // Smooth camera interpolation
       cam.x += (cam.targetX - cam.x) * 0.14;
@@ -325,17 +330,19 @@ export function CodeAtlas2DCanvas({
       ctx.scale(dpr, dpr);
 
       // Deep dark cosmic backdrop
-      const bgGrad = ctx.createRadialGradient(
-        width * 0.5,
-        height * 0.45,
-        20,
-        width * 0.5,
-        height * 0.5,
-        Math.max(width, height) * 0.78
-      );
-      bgGrad.addColorStop(0, '#121222');
-      bgGrad.addColorStop(1, '#08080c');
-      ctx.fillStyle = bgGrad;
+      if (!background) {
+        background = ctx.createRadialGradient(
+          width * 0.5,
+          height * 0.45,
+          20,
+          width * 0.5,
+          height * 0.5,
+          Math.max(width, height) * 0.78
+        );
+        background.addColorStop(0, '#121222');
+        background.addColorStop(1, '#08080c');
+      }
+      ctx.fillStyle = background;
       ctx.fillRect(0, 0, width, height);
 
       // Subtle parallax dot grid
@@ -369,34 +376,44 @@ export function CodeAtlas2DCanvas({
         }
       }
 
-      // Compute gentle organic bob offset per body (0 when reduced motion, hovered, dragged, or pinned)
-      const visualPos = (b: PhysicsBody) => {
-        if (
-          reducedMotion ||
-          b.pinned ||
-          draggingNodeKeyRef.current === b.key ||
-          hoveredKeyRef.current === b.key
-        ) {
-          return { x: b.x, y: b.y };
+      const halfW = width / (2 * cam.zoom);
+      const halfH = height / (2 * cam.zoom);
+      const left = cam.x - halfW - 4;
+      const right = cam.x + halfW + 4;
+      const top = cam.y - halfH - 4;
+      const bottom = cam.y + halfH + 4;
+
+      // One bob calculation per body, shared by edges, glyphs and labels.
+      for (const b of bodies.values()) {
+        let p = positions.get(b);
+        if (!p) {
+          p = { x: 0, y: 0 };
+          positions.set(b, p);
         }
-        return {
-          x: b.x + Math.cos(frameTime * 0.85 + b.phase) * 1.8,
-          y: b.y + Math.sin(frameTime * 1.15 + b.phase * 1.3) * 2.1,
-        };
-      };
+        const fixed =
+          reducedMotion || b.pinned || draggingNodeKeyRef.current === b.key || hoveredKeyRef.current === b.key;
+        p.x = b.x + (fixed ? 0 : Math.cos(frameTime * 0.85 + b.phase) * 1.8);
+        p.y = b.y + (fixed ? 0 : Math.sin(frameTime * 1.15 + b.phase * 1.3) * 2.1);
+      }
 
       // 1. Draw parent -> child glowing filaments
       for (const edge of currentGraph.edges) {
         const bSrc = bodies.get(edge.sourceKey);
         const bDst = bodies.get(edge.targetKey);
         if (!bSrc || !bDst) continue;
-        const pSrc = visualPos(bSrc);
-        const pDst = visualPos(bDst);
+        const pSrc = positions.get(bSrc)!;
+        const pDst = positions.get(bDst)!;
+        if (
+          (pSrc.x < left && pDst.x < left) ||
+          (pSrc.x > right && pDst.x > right) ||
+          (pSrc.y < top && pDst.y < top) ||
+          (pSrc.y > bottom && pDst.y > bottom)
+        ) continue;
 
         const isHighlightedEdge =
           focusPathSet.has(edge.targetKey) && focusPathSet.has(edge.sourceKey);
         const dstNode = currentGraph.nodeByKey.get(edge.targetKey);
-        const matches = dstNode ? nodeMatchesFilters(dstNode, activeLang, activeSearch) : true;
+        const matches = hasFilter && dstNode ? nodeMatchesFilters(dstNode, activeLang, activeSearch) : true;
 
         ctx.beginPath();
         ctx.moveTo(pSrc.x, pSrc.y);
@@ -413,80 +430,50 @@ export function CodeAtlas2DCanvas({
       ctx.globalAlpha = 1;
 
       // 2. Draw Nodes: file squares first, then folder/repo spheres above so labels stay legible
-      const sortedNodes = [...currentGraph.nodes].sort((a, b) => {
-        const aPriority =
-          a.key === hoveredKeyRef.current
-            ? 3
-            : a.key === activeSelected
-              ? 2
-              : a.kind === 'file' || a.kind === 'cluster'
-                ? 0
-                : 1;
-        const bPriority =
-          b.key === hoveredKeyRef.current
-            ? 3
-            : b.key === activeSelected
-              ? 2
-              : b.kind === 'file' || b.kind === 'cluster'
-                ? 0
-                : 1;
-        return aPriority - bPriority;
-      });
+      if (lastGraph !== currentGraph || lastSelected !== activeSelected || lastHovered !== hoveredKeyRef.current) {
+        const priority = (n: AtlasGraphNode) => {
+          if (n.key === hoveredKeyRef.current) return 3;
+          if (n.key === activeSelected) return 2;
+          return n.kind === 'file' || n.kind === 'cluster' ? 0 : 1;
+        };
+        ordered = [...currentGraph.nodes].sort((a, b) => priority(a) - priority(b));
+        if (currentGraph !== lastGraph && currentGraph.nodes.length >= 128) {
+          sprites ??= new AtlasFileSprites();
+          sprites.prepare(currentGraph.nodes);
+        }
+        lastGraph = currentGraph;
+        lastSelected = activeSelected;
+        lastHovered = hoveredKeyRef.current;
+      }
 
-      for (const node of sortedNodes) {
+      for (const node of ordered) {
         const b = bodies.get(node.key);
         if (!b) continue;
-        const pos = visualPos(b);
+        const pos = positions.get(b)!;
         const isHovered = hoveredKeyRef.current === node.key;
         const isSelected = activeSelected === node.key;
-        const matches = nodeMatchesFilters(node, activeLang, activeSearch);
+        const matches = !hasFilter || nodeMatchesFilters(node, activeLang, activeSearch);
         const alpha = hasFilter && !matches && !isHovered && !isSelected ? 0.16 : 1;
 
-        ctx.save();
         const radius = displayRadius(node, ts);
+        const pad = 2 * radius + 16 + 32 / cam.zoom;
+        if (pos.x + pad < left || pos.x - pad > right || pos.y + pad < top || pos.y - pad > bottom) continue;
+
+        if (
+          sprites && !isHovered && !isSelected && !node.transition && cam.zoom * dpr <= 2 &&
+          (node.kind === 'file' || node.kind === 'cluster')
+        ) {
+          ctx.globalAlpha = alpha;
+          if (sprites.draw(ctx, node, pos.x, pos.y)) continue;
+        }
+        ctx.save();
         ctx.globalAlpha = alpha * (node.transition?.exiting ? radius / node.transition.from : 1);
 
         if (node.kind === 'file' || node.kind === 'cluster') {
           // ---- FILE: Rounded Square colored by programming language ----
           const half = radius * (isHovered ? 1.18 : isSelected ? 1.1 : 1);
-          const size = half * 2;
-          const corner = Math.max(2.5, Math.min(6, half * 0.32));
-
-          if (isHovered || isSelected || (node.touches ?? 0) >= 3) {
-            ctx.shadowColor = node.color;
-            ctx.shadowBlur = isHovered ? 18 : 12;
-          }
-
-          ctx.beginPath();
-          ctx.roundRect(pos.x - half, pos.y - half, size, size, corner);
-          const sqGrad = ctx.createLinearGradient(
-            pos.x - half,
-            pos.y - half,
-            pos.x + half,
-            pos.y + half
-          );
-          sqGrad.addColorStop(0, node.color);
-          sqGrad.addColorStop(1, '#181822');
-          ctx.fillStyle = sqGrad;
-          ctx.fill();
-
-          ctx.shadowBlur = 0;
-          ctx.lineWidth = isHovered || isSelected ? 2 : 1.1;
-          ctx.strokeStyle = isHovered || isSelected ? '#ffffff' : `${node.color}dd`;
-          ctx.stroke();
-
-          // Diagonal subtle hatch on binary files so they stand apart visually
-          if (node.fileEntry?.binary) {
-            ctx.save();
-            ctx.clip();
-            ctx.strokeStyle = 'rgba(255,255,255,0.22)';
-            ctx.lineWidth = 1;
-            ctx.beginPath();
-            ctx.moveTo(pos.x - half, pos.y + half);
-            ctx.lineTo(pos.x + half, pos.y - half);
-            ctx.stroke();
-            ctx.restore();
-          }
+          ctx.translate(pos.x, pos.y);
+          paintFile(ctx, node, half, isHovered, isSelected);
         } else {
           // ---- REPO / FOLDER: Floating Glossy Sphere colored by Depth Level + Segmented Language Ring ----
           const r = radius * (isHovered ? 1.07 : isSelected ? 1.04 : 1);
@@ -599,10 +586,10 @@ export function CodeAtlas2DCanvas({
         if (node.transition?.exiting) continue;
         const b = bodies.get(node.key);
         if (!b) continue;
-        const pos = visualPos(b);
+        const pos = positions.get(b)!;
         const isHovered = hoveredKeyRef.current === node.key;
         const isSelected = activeSelected === node.key;
-        const matches = nodeMatchesFilters(node, activeLang, activeSearch);
+        const matches = !hasFilter || nodeMatchesFilters(node, activeLang, activeSearch);
 
         const isShape = node.kind === 'file' || node.kind === 'cluster';
         const wantsLabel = isShape
@@ -661,7 +648,13 @@ export function CodeAtlas2DCanvas({
         const text = c.secondary && (width >= 520 || c.isHovered) ? `${c.primary} · ${c.secondary}` : c.primary;
 
         ctx.font = `${isRepo || c.isHovered ? 700 : 500} ${fontSize}px "JetBrains Mono", monospace`;
-        const measuredW = ctx.measureText(text).width;
+        const measureKey = ctx.font + text;
+        let measuredW = textWidths.get(measureKey);
+        if (measuredW === undefined) {
+          measuredW = ctx.measureText(text).width;
+          if (textWidths.size >= 8192) textWidths.clear();
+          textWidths.set(measureKey, measuredW);
+        }
         const pillW = measuredW + 12;
         const pillH = fontSize + 7;
         c.sx = Math.max(pillW / 2 + 4, Math.min(width - pillW / 2 - 4, c.sx));
@@ -750,6 +743,7 @@ export function CodeAtlas2DCanvas({
           const stepDy = (e.clientY - drag.lastY) / z;
           drag.lastX = e.clientX;
           drag.lastY = e.clientY;
+          simulation.wake();
           translateSubtree(graphRef.current, bodiesRef.current, drag.nodeKey, stepDx, stepDy, 0);
           propsRef.current.onPinnedCountChange(countPinnedBodies(bodiesRef.current));
         } else {

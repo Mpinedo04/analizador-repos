@@ -39,6 +39,30 @@ async function flushMicrotasks(rounds = 12): Promise<void> {
 }
 
 describe('CodeAtlasLoader (zero-loop & quota protection)', () => {
+  it('prioritizes all expanded paths in one pass without duplicating queued blobs', async () => {
+    const repo = makeTestRepo({ fileCount: 20 });
+    const paths: string[] = [];
+    const loader = new CodeAtlasLoader(() => {}, {
+      fetchBlobRawCDN: async (_owner, _repo, _ref, path) => {
+        paths.push(path);
+        return 'one line';
+      },
+      getStoredToken: () => '',
+      setCachedBlobLinesBatch: vi.fn(),
+    });
+    loader.setPaused(true);
+    loader.enqueue(repo);
+    const priority = new Set(['src/file_13.ts', 'src/file_19.ts']);
+    loader.enqueue(repo, priority, true);
+    loader.setPaused(false);
+    await flushMicrotasks();
+    loader.dispose();
+    expect(new Set(paths.slice(0, 2))).toEqual(priority);
+    expect(paths).toHaveLength(20);
+    expect(new Set(paths).size).toBe(20);
+    expect(repo.dirs.get('')?.lines).toBe(20);
+  });
+
   it('counts public repos 100% via raw.githubusercontent.com with 0 API calls (even without token)', async () => {
     const repo = makeTestRepo({ isPrivate: false, fileCount: 8, commitSha: '1234'.repeat(10) });
 

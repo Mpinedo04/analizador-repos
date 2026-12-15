@@ -1,3 +1,5 @@
+import { AtlasInstances } from './AtlasInstances';
+import { useAtlasSimulation } from './useAtlasSimulation';
 import { AlertTriangle, Focus, Maximize2, Minimize2, Minus, Plus } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
@@ -8,7 +10,6 @@ import type { AtlasGraphNode, AtlasVisibleGraph, PhysicsBody } from '../../utils
 import {
   countPinnedBodies,
   displayRadius,
-  stepAtlasPhysics,
   syncPhysicsBodies,
   translateSubtree,
   unpinAllBodies,
@@ -34,16 +35,6 @@ interface CodeAtlas3DCanvasProps {
   onPinnedCountChange: (count: number) => void;
   onNodeClick: (node: AtlasGraphNode) => void;
   onFallbackTo2D: () => void;
-}
-
-interface NodeMeshRecord {
-  group: THREE.Group;
-  primaryMesh: THREE.Mesh;
-  edgeLines?: THREE.LineSegments;
-  ringGroup?: THREE.Group;
-  ringSignature: string;
-  kind: AtlasGraphNode['kind'];
-  colorHex: string;
 }
 
 function nodeMatchesFilters(
@@ -87,52 +78,6 @@ function shortNodeMetric(node: AtlasGraphNode, metric: AtlasSizeMetric): string 
   return `${formatCompactNumber(node.metricValue)}${suffix}`;
 }
 
-function buildLanguageRingGroup(node: AtlasGraphNode): THREE.Group {
-  const ringGroup = new THREE.Group();
-  const langs = node.languageRing;
-  if (langs.length === 0) return ringGroup;
-
-  const totalPct = langs.reduce((sum, l) => sum + l.percentage, 0) || 100;
-  const gap = langs.length > 1 ? 0.055 : 0;
-  const ringRadius = 1.24; // relative to unit sphere scaled by node.radius
-  const tubeRadius = 0.055;
-
-  let startAngle = 0;
-  for (const lang of langs) {
-    const slice = (lang.percentage / totalPct) * Math.PI * 2;
-    const arc = Math.max(0.04, slice - gap);
-    const geom = new THREE.TorusGeometry(ringRadius, tubeRadius, 8, Math.max(6, Math.round(arc * 10)), arc);
-    const mat = new THREE.MeshStandardMaterial({
-      color: new THREE.Color(lang.color),
-      emissive: new THREE.Color(lang.color),
-      emissiveIntensity: 0.42,
-      roughness: 0.3,
-      metalness: 0.15,
-      transparent: true,
-      opacity: 0.94,
-    });
-    const seg = new THREE.Mesh(geom, mat);
-    seg.rotation.z = startAngle;
-    ringGroup.add(seg);
-    startAngle += slice;
-  }
-
-  // Tilt planetary ring slightly so it reads beautifully in 3D space
-  ringGroup.rotation.x = Math.PI * 0.38;
-  ringGroup.rotation.y = Math.PI * 0.12;
-  return ringGroup;
-}
-
-function disposeRingGroup(group: THREE.Group): void {
-  group.traverse((obj) => {
-    if (obj instanceof THREE.Mesh) {
-      obj.geometry.dispose();
-      if (Array.isArray(obj.material)) obj.material.forEach((m) => m.dispose());
-      else obj.material.dispose();
-    }
-  });
-}
-
 export default function CodeAtlas3DCanvas({
   graph,
   reposByFullName,
@@ -152,25 +97,21 @@ export default function CodeAtlas3DCanvas({
   onFallbackTo2D,
 }: CodeAtlas3DCanvasProps) {
   const panelVisible = usePanelVisible();
+  const simulation = useAtlasSimulation(true, panelVisible);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const labelOverlayRef = useRef<HTMLDivElement | null>(null);
 
   const bodiesRef = useRef<Map<string, PhysicsBody>>(new Map());
   const graphRef = useRef<AtlasVisibleGraph>(graph);
-  const meshesRef = useRef<Map<string, NodeMeshRecord>>(new Map());
+  const instancesRef = useRef<AtlasInstances | null>(null);
   const labelPoolRef = useRef<HTMLDivElement[]>([]);
 
   const sceneRef = useRef<THREE.Scene | null>(null);
   const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
   const controlsRef = useRef<OrbitControls | null>(null);
   const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
-  const sharedGeomsRef = useRef<{
-    sphere: THREE.SphereGeometry;
-    cube: THREE.BoxGeometry;
-    cubeEdges: THREE.EdgesGeometry;
-  } | null>(null);
-  const edgeLinesRef = useRef<THREE.LineSegments | null>(null);
-
+  // Reframe once after the initial layout spreads out, unless the user took control.
+  const initialFitFrames = useRef(28);
   const flyTargetRef = useRef<{
     active: boolean;
     camPos: THREE.Vector3;
@@ -208,138 +149,22 @@ export default function CodeAtlas3DCanvas({
     onPinnedCountChange,
   };
 
-  // Sync physics & Three.js scene meshes whenever graph changes
-  const syncSceneMeshes = useCallback((currentGraph: AtlasVisibleGraph) => {
+  const syncSceneMeshes = useCallback((current: AtlasVisibleGraph) => {
     const scene = sceneRef.current;
-    const shared = sharedGeomsRef.current;
-    if (!scene || !shared) return;
-
-    const map = meshesRef.current;
-    const activeKeys = new Set(currentGraph.nodes.map((n) => n.key));
-
-    // Remove meshes for collapsed / hidden nodes and dispose materials
-    for (const [key, rec] of map.entries()) {
-      if (!activeKeys.has(key)) {
-        scene.remove(rec.group);
-        if (Array.isArray(rec.primaryMesh.material)) {
-          rec.primaryMesh.material.forEach((m) => m.dispose());
-        } else {
-          rec.primaryMesh.material.dispose();
-        }
-        if (rec.edgeLines) {
-          if (Array.isArray(rec.edgeLines.material)) {
-            rec.edgeLines.material.forEach((m) => m.dispose());
-          } else {
-            rec.edgeLines.material.dispose();
-          }
-        }
-        if (rec.ringGroup) {
-          disposeRingGroup(rec.ringGroup);
-        }
-        map.delete(key);
-      }
+    if (!scene) return;
+    const count = current.nodes.length;
+    const arcs = current.nodes.reduce((total, node) => total + node.languageRing.length, 0);
+    const previous = instancesRef.current;
+    // Grow geometrically, keeping GPU buffers across layout and count updates.
+    if (!previous || previous.capacity < count || previous.ringCapacity < arcs) {
+      previous?.dispose();
+      instancesRef.current = new AtlasInstances(
+        scene,
+        Math.max(previous?.capacity ?? 1, THREE.MathUtils.ceilPowerOfTwo(Math.max(8, count))),
+        Math.max(previous?.ringCapacity ?? 1, THREE.MathUtils.ceilPowerOfTwo(Math.max(8, arcs)))
+      );
     }
-
-    // Create or update active node meshes
-    for (const node of currentGraph.nodes) {
-      let rec = map.get(node.key);
-      const ringSig = node.languageRing.map((l) => `${l.language}:${l.percentage.toFixed(1)}`).join('|');
-
-      if (!rec) {
-        const group = new THREE.Group();
-        group.userData = { nodeKey: node.key };
-
-        if (node.kind === 'file' || node.kind === 'cluster') {
-          // ---- 3D LIT CUBE for files (colored strictly by programming language) ----
-          const mat = new THREE.MeshStandardMaterial({
-            color: new THREE.Color(node.color),
-            emissive: new THREE.Color(node.color),
-            emissiveIntensity: 0.24,
-            roughness: 0.28,
-            metalness: 0.22,
-            transparent: true,
-            opacity: 0.96,
-          });
-          const mesh = new THREE.Mesh(shared.cube, mat);
-          mesh.userData = { nodeKey: node.key };
-
-          const edgeMat = new THREE.LineBasicMaterial({
-            color: new THREE.Color(node.color).lerp(new THREE.Color('#ffffff'), 0.42),
-            transparent: true,
-            opacity: 0.65,
-          });
-          const edgeLines = new THREE.LineSegments(shared.cubeEdges, edgeMat);
-          mesh.add(edgeLines);
-          group.add(mesh);
-
-          rec = {
-            group,
-            primaryMesh: mesh,
-            edgeLines,
-            ringSignature: '',
-            kind: node.kind,
-            colorHex: node.color,
-          };
-        } else {
-          // ---- 3D PHYSICAL GLOSSY SPHERE for repos & folders (colored by depth level) ----
-          const mat = new THREE.MeshPhysicalMaterial({
-            color: new THREE.Color(node.color),
-            emissive: new THREE.Color(node.glowColor),
-            emissiveIntensity: node.kind === 'repo' ? 0.26 : 0.2,
-            roughness: 0.2,
-            metalness: 0.14,
-            clearcoat: 0.88,
-            clearcoatRoughness: 0.12,
-            transparent: true,
-            opacity: 0.96,
-          });
-          const mesh = new THREE.Mesh(shared.sphere, mat);
-          mesh.userData = { nodeKey: node.key };
-          group.add(mesh);
-
-          const ringGroup = buildLanguageRingGroup(node);
-          group.add(ringGroup);
-
-          rec = {
-            group,
-            primaryMesh: mesh,
-            ringGroup,
-            ringSignature: ringSig,
-            kind: node.kind,
-            colorHex: node.color,
-          };
-        }
-
-        scene.add(group);
-        map.set(node.key, rec);
-      } else if (
-        (node.kind === 'repo' || node.kind === 'dir') &&
-        rec.ringSignature !== ringSig
-      ) {
-        // Refresh planetary language ring cleanly whenever exact line counts update % breakdown!
-        if (rec.ringGroup) {
-          rec.group.remove(rec.ringGroup);
-          disposeRingGroup(rec.ringGroup);
-        }
-        const nextRing = buildLanguageRingGroup(node);
-        rec.group.add(nextRing);
-        rec.ringGroup = nextRing;
-        rec.ringSignature = ringSig;
-      }
-
-      if (rec.colorHex !== node.color) {
-        const mat = rec.primaryMesh.material as THREE.MeshStandardMaterial;
-        mat.color.set(node.color);
-        mat.emissive.set(node.glowColor);
-        if (rec.edgeLines) {
-          (rec.edgeLines.material as THREE.LineBasicMaterial).color.set(node.color).lerp(new THREE.Color('#ffffff'), 0.42);
-        }
-        rec.colorHex = node.color;
-      }
-      // Apply exact scale matching global LOC radius
-      const s = node.kind === 'file' || node.kind === 'cluster' ? node.radius * 1.85 : node.radius;
-      rec.group.scale.set(s, s, s);
-    }
+    instancesRef.current!.sync(current);
   }, []);
 
   // Fit 3D camera cleanly around all active bodies (snaps instantly on mount, smooth fly on demand)
@@ -435,6 +260,7 @@ export default function CodeAtlas3DCanvas({
 
     // Cancel camera fly-to whenever the user manually grabs orbit/pan/zoom
     const stopFly = () => {
+      initialFitFrames.current = 0;
       flyTargetRef.current.active = false;
     };
     controls.addEventListener('start', stopFly);
@@ -478,34 +304,8 @@ export default function CodeAtlas3DCanvas({
     const stars = new THREE.Points(starGeom, starMat);
     scene.add(stars);
 
-    // Shared geometries (disposed cleanly on unmount)
-    const sphereGeom = new THREE.SphereGeometry(1, 32, 24);
-    const cubeGeom = new THREE.BoxGeometry(1, 1, 1);
-    const cubeEdgesGeom = new THREE.EdgesGeometry(cubeGeom);
-    sharedGeomsRef.current = {
-      sphere: sphereGeom,
-      cube: cubeGeom,
-      cubeEdges: cubeEdgesGeom,
-    };
-
-    // Dynamic parent -> child 3D glowing filament buffer
-    const edgeGeom = new THREE.BufferGeometry();
-    const edgeMat = new THREE.LineBasicMaterial({
-      vertexColors: true,
-      transparent: true,
-      opacity: 0.42,
-    });
-    const edgeLines = new THREE.LineSegments(edgeGeom, edgeMat);
-    edgeLines.frustumCulled = false;
-    scene.add(edgeLines);
-    edgeLinesRef.current = edgeLines;
-
-    // Initial sync with physics warm-up so constellations open spaced & framed cleanly
+    // Seed positions immediately. The simulation settles over subsequent frames.
     syncPhysicsBodies(graphRef.current, bodiesRef.current, true);
-    for (let i = 0; i < 28; i += 1) {
-      stepAtlasPhysics(graphRef.current, bodiesRef.current, { is3D: true, dt: 0.9 });
-    }
-    syncSceneMeshes(graphRef.current);
     fitCamera3D(true);
 
     // Pointer raycasting for hover, click, AND 3D node drag-and-pin (plane aligned to camera)
@@ -533,25 +333,20 @@ export default function CodeAtlas3DCanvas({
 
     const pickNode = (clientX: number, clientY: number): AtlasGraphNode | null => {
       setRayFromClient(clientX, clientY);
-      const targets: THREE.Object3D[] = [];
-      for (const rec of meshesRef.current.values()) {
-        targets.push(rec.primaryMesh);
-      }
-      const hits = raycaster.intersectObjects(targets, false);
-      if (hits.length === 0) return null;
-      const key = hits[0].object.userData?.nodeKey as string | undefined;
+      const key = instancesRef.current?.pick(raycaster);
       return key ? graphRef.current.nodeByKey.get(key) ?? null : null;
     };
 
     // Capture phase runs BEFORE OrbitControls' bubble-phase listener so grabbing a sphere disables orbit cleanly
     const onDownCapture = (ev: PointerEvent) => {
+      initialFitFrames.current = 0;
       if (ev.button !== 0) return;
       const hit = pickNode(ev.clientX, ev.clientY);
       if (hit) {
-        const rec = meshesRef.current.get(hit.key);
+        const rec = instancesRef.current?.records.get(hit.key);
         if (rec) {
           camera.getWorldDirection(camForward);
-          dragPlane.setFromNormalAndCoplanarPoint(camForward, rec.group.position);
+          dragPlane.setFromNormalAndCoplanarPoint(camForward, rec.position);
           if (raycaster.ray.intersectPlane(dragPlane, prevPoint)) {
             controls.enabled = false;
             flyTargetRef.current.active = false;
@@ -584,6 +379,7 @@ export default function CodeAtlas3DCanvas({
             const dy = hitPoint.y - prevPoint.y;
             const dz = hitPoint.z - prevPoint.z;
             prevPoint.copy(hitPoint);
+            simulation.wake();
             translateSubtree(
               graphRef.current,
               bodiesRef.current,
@@ -676,28 +472,8 @@ export default function CodeAtlas3DCanvas({
       renderer.domElement.removeEventListener('pointerleave', onLeave);
       controls.dispose();
 
-      for (const rec of meshesRef.current.values()) {
-        if (Array.isArray(rec.primaryMesh.material)) {
-          rec.primaryMesh.material.forEach((m) => m.dispose());
-        } else {
-          rec.primaryMesh.material.dispose();
-        }
-        if (rec.edgeLines) {
-          if (Array.isArray(rec.edgeLines.material)) {
-            rec.edgeLines.material.forEach((m) => m.dispose());
-          } else {
-            rec.edgeLines.material.dispose();
-          }
-        }
-        if (rec.ringGroup) disposeRingGroup(rec.ringGroup);
-      }
-      meshesRef.current.clear();
-
-      sphereGeom.dispose();
-      cubeGeom.dispose();
-      cubeEdgesGeom.dispose();
-      edgeGeom.dispose();
-      edgeMat.dispose();
+      instancesRef.current?.dispose();
+      instancesRef.current = null;
       starGeom.dispose();
       starMat.dispose();
       renderer.dispose();
@@ -708,8 +484,6 @@ export default function CodeAtlas3DCanvas({
       sceneRef.current = null;
       cameraRef.current = null;
       controlsRef.current = null;
-      sharedGeomsRef.current = null;
-      edgeLinesRef.current = null;
     };
   }, [syncSceneMeshes, fitCamera3D]);
 
@@ -717,9 +491,7 @@ export default function CodeAtlas3DCanvas({
   useEffect(() => {
     graphRef.current = graph;
     syncPhysicsBodies(graph, bodiesRef.current, true);
-    for (let i = 0; i < (graph.nodes[0]?.transition ? 0 : 6); i += 1) {
-      stepAtlasPhysics(graph, bodiesRef.current, { is3D: true, dt: 0.9 });
-    }
+    simulation.wake();
     syncSceneMeshes(graph);
 
     if (hoveredKeyRef.current && !graph.nodeByKey.has(hoveredKeyRef.current)) {
@@ -737,6 +509,7 @@ export default function CodeAtlas3DCanvas({
 
   useEffect(() => {
     if (unpinSignal > 0) {
+      simulation.wake();
       unpinAllBodies(bodiesRef.current);
       propsRef.current.onPinnedCountChange(0);
     }
@@ -749,6 +522,7 @@ export default function CodeAtlas3DCanvas({
     const node = graphRef.current.nodeByKey.get(focusRequest.key);
     if (!b || !node) return;
 
+    initialFitFrames.current = 0;
     const target = new THREE.Vector3(b.x, b.y, b.z);
     const offsetDist = Math.max(150, node.radius * 5.2);
     const dir = cameraRef.current.position.clone().sub(target).normalize();
@@ -767,20 +541,19 @@ export default function CodeAtlas3DCanvas({
     const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     let rafId = 0;
     const tempVec = new THREE.Vector3();
-    const tmpColor = new THREE.Color();
 
     const animate = (ts: number) => {
       const renderer = rendererRef.current;
       const scene = sceneRef.current;
       const camera = cameraRef.current;
       const controls = controlsRef.current;
-      const edgeLines = edgeLinesRef.current;
-      if (!renderer || !scene || !camera || !controls || !edgeLines) return;
+      const instances = instancesRef.current;
+      if (!renderer || !scene || !camera || !controls || !instances) return;
 
       const t = ts * 0.001;
       const currentGraph = graphRef.current;
       const bodies = bodiesRef.current;
-      const meshes = meshesRef.current;
+      const meshes = instances.records;
       const {
         metric: activeMetric,
         selectedKey: activeSelected,
@@ -790,13 +563,10 @@ export default function CodeAtlas3DCanvas({
         autoRotate: activeAutoRotate,
       } = propsRef.current;
 
-      stepAtlasPhysics(currentGraph, bodies, {
-        is3D: true,
-        pinnedKey: draggingNodeKeyRef.current ?? hoveredKeyRef.current,
-        reducedMotion,
-      });
+      simulation.tick(currentGraph, bodies, draggingNodeKeyRef.current ?? hoveredKeyRef.current, reducedMotion);
 
       // Smooth camera fly-to
+      if (initialFitFrames.current > 0 && --initialFitFrames.current === 0) fitCamera3D(reducedMotion);
       if (flyTargetRef.current.active) {
         camera.position.lerp(flyTargetRef.current.camPos, 0.09);
         controls.target.lerp(flyTargetRef.current.lookAt, 0.09);
@@ -827,91 +597,28 @@ export default function CodeAtlas3DCanvas({
 
         const isHovered = hoveredKey === node.key;
         const isSelected = activeSelected === node.key;
-        const matches = nodeMatchesFilters(node, activeLang, activeSearch);
+        const matches = !hasFilter || nodeMatchesFilters(node, activeLang, activeSearch);
         const dimmed = hasFilter && !matches && !isHovered && !isSelected;
 
         const isStatic = reducedMotion || isHovered || Boolean(b.pinned) || draggingNodeKeyRef.current === node.key;
         const bobY = isStatic ? 0 : Math.sin(t * 1.15 + b.phase) * 2.4;
         const bobX = isStatic ? 0 : Math.cos(t * 0.8 + b.phase * 1.2) * 1.4;
-        rec.group.position.set(b.x + bobX, b.y + bobY, b.z);
+        rec.position.set(b.x + bobX, b.y + bobY, b.z);
 
         const radius = displayRadius(node, ts);
         const baseScale = node.kind === 'file' || node.kind === 'cluster' ? radius * 1.85 : radius;
         const boost = isHovered ? 1.14 : isSelected ? 1.07 : 1;
-        rec.group.scale.setScalar(baseScale * boost);
-
-        // Gently tumble file cubes & slowly spin planetary language rings
-        if (!reducedMotion) {
-          if (node.kind === 'file' || node.kind === 'cluster') {
-            rec.primaryMesh.rotation.y = t * 0.45 + b.phase;
-            rec.primaryMesh.rotation.x = Math.sin(t * 0.32 + b.phase) * 0.35;
-          } else if (rec.ringGroup) {
-            rec.ringGroup.rotation.z = t * 0.22 + b.phase;
-          }
-        }
-
-        const mat = rec.primaryMesh.material as THREE.MeshStandardMaterial | THREE.MeshPhysicalMaterial;
-        mat.opacity = (dimmed ? 0.14 : 0.96) * (node.transition?.exiting ? radius / node.transition.from : 1);
-        mat.emissiveIntensity = isHovered
-          ? 0.65
-          : isSelected
-            ? 0.46
-            : dimmed
-              ? 0.04
-              : (node.touches ?? 0) >= 3 ? 0.55 : node.kind === 'repo'
-                ? 0.28
-                : 0.2;
-
-        if (rec.edgeLines) {
-          (rec.edgeLines.material as THREE.LineBasicMaterial).opacity = dimmed
-            ? 0.08
-            : isHovered || isSelected
-              ? 0.98
-              : 0.65;
-        }
-        if (rec.ringGroup) {
-          rec.ringGroup.visible = !dimmed;
-        }
+        const isBox = node.kind === 'file' || node.kind === 'cluster';
+        const spin = reducedMotion ? 0 : t * (isBox ? 0.45 : 0.22) + b.phase;
+        const tilt = reducedMotion || !isBox ? 0 : Math.sin(t * 0.32 + b.phase) * 0.35;
+        const fade = node.transition?.exiting ? radius / node.transition.from : 1;
+        const baseLight = (node.touches ?? 0) >= 3 ? 0.55 : node.kind === 'repo' ? 0.28 : 0.2;
+        const light = isHovered ? 0.65 : isSelected ? 0.46 : dimmed ? 0.04 : baseLight;
+        const outline = dimmed ? 0.08 : isHovered || isSelected ? 0.98 : 0.65;
+        const opacity = (dimmed ? 0.14 : 0.96) * fade;
+        instances.update(rec, baseScale * boost, spin, tilt, light, opacity, outline * fade, !dimmed);
       }
-
-      // Update dynamic 3D parent->child edges buffer
-      const edgeCount = currentGraph.edges.length;
-      const positions = new Float32Array(edgeCount * 6);
-      const colors = new Float32Array(edgeCount * 6);
-      let writeIdx = 0;
-
-      for (const edge of currentGraph.edges) {
-        const recSrc = meshes.get(edge.sourceKey);
-        const recDst = meshes.get(edge.targetKey);
-        if (!recSrc || !recDst) continue;
-        const p1 = recSrc.group.position;
-        const p2 = recDst.group.position;
-
-        positions[writeIdx] = p1.x;
-        positions[writeIdx + 1] = p1.y;
-        positions[writeIdx + 2] = p1.z;
-        positions[writeIdx + 3] = p2.x;
-        positions[writeIdx + 4] = p2.y;
-        positions[writeIdx + 5] = p2.z;
-
-        tmpColor.set(edge.color);
-        const dstNode = currentGraph.nodeByKey.get(edge.targetKey);
-        const dimEdge =
-          hasFilter && dstNode && !nodeMatchesFilters(dstNode, activeLang, activeSearch);
-        const intensity = dimEdge ? 0.15 : 0.85;
-        colors[writeIdx] = tmpColor.r * intensity;
-        colors[writeIdx + 1] = tmpColor.g * intensity;
-        colors[writeIdx + 2] = tmpColor.b * intensity;
-        colors[writeIdx + 3] = tmpColor.r * intensity;
-        colors[writeIdx + 4] = tmpColor.g * intensity;
-        colors[writeIdx + 5] = tmpColor.b * intensity;
-        writeIdx += 6;
-      }
-
-      edgeLines.geometry.setAttribute('position', new THREE.BufferAttribute(positions.subarray(0, writeIdx), 3));
-      edgeLines.geometry.setAttribute('color', new THREE.BufferAttribute(colors.subarray(0, writeIdx), 3));
-      edgeLines.geometry.computeBoundingSphere();
-
+      instances.flush(node => !hasFilter || nodeMatchesFilters(node, activeLang, activeSearch));
       renderer.render(scene, camera);
 
       // Update crisp non-overlapping HTML projected labels overlay (zero React state churn per frame!)
@@ -940,7 +647,7 @@ export default function CodeAtlas3DCanvas({
           if (node.transition?.exiting) continue;
           const isHovered = hoveredKey === node.key;
           const isSelected = activeSelected === node.key;
-          const matches = nodeMatchesFilters(node, activeLang, activeSearch);
+          const matches = !hasFilter || nodeMatchesFilters(node, activeLang, activeSearch);
 
           const shouldLabel =
             isHovered ||
@@ -954,7 +661,7 @@ export default function CodeAtlas3DCanvas({
           const rec = meshes.get(node.key);
           if (!rec) continue;
 
-          tempVec.copy(rec.group.position);
+          tempVec.copy(rec.position);
           tempVec.y -= node.radius * (node.kind === 'file' ? 1.45 : 1.38);
           tempVec.project(camera);
 
@@ -1067,9 +774,10 @@ export default function CodeAtlas3DCanvas({
 
     rafId = requestAnimationFrame(animate);
     return () => cancelAnimationFrame(rafId);
-  }, [panelVisible, webglError]);
+  }, [panelVisible, webglError, fitCamera3D]);
 
   const zoomStep = (multiplier: number) => {
+    initialFitFrames.current = 0;
     const cam = cameraRef.current;
     const ctrl = controlsRef.current;
     if (!cam || !ctrl) return;

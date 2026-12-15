@@ -476,27 +476,24 @@ export function CodeAtlasView({
   const toggleExpandDir = useCallback(
     (repoFullName: string, dirPath: string) => {
       const key = makeNodeKey(repoFullName, 'dir', dirPath);
-      setExpandedKeys((prev) => {
-        const next = new Set(prev);
-        if (next.has(key)) {
-          // Collapsing a folder also collapses its nested descendants cleanly
-          const prefix = `${repoFullName.toLowerCase()}::dir::${dirPath ? `${dirPath}/` : ''}`;
-          next.delete(key);
-          for (const k of Array.from(next)) {
-            if (k.startsWith(prefix)) next.delete(k);
-          }
-        } else {
-          next.add(key);
-          // Prioritize exact line counting of the newly expanded folder (exact userscript behavior!)
-          const repoModel = reposByFullName.get(repoFullName.toLowerCase());
-          if (repoModel && !repoModel.isDemo && repoModel.snapshotAt == null) {
-            loaderRef.current?.enqueue(repoModel, dirPath, true);
-          }
+      const next = new Set(expandedKeys);
+      if (next.has(key)) {
+        // Collapsing a folder also collapses its nested descendants cleanly
+        const prefix = `${repoFullName.toLowerCase()}::dir::${dirPath ? `${dirPath}/` : ''}`;
+        next.delete(key);
+        for (const k of next) {
+          if (k.startsWith(prefix)) next.delete(k);
         }
-        return next;
-      });
+      } else {
+        next.add(key);
+        const model = reposByFullName.get(repoFullName.toLowerCase());
+        if (model && !model.isDemo && model.snapshotAt == null && model.dirs.get(dirPath)?.pending) {
+          loaderRef.current?.enqueue(model, dirPath, true);
+        }
+      }
+      setExpandedKeys(next);
     },
-    [reposByFullName]
+    [expandedKeys, reposByFullName]
   );
 
   const handleNodeClick = useCallback(
@@ -548,19 +545,21 @@ export function CodeAtlasView({
 
   // Expand one additional level across all currently visible repos
   const handleExpandOneLevel = () => {
-    setExpandedKeys((prev) => {
-      const next = new Set(prev);
-      for (const node of graph.nodes) {
-        if ((node.kind === 'repo' || node.kind === 'dir') && node.expandable && !node.expanded) {
-          next.add(node.key);
-          const model = reposByFullName.get(node.repoFullName.toLowerCase());
-          if (model && !model.isDemo && model.snapshotAt == null) {
-            loaderRef.current?.enqueue(model, node.path, true);
-          }
-        }
+    const next = new Set(expandedKeys);
+    const priorities = new Map<AtlasRepoModel, Set<string>>();
+    for (const node of graph.nodes) {
+      if ((node.kind !== 'repo' && node.kind !== 'dir') || !node.expandable || node.expanded) continue;
+      next.add(node.key);
+      const model = reposByFullName.get(node.repoFullName.toLowerCase());
+      if (model && !model.isDemo && model.snapshotAt == null && model.dirs.get(node.path)?.pending) {
+        const paths = priorities.get(model) ?? new Set<string>();
+        paths.add(node.path);
+        priorities.set(model, paths);
       }
-      return next;
-    });
+    }
+    if (next.size === expandedKeys.size) return;
+    setExpandedKeys(next);
+    for (const [repo, paths] of priorities) loaderRef.current?.enqueue(repo, paths, true);
   };
 
   const handleCollapseAll = () => {

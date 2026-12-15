@@ -2,6 +2,7 @@ import type { AtlasLineCountResult, AtlasRepoModel } from '../types/github';
 import {
   MAX_CONCURRENT_BLOBS,
   MAX_TEXT_BYTES,
+  ancestors,
   applyBlobLinesToRepo,
   countLines,
 } from '../utils/codeAtlas';
@@ -271,7 +272,7 @@ export class CodeAtlasLoader {
    * Public repos route to `raw.githubusercontent.com` (0 API quota); private repos route to
    * serialized GraphQL batches (with token) or REST.
    */
-  enqueue(repo: AtlasRepoModel, prefix = '', highPriority = false): void {
+  enqueue(repo: AtlasRepoModel, prefix: string | ReadonlySet<string> = '', highPriority = false): void {
     if (repo.isDemo) return;
     const repoKey = repo.fullName.toLowerCase();
     this.registerRepo(repo);
@@ -281,26 +282,17 @@ export class CodeAtlasLoader {
     const refOrCommitSha = repo.commitSha || repo.ref;
     const priorityBoost = highPriority ? 10 : 1;
 
-    const bumpInQueue = (q: PendingJob[], sha: string): boolean => {
-      const existing = q.find((j) => j.sha === sha);
-      if (existing) {
-        if (existing.priority < priorityBoost) existing.priority = priorityBoost;
-        return true;
-      }
-      return false;
-    };
+    const prefixes = typeof prefix === 'string' ? new Set([prefix]) : prefix;
+    const all = prefixes.has('');
+    const promote = new Set<string>();
+    const changed = new Set<PendingJob[]>();
 
     for (const [path, file] of repo.files) {
       if (file.done || !file.text) continue;
-      const matchesPrefix = !prefix || path === prefix || path.startsWith(`${prefix}/`);
-      if (!matchesPrefix) continue;
+      if (!all && !prefixes.has(path) && !ancestors(path).some((dir) => prefixes.has(dir))) continue;
 
       if (this.queuedShas.has(file.sha)) {
-        if (highPriority) {
-          bumpInQueue(this.rawQueue, file.sha) ||
-            bumpInQueue(this.gqlQueue, file.sha) ||
-            bumpInQueue(this.restQueue, file.sha);
-        }
+        if (highPriority) promote.add(file.sha);
         continue;
       }
 
@@ -324,14 +316,23 @@ export class CodeAtlasLoader {
         stage,
       };
 
-      if (stage === 'raw_cdn') this.rawQueue.push(job);
-      else if (stage === 'graphql') this.gqlQueue.push(job);
-      else this.restQueue.push(job);
+      const queue = stage === 'raw_cdn' ? this.rawQueue : stage === 'graphql' ? this.gqlQueue : this.restQueue;
+      queue.push(job);
+      changed.add(queue);
     }
 
-    this.sortQueue(this.rawQueue);
-    this.sortQueue(this.gqlQueue);
-    this.sortQueue(this.restQueue);
+    // One scan per transport even when a whole level of folders opens at once.
+    if (promote.size) {
+      for (const queue of [this.rawQueue, this.gqlQueue, this.restQueue]) {
+        for (const job of queue) {
+          if (job.priority < priorityBoost && promote.has(job.sha)) {
+            job.priority = priorityBoost;
+            changed.add(queue);
+          }
+        }
+      }
+    }
+    for (const queue of changed) this.sortQueue(queue);
 
     this.pump();
     this.scheduleNotify();

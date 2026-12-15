@@ -9,7 +9,7 @@
 - **UI Language & Theme:** All user-facing copy, tooltips, and labels are in **Spanish**. Dark theme (`#09090b` page, `#111114` cards, `#27272a` borders, `JetBrains Mono` for metrics).
 - **Commands:**
   - `npm run dev` — Vite dev server (default `http://localhost:5173`)
-  - `npm test` — Vitest unit test suite (`vitest run`, 14 files / 86 tests)
+  - `npm test` — Vitest unit test suite (`vitest run`, 15 files / 92 tests)
   - `npm run build` — TypeScript check + production bundle (`tsc -b && vite build`)
 
 ---
@@ -31,7 +31,7 @@
 | `src/services/githubApi.ts` | All GitHub REST + GraphQL calls, Search API throttle queue, rate-limit pub/sub (`subscribeRateLimit`, `getRateLimitState`, `syncRateLimit`), 422 fallback. Key fetchers: `analyzeRepository`, `analyzeRepositoriesBatchGraphQL` (3 repos/call), `fetchGitHubProfileAndRepos`, `fetchOrgTopRepos`, `fetchRepoHistoryEvents` (dual-stream REST), `fetchAggregatedHistoryGraphQL`, `fetchPortfolioAttentionTimelineGraphQL` (6-week flow), `fetchPortfolioMotionGraphQL` (6-frame 2D trajectories), `fetchPortfolioDevelopersByRange` (`24h/7d/30d/90d` via GraphQL + REST fallback; `all` via REST `/contributors`), `fetchBotActivityReport` (custom `[fromMs, toMs]` bot/app monitor via batched GraphQL + REST fallback & automatic `app/<slug>` fallback), `fetchBotBacklogSanitation` & `fetchSanitationSubsetBuckets` (GraphQL batched backlog sanitation excluding configurable merge-train batch titles), `fetchRepoGitTree` (resolves immutable `commitSha` & `isPrivate`), `fetchBlobRawCDN` (`raw.githubusercontent.com`, 0 API quota for public repos), `fetchBlobRawREST`, `fetchBlobsBatchGraphQL`. |
 | `src/services/codeAtlasLoader.ts` | Exact LOC loader (`CodeAtlasLoader`) with strict anti-loop finite state machine: public repos read immutable commit-pinned snapshots via `raw.githubusercontent.com` (0 API quota, 6 concurrent GETs); private repos/fallback use serialized GraphQL batches (~40 blobs/pt, max 1 in flight + spacing to avoid secondary rate limits) and throttled REST fallback (max 2 concurrent, single attempt). |
 | `src/services/atlasHistory.ts` and `atlasHistory.test.ts` | On-demand REST commit details and sampled trees through `fetchAtlasPage` with cancellation, request budgets and a bounded 15-minute memory cache in `storage.ts`. |
-| `src/services/codeAtlasLoader.test.ts` | 5 unit tests proving 0 API quota on public repos, zero infinite loops on GraphQL `null` misses, throttled REST fallback, serial GraphQL concurrency, and clean raw-CDN demotion for private repos. |
+| `src/services/codeAtlasLoader.test.ts` | 6 unit tests covering multi-path priority, 0 API quota on public repos, zero infinite loops on GraphQL `null` misses, throttled REST fallback, serial GraphQL concurrency, and clean raw-CDN demotion for private repos. |
 | `src/services/githubApi.test.ts` | API utility & error-handling tests. |
 | `src/services/prBacklog.test.ts` | Tests for `fetchPrBacklog` and `fetchPrDayDetail` in `githubApi.ts`, including pagination, cache isolation, REST fields and batch lookup. |
 | `src/services/snapshots.ts` | Local measurement pairs for “¿Qué ha cambiado?” (`recordRepo`, `recordBot`, `getRepoChange`, `getBotChange`, `clearSnapshots`), weighted pillar contributions and isolated demo baselines. |
@@ -55,7 +55,8 @@
 | `src/utils/codeAtlas.ts` | Exact LOC & language engine (`BINARY_EXT`, `MAX_TEXT_BYTES`, `ancestors`, `isTextCandidate`, `countLines`, `applyLinesToFile`, `applyBlobLinesToRepo`, `buildAtlasRepoModel`, 45-language Linguist palette, 7-level `DEPTH_LEVEL_PALETTE`, `getLanguageBreakdown`, `mergeRepoLanguages`, shared global scaling `computeSphereRadius` / `computeFileSquareSize`). |
 | `src/utils/codeAtlas.test.ts` | 4 unit tests covering exact line counting (CRLF/LF/NUL/binary), symlink & extension filtering, recursive aggregation + SHA deduplication, and language composition percentages. |
 | `src/utils/atlasHistory.ts` and `atlasHistory.test.ts` | Per-commit path counts, heat colors, selection of historical snapshots, shared chronological playback, scale and totals. |
-| `src/utils/codeAtlasPhysics.ts` | Multi-repo floating bubble graph & 2D/3D force physics (`buildVisibleAtlasGraph` with shared global scale + 80-file expandable cluster grouping, `syncPhysicsBodies`, `stepAtlasPhysics`, `collectSubtreeKeys`, `translateSubtree`, `countPinnedBodies`, `unpinAllBodies`). |
+| `src/utils/codeAtlasPhysics.ts` | Multi-repo floating bubble graph & 2D/3D force physics with spatial neighbor lookup (`buildVisibleAtlasGraph` with shared global scale + 80-file expandable cluster grouping, `syncPhysicsBodies`, `stepAtlasPhysics`, `collectSubtreeKeys`, `translateSubtree`, `countPinnedBodies`, `unpinAllBodies`). |
+| `src/utils/atlasSimulation.ts`, `atlasPhysics.worker.ts` and `atlasSimulation.test.ts` | Shared simulation, transferable position buffers, settling, worker fallback and parity checks against all-pairs physics. |
 | `src/utils/codeAtlasPhysics.test.ts` | 3 unit tests covering shared multi-repo sizing, folder expansion/collapse, cluster grouping, finite 2D/3D physics settling, and drag-and-pin subtree translation. |
 | `src/utils/format.ts` | `formatCompactNumber`, `getISODateDaysAgo`, `parseRepoInput`, relative date helpers. |
 
@@ -94,6 +95,9 @@
 - **Mode 5 — Tamaño repos (`src/components/atlas/`):**
   - `CodeAtlasView.tsx` — Standalone edge-to-edge full-viewport multi-repo studio (`1..12` repos) with real Fullscreen mode (`requestFullscreen` + fixed viewport fallback), collapsible right Inspector rail, integrated bottom visual legend HUD, inline multi-repo/org picker drawer, 2D/3D toggle, metric selector (`Líneas` | `Sin vacías` | `Bytes`), `Soltar fijos`, exact counting status/pause/resume, and immutable SHA cache management.
   - `useAtlasHistory.ts` and `AtlasHistoryBar.tsx` — Tamaño, Calor · 30 d and Evolución controls, activity ranking, partial coverage, common playback clock and graph transitions.
+  - `useAtlasSimulation.ts` — Owns the lazy physics worker and releases it on hide or unmount.
+  - `atlasFileSprites.ts` — Shared 2D file drawing and bounded sprite cache. Zoomed or highlighted files keep vector rendering.
+  - `AtlasInstances.ts` — Reusable WebGL batches for 3D spheres, file cubes, outlines, language arcs and links, with per-instance picking.
   - `CodeAtlas2DCanvas.tsx` — High-DPI interactive 2D Canvas with floating force physics, node drag-and-pin (moving open subtrees cleanly), depth-colored spheres (`Nivel 0..6+`), segmented outer language rings, language-colored rounded file squares, zoom/pan, non-overlapping screen-space labels, and smooth click-to-expand/collapse. Suspends `requestAnimationFrame` via `usePanelVisible()`.
   - `CodeAtlas3DCanvas.tsx` — Lazy-loaded Three.js WebGL 3D universe (`MeshPhysicalMaterial` spheres, tilted planetary language torus rings, lit 3D cubes with `EdgesGeometry`, `OrbitControls`, camera-plane raycast 3D node drag-and-pin with subtree follow, starfield, non-overlapping projected HTML labels, and graceful WebGL fallback to 2D).
   - `AtlasInspectorPanel.tsx` — Side inspector with multi-repo comparative size bars, clickable breadcrumb navigation, exact LOC/non-blank/bytes/files breakdown, full language percentages, sortable children list, and `↗ Radiografía` / GitHub links.
@@ -130,6 +134,7 @@
    - Never present partial or estimated byte-derived line counts as exact: always distinguish `✓ 100% exacto` (`pending === 0`) from in-progress `X+ líneas…` and `⚠ Incompleto`.
    - Blob line counts are cached immutably by Git blob `sha` in `repopulse_loc_sha_v1` (independent of the 15-min API TTL) and deduplicated across duplicate files via `bySha`.
    - Fetch activity and playback only on explicit selection. Count each commit once per path. Unknown activity in partial reports stays gray. Use sampled trees on a shared UTC timeline with fixed byte scaling. Historical models never enter the live line-count loader. Demo history is offline.
+   - Preserve the full visible graph and original force distances. Keep at most one physics step in flight and invalidate stale results after graph changes or manual moves. Promote pending paths once per repo when expanding a level.
    - Keep `CodeAtlas3DCanvas` lazy-loaded so `three` remains in an async chunk, and suspend both 2D and 3D `requestAnimationFrame` loops whenever `!usePanelVisible()`.
 
 ---

@@ -31,6 +31,10 @@ Aplicación 100% cliente construida con **React + TypeScript + Vite + Tailwind C
 - **Evolución** reproduce una selección de versiones reales de cada repo en una línea temporal común. La escala de bytes se mantiene fija y el anillo de cada carpeta muestra cómo varía su composición por lenguaje.
 - **Demo de Storytold** con cinco repos y una evolución simulada, disponible sin conexión.
 
+#### Mejora futura del 2D
+
+Probar WebGL con una cámara ortográfica para mantener la vista plana y dibujar miles de archivos y carpetas en lotes con la GPU, como en el modo 3D. Antes de adoptarlo, comparar la fluidez y la nitidez de las etiquetas con el Canvas 2D actual al desplegar cinco o más niveles. Conservar Canvas 2D como alternativa cuando WebGL no esté disponible.
+
 ### 4. Gestión de límites de GitHub API
 - **GitHub Token opcional (solo lectura):** modal discreto en la cabecera (guardado únicamente en `localStorage`) con enlace directo a **Classic Token sin scopes** para pasar de `60 req/h` a `5.000 req/h` y activar GraphQL (100% cobertura histórica).
 - **Caché local de 15 minutos** por repositorio y por rango temporal, cola con *throttling* para `/search/issues` y fallback automático vía Core API ante `HTTP 422`.

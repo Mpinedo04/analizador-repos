@@ -83,6 +83,9 @@ export interface PhysicsBody {
   pinned?: boolean;
 }
 
+// Pointer moves during one drag share the same immutable graph and branch.
+const lastDrag = new WeakMap<AtlasVisibleGraph, { rootKey: string; keys: string[] }>();
+
 /**
  * Collects `rootKey` and every currently visible descendant key underneath it.
  * Used when dragging a repo or folder sphere so its open branch moves smoothly with it.
@@ -124,8 +127,12 @@ export function translateSubtree(
   dy: number,
   dz: number
 ): void {
-  const keys = collectSubtreeKeys(graph, rootKey);
-  for (const key of keys) {
+  let branch = lastDrag.get(graph);
+  if (branch?.rootKey !== rootKey) {
+    branch = { rootKey, keys: collectSubtreeKeys(graph, rootKey) };
+    lastDrag.set(graph, branch);
+  }
+  for (const key of branch.keys) {
     const b = bodies.get(key);
     if (!b) continue;
     b.x += dx;
@@ -496,103 +503,259 @@ export function syncPhysicsBodies(
   }
 }
 
+type ForceNode = Pick<AtlasGraphNode, 'key' | 'radius' | 'expanded' | 'repoFullName' | 'kind'>;
+export interface ForceGraph {
+  nodes: ForceNode[];
+  edges: Pick<AtlasGraphEdge, 'sourceKey' | 'targetKey'>[];
+  nodeByKey: ReadonlyMap<string, ForceNode>;
+}
+
+const REACH = 2.2;
+const OPEN_PAD = 18;
+const GAPS_2D = { roots: 135, crossRepo: 66, files: 17, normal: 32 };
+const GAPS_3D = { roots: 175, crossRepo: 88, files: 22, normal: 42 };
+
+// An occupied cell carries the maximum radius (including expansion padding)
+// and the actual bounds of its centers. These are conservative bounds only.
+// The narrow phase below always uses the original pair-specific distances.
+interface Cell {
+  x: number;
+  y: number;
+  z: number;
+  minX: number;
+  maxX: number;
+  minY: number;
+  maxY: number;
+  minZ: number;
+  maxZ: number;
+  extent: number;
+  repo: string | null;
+  files: boolean;
+  ids: number[];
+}
+
+function visitNeighbors(
+  nodes: ForceNode[],
+  particles: (PhysicsBody | undefined)[],
+  is3D: boolean,
+  pair: (i: number, j: number) => void
+) {
+  const size = is3D ? 112 : 80;
+  // Exact numeric hash while the cell coordinates fit. Preserve arbitrary
+  // pan / drag distances with a separate key space for outliers.
+  const hash = (x: number, y: number, z: number) =>
+    Math.abs(x) < 8192 && Math.abs(y) < 8192 && Math.abs(z) < 8192
+      ? x + 16384 * y + 268435456 * z
+      : x + ',' + y + ',' + z;
+  const cells = new Map<number | string, Cell>();
+  const roots: number[] = [];
+  let maxExtent = 0;
+  for (let i = 0; i < particles.length; i++) {
+    const b = particles[i];
+    if (!b) continue;
+    const node = nodes[i];
+    // Up to 12 roots, with much longer reach than the rest of the graph.
+    if (node.kind === 'repo') {
+      roots.push(i);
+      continue;
+    }
+    const bx = b.x,
+      by = b.y,
+      bz = is3D ? b.z : 0;
+    const x = Math.floor(bx / size),
+      y = Math.floor(by / size),
+      z = Math.floor(bz / size);
+    // A coordinate too large to increment safely cannot be traversed as a grid.
+    if (Math.max(Math.abs(x), Math.abs(y), Math.abs(z)) > Number.MAX_SAFE_INTEGER / 2) {
+      for (let a = 0; a < nodes.length; a++) {
+        for (let b = a + 1; b < nodes.length; b++) pair(a, b);
+      }
+      return;
+    }
+    const key = hash(x, y, z);
+    let cell = cells.get(key);
+    if (!cell) {
+      cell = {
+        x,
+        y,
+        z,
+        minX: bx,
+        maxX: bx,
+        minY: by,
+        maxY: by,
+        minZ: bz,
+        maxZ: bz,
+        extent: 0,
+        repo: node.repoFullName,
+        files: true,
+        ids: [],
+      };
+      cells.set(key, cell);
+    }
+    cell.ids.push(i);
+    if (cell.repo !== node.repoFullName) cell.repo = null;
+    if (node.kind !== 'file') cell.files = false;
+    cell.extent = Math.max(cell.extent, node.radius + (node.expanded ? OPEN_PAD : 0));
+    maxExtent = Math.max(maxExtent, cell.extent);
+    cell.minX = Math.min(cell.minX, bx);
+    cell.maxX = Math.max(cell.maxX, bx);
+    cell.minY = Math.min(cell.minY, by);
+    cell.maxY = Math.max(cell.maxY, by);
+    cell.minZ = Math.min(cell.minZ, bz);
+    cell.maxZ = Math.max(cell.maxZ, bz);
+  }
+  for (const i of roots) {
+    for (let j = 0; j < nodes.length; j++) {
+      if (j > i) pair(i, j);
+      else if (j < i && nodes[j].kind !== 'repo') pair(j, i);
+    }
+  }
+
+  const gaps = is3D ? GAPS_3D : GAPS_2D;
+  const crossGap = gaps.crossRepo;
+  for (const a of cells.values()) {
+    const range = Math.ceil(((a.extent + maxExtent + crossGap) * REACH) / size);
+    // Only the forward half of the grid. Every unordered pair is visited once.
+    for (let x = a.x; x <= a.x + range; x++) {
+      for (let y = x === a.x ? a.y : a.y - range; y <= a.y + range; y++) {
+        const firstZ = !is3D || (x === a.x && y === a.y) ? a.z : a.z - range;
+        for (let z = firstZ; z <= (is3D ? a.z + range : 0); z++) {
+          const b = cells.get(hash(x, y, z));
+          if (!b) continue;
+          const gap =
+            a.repo === null || a.repo !== b.repo ? crossGap : a.files && b.files ? gaps.files : gaps.normal;
+          const reach = (a.extent + b.extent + gap) * REACH;
+          const dx = Math.max(0, b.minX - a.maxX, a.minX - b.maxX);
+          const dy = Math.max(0, b.minY - a.maxY, a.minY - b.maxY);
+          const dz = Math.max(0, b.minZ - a.maxZ, a.minZ - b.maxZ);
+          if (dx * dx + dy * dy + dz * dz > reach * reach) continue;
+          for (let k = 0; k < a.ids.length; k++) {
+            const i = a.ids[k];
+            const p = particles[i]!;
+            const innerGap =
+              b.repo === nodes[i].repoFullName
+                ? b.files && nodes[i].kind === 'file'
+                  ? gaps.files
+                  : gaps.normal
+                : crossGap;
+            const maxDist =
+              (nodes[i].radius + (nodes[i].expanded ? OPEN_PAD : 0) + b.extent + innerGap) * REACH;
+            const cutoff = maxDist * maxDist;
+            for (let l = a === b ? k + 1 : 0; l < b.ids.length; l++) {
+              const j = b.ids[l];
+              const q = particles[j]!;
+              const dx = p.x - q.x,
+                dy = p.y - q.y,
+                dz = is3D ? p.z - q.z : 0;
+              if (dx * dx + dy * dy + dz * dz > cutoff) continue;
+              if (i < j) pair(i, j);
+              else pair(j, i);
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
 /**
  * Advances the floating force-directed simulation by 1 stable frame.
  * Guarantees zero NaN/Infinity drift, smooth anti-overlap separation,
  * parent-child tether springs, and multi-repo constellation balance.
  */
 export function stepAtlasPhysics(
-  graph: AtlasVisibleGraph,
+  graph: ForceGraph,
   bodies: Map<string, PhysicsBody>,
-  options: { is3D: boolean; pinnedKey?: string | null; reducedMotion?: boolean; dt?: number }
-): void {
+  options: {
+    is3D: boolean;
+    pinnedKey?: string | null;
+    reducedMotion?: boolean;
+    dt?: number;
+    spatial?: boolean;
+  }
+): number {
   const { is3D, pinnedKey = null, reducedMotion = false, dt = 1 } = options;
   const nodes = graph.nodes;
   const count = nodes.length;
-  if (count === 0) return;
-
   const stepScale = Math.min(1.5, Math.max(0.4, dt));
+  const particles = nodes.map((node) => bodies.get(node.key));
 
-  // 1. Pairwise soft collision repulsion + gentle long-range separation
-  for (let i = 0; i < count; i += 1) {
-    const nA = nodes[i];
-    const bA = bodies.get(nA.key);
-    if (!bA) continue;
+  const gaps = is3D ? GAPS_3D : GAPS_2D;
+  function repel(i: number, j: number) {
+    const nA = nodes[i],
+      nB = nodes[j];
+    const bA = particles[i],
+      bB = particles[j];
+    if (!bA || !bB) return;
+    let dx = bB.x - bA.x;
+    let dy = bB.y - bA.y;
+    let dz = is3D ? bB.z - bA.z : 0;
 
-    for (let j = i + 1; j < count; j += 1) {
-      const nB = nodes[j];
-      const bB = bodies.get(nB.key);
-      if (!bB) continue;
+    let distSq = dx * dx + dy * dy + dz * dz;
+    if (distSq < 0.01) {
+      dx = (i % 2 === 0 ? 1 : -1) * 0.5 + 0.17;
+      dy = (j % 2 === 0 ? 1 : -1) * 0.5 - 0.13;
+      dz = is3D ? 0.23 : 0;
+      distSq = dx * dx + dy * dy + dz * dz;
+    }
 
-      let dx = bB.x - bA.x;
-      let dy = bB.y - bA.y;
-      let dz = is3D ? bB.z - bA.z : 0;
+    const bothRepos = nA.kind === 'repo' && nB.kind === 'repo';
+    const differentRepos = nA.repoFullName !== nB.repoFullName;
+    const expandedBoost = (nA.expanded ? OPEN_PAD : 0) + (nB.expanded ? OPEN_PAD : 0);
+    const gap = bothRepos
+      ? gaps.roots
+      : differentRepos
+        ? gaps.crossRepo
+        : nA.kind === 'file' && nB.kind === 'file'
+          ? gaps.files
+          : gaps.normal;
+    const minDist = nA.radius + nB.radius + gap + expandedBoost;
 
-      let distSq = dx * dx + dy * dy + dz * dz;
-      if (distSq < 0.01) {
-        dx = ((i % 2 === 0 ? 1 : -1) * 0.5) + 0.17;
-        dy = ((j % 2 === 0 ? 1 : -1) * 0.5) - 0.13;
-        dz = is3D ? 0.23 : 0;
-        distSq = dx * dx + dy * dy + dz * dz;
+    const reach = minDist * REACH;
+    if (distSq >= reach * reach) return;
+    const dist = Math.sqrt(distSq);
+    if (dist < minDist) {
+      const push = ((minDist - dist) / minDist) * (bothRepos ? 2.5 : 1.75) * stepScale;
+      const ux = dx / dist;
+      const uy = dy / dist;
+      const uz = dz / dist;
+      const pinnedA = Boolean(bA.pinned) || pinnedKey === nA.key;
+      const pinnedB = Boolean(bB.pinned) || pinnedKey === nB.key;
+      const wA = pinnedA ? 0 : nA.kind === 'repo' ? 0.35 : 0.55;
+      const wB = pinnedB ? 0 : nB.kind === 'repo' ? 0.35 : 0.55;
+
+      bA.vx -= ux * push * wA;
+      bA.vy -= uy * push * wA;
+      if (is3D) bA.vz -= uz * push * wA;
+
+      bB.vx += ux * push * wB;
+      bB.vy += uy * push * wB;
+      if (is3D) bB.vz += uz * push * wB;
+    } else {
+      // Subtle electrical repulsion for breathing room
+      const charge = (bothRepos ? 65 : 16) / distSq;
+      const capped = Math.min(0.45, charge) * stepScale;
+      const ux = dx / dist;
+      const uy = dy / dist;
+      const uz = dz / dist;
+      if (!bA.pinned && pinnedKey !== nA.key) {
+        bA.vx -= ux * capped;
+        bA.vy -= uy * capped;
+        if (is3D) bA.vz -= uz * capped;
       }
-
-      const dist = Math.sqrt(distSq);
-      const bothRepos = nA.kind === 'repo' && nB.kind === 'repo';
-      const differentRepos = nA.repoFullName !== nB.repoFullName;
-      const expandedBoost = (nA.expanded ? 18 : 0) + (nB.expanded ? 18 : 0);
-      const pad =
-        (bothRepos
-          ? is3D
-            ? 175
-            : 135
-          : differentRepos
-            ? is3D
-              ? 88
-              : 66
-            : nA.kind === 'file' && nB.kind === 'file'
-              ? is3D
-                ? 22
-                : 17
-              : is3D
-                ? 42
-                : 32) + expandedBoost;
-      const minDist = nA.radius + nB.radius + pad;
-
-      if (dist < minDist) {
-        const push = ((minDist - dist) / minDist) * (bothRepos ? 2.5 : 1.75) * stepScale;
-        const ux = dx / dist;
-        const uy = dy / dist;
-        const uz = dz / dist;
-        const pinnedA = Boolean(bA.pinned) || pinnedKey === nA.key;
-        const pinnedB = Boolean(bB.pinned) || pinnedKey === nB.key;
-        const wA = pinnedA ? 0 : nA.kind === 'repo' ? 0.35 : 0.55;
-        const wB = pinnedB ? 0 : nB.kind === 'repo' ? 0.35 : 0.55;
-
-        bA.vx -= ux * push * wA;
-        bA.vy -= uy * push * wA;
-        if (is3D) bA.vz -= uz * push * wA;
-
-        bB.vx += ux * push * wB;
-        bB.vy += uy * push * wB;
-        if (is3D) bB.vz += uz * push * wB;
-      } else if (dist < minDist * 2.2) {
-        // Subtle electrical repulsion for breathing room
-        const charge = (bothRepos ? 65 : 16) / distSq;
-        const capped = Math.min(0.45, charge) * stepScale;
-        const ux = dx / dist;
-        const uy = dy / dist;
-        const uz = dz / dist;
-        if (!bA.pinned && pinnedKey !== nA.key) {
-          bA.vx -= ux * capped;
-          bA.vy -= uy * capped;
-          if (is3D) bA.vz -= uz * capped;
-        }
-        if (!bB.pinned && pinnedKey !== nB.key) {
-          bB.vx += ux * capped;
-          bB.vy += uy * capped;
-          if (is3D) bB.vz += uz * capped;
-        }
+      if (!bB.pinned && pinnedKey !== nB.key) {
+        bB.vx += ux * capped;
+        bB.vy += uy * capped;
+        if (is3D) bB.vz += uz * capped;
       }
+    }
+  }
+
+  if (options.spatial ?? count >= 128) {
+    visitNeighbors(nodes, particles, is3D, repel);
+  } else {
+    for (let i = 0; i < count; i++) {
+      for (let j = i + 1; j < count; j++) repel(i, j);
     }
   }
 
@@ -608,10 +771,7 @@ export function stepAtlasPhysics(
     const dy = bDst.y - bSrc.y;
     const dz = is3D ? bDst.z - bSrc.z : 0;
     const dist = Math.sqrt(dx * dx + dy * dy + dz * dz) || 1;
-    const targetDist =
-      nSrc.radius +
-      nDst.radius +
-      (nDst.kind === 'dir' ? (is3D ? 84 : 70) : is3D ? 56 : 46);
+    const targetDist = nSrc.radius + nDst.radius + (nDst.kind === 'dir' ? (is3D ? 84 : 70) : is3D ? 56 : 46);
     const delta = dist - targetDist;
     const stiffness = nDst.kind === 'dir' ? 0.042 : 0.055;
     const force = delta * stiffness * stepScale;
@@ -636,6 +796,7 @@ export function stepAtlasPhysics(
   }
 
   // 3. Gentle centering gravity + velocity damping + clamp
+  let peakSpeedSq = 0;
   const damping = reducedMotion ? 0.72 : 0.84;
   for (const node of nodes) {
     const b = bodies.get(node.key);
@@ -664,6 +825,7 @@ export function stepAtlasPhysics(
 
     const maxSpeed = 16;
     const speedSq = b.vx * b.vx + b.vy * b.vy + b.vz * b.vz;
+    peakSpeedSq = Math.max(peakSpeedSq, speedSq);
     if (speedSq > maxSpeed * maxSpeed) {
       const s = maxSpeed / Math.sqrt(speedSq);
       b.vx *= s;
@@ -675,6 +837,7 @@ export function stepAtlasPhysics(
     b.y += b.vy;
     if (is3D) b.z += b.vz;
   }
+  return peakSpeedSq;
 }
 
 export const FRAME_FADE_MS = 420;
