@@ -85,4 +85,21 @@ describe('Actividad y evolución de Tamaño repos', () => {
     expect(displayRadius(removed, 100 + FRAME_FADE_MS / 2)).toBeGreaterThan(0);
     expect(displayRadius(removed, 100 + FRAME_FADE_MS)).toBe(0);
   });
+
+  it('reuses locally cached SHA line counts in makeFrameReader without touching the network', () => {
+    const repo = buildDemoAtlasFamily()[0];
+    const track = demoTrack(repo);
+    const earlySample = track.samples[0];
+    expect(earlySample.tree).toBeDefined();
+    const firstBlob = earlySample.tree!.entries.find((e) => e.type === 'blob')!;
+
+    const read = makeFrameReader([track], (sha) =>
+      sha === firstBlob.sha ? { lines: 420, nonBlank: 380 } : undefined
+    );
+    const [model] = read(earlySample.at);
+    const hydratedFile = model.files.get(firstBlob.path)!;
+    expect(hydratedFile.done).toBe(true);
+    expect(hydratedFile.lines).toBe(420);
+    expect(hydratedFile.nonBlank).toBe(380);
+  });
 });

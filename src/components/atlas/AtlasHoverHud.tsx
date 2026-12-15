@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import type { AtlasRepoModel, AtlasSizeMetric } from '../../types/github';
 import {
   formatBytes,
@@ -17,7 +18,7 @@ interface AtlasHoverHudProps {
   alignRight?: boolean;
 }
 
-export function AtlasHoverHud({
+export const AtlasHoverHud = memo(function AtlasHoverHud({
   node,
   reposByFullName,
   metric,
@@ -247,4 +248,4 @@ export function AtlasHoverHud({
       </div>
     </div>
   );
-}
+});

@@ -70,7 +70,8 @@ import { useAtlasHistory, useFrameTransition } from './useAtlasHistory';
 import { AtlasInspectorPanel } from './AtlasInspectorPanel';
 import { CodeAtlas2DCanvas } from './CodeAtlas2DCanvas';
 
-// Lazy-load Three.js WebGL 3D canvas into its own chunk so initial page load stays fast
+// Lazy-load Three.js WebGL canvases into an async chunk so initial page load stays fast
+const CodeAtlas2DWebGLCanvas = lazy(() => import('./CodeAtlas2DWebGLCanvas'));
 const CodeAtlas3DCanvas = lazy(() => import('./CodeAtlas3DCanvas'));
 
 interface CodeAtlasViewProps {
@@ -101,6 +102,7 @@ export function CodeAtlasView({
 
   // Visualization options
   const [dimension, setDimension] = useState<AtlasViewDimension>('2d');
+  const [webgl2DFailed, setWebgl2DFailed] = useState(false);
   const [baseMetric, setMetric] = useState<AtlasSizeMetric>('lines');
   const [showLabels, setShowLabels] = useState(true);
   const [autoRotate3D, setAutoRotate3D] = useState(true);
@@ -234,11 +236,87 @@ export function CodeAtlasView({
     () => new Map(visibleRepos.map((r) => [r.fullName.toLowerCase(), r])),
     [visibleRepos]
   );
-  const graph = useMemo(() => buildVisibleAtlasGraph({
-    repos: visibleRepos, visibleRepoKeys, expandedKeys, expandedClusterKeys, metric,
-    heat: history.heat, scale: historical ? history.timeline : undefined,
-  }), [visibleRepos, revisions, visibleRepoKeys, expandedKeys, expandedClusterKeys,
-    metric, history.heat, historical, history.timeline]);
+
+  // Global exact progress counters across all loaded non-demo repos
+  const globalProgress = useMemo(() => {
+    let totalFiles = 0;
+    let pendingFiles = 0;
+    const truncatedRepos: string[] = [];
+    for (const r of repos) {
+      const root = r.dirs.get('');
+      if (!root) continue;
+      totalFiles += root.files;
+      pendingFiles += root.pending;
+      if (r.truncated) truncatedRepos.push(r.fullName);
+    }
+    const doneFiles = Math.max(0, totalFiles - pendingFiles);
+    const pct = totalFiles > 0 ? Math.round((doneFiles / totalFiles) * 100) : 100;
+    return { totalFiles, pendingFiles, doneFiles, pct, truncatedRepos };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [repos, repos.map((r) => r.revision).join(',')]);
+
+  // Decouple high-frequency line-count ticks from heavy 5k-node graph rebuilds while
+  // keeping the header counter and Inspector 100% live:
+  // - In `bytes` or historical mode, line counting never affects graph geometry at all.
+  // - In `lines`/`nonBlank` mode on large expanded graphs (>300 nodes) with active streaming,
+  //   coalesce visual graph refreshes to 1200ms and flush immediately on finish, pause, or expand.
+  const rawGraphRevisions = historical || metric === 'bytes' ? '' : revisions;
+  const [graphRevisions, setGraphRevisions] = useState(rawGraphRevisions);
+  const lastGraphSyncAtRef = useRef(0);
+  const lastGraphNodeCountRef = useRef(0);
+
+  useEffect(() => {
+    if (rawGraphRevisions === graphRevisions) return;
+    const isLargeStreaming =
+      rawGraphRevisions !== '' &&
+      globalProgress.pendingFiles > 0 &&
+      !loaderStatus.paused &&
+      (lastGraphNodeCountRef.current > 300 || expandedKeys.size > 12);
+
+    if (!isLargeStreaming) {
+      lastGraphSyncAtRef.current = performance.now();
+      setGraphRevisions(rawGraphRevisions);
+      return;
+    }
+
+    const elapsed = performance.now() - lastGraphSyncAtRef.current;
+    const delay = Math.max(0, 1200 - elapsed);
+    const timer = setTimeout(() => {
+      lastGraphSyncAtRef.current = performance.now();
+      setGraphRevisions(rawGraphRevisions);
+    }, delay);
+    return () => clearTimeout(timer);
+  }, [
+    rawGraphRevisions,
+    graphRevisions,
+    globalProgress.pendingFiles,
+    loaderStatus.paused,
+    expandedKeys.size,
+  ]);
+
+  const graph = useMemo(() => {
+    const built = buildVisibleAtlasGraph({
+      repos: visibleRepos,
+      visibleRepoKeys,
+      expandedKeys,
+      expandedClusterKeys,
+      metric,
+      heat: history.heat,
+      scale: historical ? history.timeline : undefined,
+    });
+    lastGraphNodeCountRef.current = built.nodes.length;
+    return built;
+  }, [
+    visibleRepos,
+    graphRevisions,
+    visibleRepoKeys,
+    expandedKeys,
+    expandedClusterKeys,
+    metric,
+    history.heat,
+    historical,
+    history.timeline,
+  ]);
   const drawing = useFrameTransition(graph, history.date);
   useEffect(() => {
     setFocusRequest(null);
@@ -261,24 +339,6 @@ export function CodeAtlasView({
   }, [historical, visibleRepos.length, history.position === history.last]);
 
   const selectedNode = selectedKey ? graph.nodeByKey.get(selectedKey) ?? null : null;
-
-  // Global exact progress counters across all loaded non-demo repos
-  const globalProgress = useMemo(() => {
-    let totalFiles = 0;
-    let pendingFiles = 0;
-    let truncatedRepos: string[] = [];
-    for (const r of repos) {
-      const root = r.dirs.get('');
-      if (!root) continue;
-      totalFiles += root.files;
-      pendingFiles += root.pending;
-      if (r.truncated) truncatedRepos.push(r.fullName);
-    }
-    const doneFiles = Math.max(0, totalFiles - pendingFiles);
-    const pct = totalFiles > 0 ? Math.round((doneFiles / totalFiles) * 100) : 100;
-    return { totalFiles, pendingFiles, doneFiles, pct, truncatedRepos };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [repos, repos.map((r) => r.revision).join(',')]);
 
   // Load 1 or multiple real GitHub repositories and add them to the floating space
   const loadRepositories = useCallback(
@@ -1509,22 +1569,63 @@ export function CodeAtlasView({
         {/* Interactive 2D/3D Canvas Pane (takes 100% height & remaining/full width) */}
         <div className="relative h-full min-w-0 flex-1 [container-type:inline-size]">
           {dimension === '2d' ? (
-            <CodeAtlas2DCanvas
-              graph={drawing}
-              reposByFullName={reposByFullName}
-              metric={metric}
-              selectedKey={selectedKey}
-              languageFilter={languageFilter}
-              searchQuery={searchQuery}
-              showLabels={showLabels}
-              focusRequest={focusRequest}
-              fitSignal={fitSignal}
-              unpinSignal={unpinSignal}
-              isFullscreen={isFullscreen}
-              onToggleFullscreen={toggleFullscreen}
-              onPinnedCountChange={setPinnedCount}
-              onNodeClick={handleNodeClick}
-            />
+            webgl2DFailed ? (
+              <CodeAtlas2DCanvas
+                graph={drawing}
+                reposByFullName={reposByFullName}
+                metric={metric}
+                selectedKey={selectedKey}
+                languageFilter={languageFilter}
+                searchQuery={searchQuery}
+                showLabels={showLabels}
+                focusRequest={focusRequest}
+                fitSignal={fitSignal}
+                unpinSignal={unpinSignal}
+                isFullscreen={isFullscreen}
+                onToggleFullscreen={toggleFullscreen}
+                onPinnedCountChange={setPinnedCount}
+                onNodeClick={handleNodeClick}
+              />
+            ) : (
+              <Suspense
+                fallback={
+                  <CodeAtlas2DCanvas
+                    graph={drawing}
+                    reposByFullName={reposByFullName}
+                    metric={metric}
+                    selectedKey={selectedKey}
+                    languageFilter={languageFilter}
+                    searchQuery={searchQuery}
+                    showLabels={showLabels}
+                    focusRequest={focusRequest}
+                    fitSignal={fitSignal}
+                    unpinSignal={unpinSignal}
+                    isFullscreen={isFullscreen}
+                    onToggleFullscreen={toggleFullscreen}
+                    onPinnedCountChange={setPinnedCount}
+                    onNodeClick={handleNodeClick}
+                  />
+                }
+              >
+                <CodeAtlas2DWebGLCanvas
+                  graph={drawing}
+                  reposByFullName={reposByFullName}
+                  metric={metric}
+                  selectedKey={selectedKey}
+                  languageFilter={languageFilter}
+                  searchQuery={searchQuery}
+                  showLabels={showLabels}
+                  focusRequest={focusRequest}
+                  fitSignal={fitSignal}
+                  unpinSignal={unpinSignal}
+                  isFullscreen={isFullscreen}
+                  onToggleFullscreen={toggleFullscreen}
+                  onPinnedCountChange={setPinnedCount}
+                  onNodeClick={handleNodeClick}
+                  onFallbackToCanvas={() => setWebgl2DFailed(true)}
+                />
+              </Suspense>
+            )
           ) : (
             <Suspense
               fallback={
@@ -1580,7 +1681,9 @@ export function CodeAtlasView({
                 )}
                 {portfolioMerged.stats.length > 0 && (
                   <>
-                    <span className="hidden h-3 w-px bg-zinc-800 sm:inline-block" />
+                    {!history.heat && (
+                      <span className="hidden h-3 w-px bg-zinc-800 sm:inline-block" />
+                    )}
                     <div className="flex flex-wrap items-center gap-1">
                       <span className="mr-0.5 font-semibold text-zinc-400">Lenguajes:</span>
                       {portfolioMerged.stats.slice(0, 8).map((lang) => {

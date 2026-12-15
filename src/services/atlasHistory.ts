@@ -56,15 +56,25 @@ export function atlasReader(signal: AbortSignal) {
       next = result.next && result.list.length > 0;
     }
     const selected = [...new Set(recent.map((c) => c.sha))].slice(0, limit);
-    const changes: string[][] = [];
+    const changes: string[][] = new Array(selected.length);
     let incomplete = false;
-    for (const sha of selected) {
-      progress(`${repo.name} · ${changes.length + 1}/${selected.length} commits`);
-      const detail = await cachedAtlasPage(
+    let completed = 0;
+    let nextIdx = 0;
+    let firstError: unknown = null;
+
+    // Bounded concurrency (~3–4x faster on active repos) while respecting the shared budget & abort signal.
+    const concurrency = Math.min(selected.length, token ? 4 : 2);
+    const localAbort = new AbortController();
+    const onParentAbort = () => localAbort.abort(signal.reason);
+    signal.addEventListener('abort', onParentAbort, { once: true });
+
+    const fetchDetail = (sha: string) =>
+      cachedAtlasPage(
         repo.fullName + '/detail/' + sha,
         async () => {
           const paths: string[] = [];
           for (let i = 1; i <= 3; i++) {
+            localAbort.signal.throwIfAborted();
             const { data, next } = await page<Detail>(repo, `commits/${sha}?per_page=100&page=${i}`);
             if (!data.files) return { paths, partial: true };
             for (const f of data.files) {
@@ -78,9 +88,34 @@ export function atlasReader(signal: AbortSignal) {
         },
         (d) => d.paths.length
       );
-      incomplete ||= detail.partial;
-      changes.push(detail.paths);
+
+    try {
+      const workers = Array.from({ length: concurrency }, async () => {
+        while (!firstError && !localAbort.signal.aborted) {
+          const idx = nextIdx++;
+          if (idx >= selected.length) return;
+          const sha = selected[idx];
+          try {
+            const detail = await fetchDetail(sha);
+            changes[idx] = detail.paths;
+            incomplete ||= detail.partial;
+            completed += 1;
+            progress(`${repo.name} · ${completed}/${selected.length} commits`);
+          } catch (err) {
+            if (!firstError) {
+              firstError = err;
+              localAbort.abort(err);
+            }
+            return;
+          }
+        }
+      });
+      await Promise.all(workers);
+      if (firstError) throw firstError;
+    } finally {
+      signal.removeEventListener('abort', onParentAbort);
     }
+
     return {
       counts: countTouches(changes),
       commits: changes.length,

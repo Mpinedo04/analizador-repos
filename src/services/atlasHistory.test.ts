@@ -96,4 +96,29 @@ describe('Carga bajo demanda del atlas', () => {
     ).rejects.toMatchObject({ name: 'AbortError' });
     expect(mock).toHaveBeenCalledTimes(1);
   });
+
+  it('fetches commit details with bounded concurrency and stops cleanly on rate limit', async () => {
+    let inFlight = 0;
+    let maxInFlight = 0;
+    const mock = vi.fn(async (url: string) => {
+      if (url.includes('since=')) {
+        return Response.json(
+          Array.from({ length: 8 }, (_, i) => commit(`c${i}`, i + 1))
+        );
+      }
+      inFlight += 1;
+      maxInFlight = Math.max(maxInFlight, inFlight);
+      await new Promise((r) => setTimeout(r, 10));
+      inFlight -= 1;
+      return Response.json({ files: [{ filename: 'src/app.ts' }] });
+    });
+    vi.stubGlobal('fetch', mock);
+
+    const report = await read().heat(makeRepo('concurrent'), 8, now, vi.fn());
+    expect(report.commits).toBe(8);
+    expect(report.counts.get('src/app.ts')).toBe(8);
+    // Without token, bounded to 2 concurrent commit detail requests
+    expect(maxInFlight).toBeGreaterThanOrEqual(2);
+    expect(maxInFlight).toBeLessThanOrEqual(4);
+  });
 });

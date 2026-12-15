@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import type { AtlasRepoModel, AtlasSizeMetric } from '../../types/github';
+import { WORKER_THRESHOLD } from '../../utils/atlasSimulation';
 import { formatBytes } from '../../utils/codeAtlas';
 import type { AtlasGraphNode, AtlasVisibleGraph, PhysicsBody } from '../../utils/codeAtlasPhysics';
 import {
@@ -13,6 +14,7 @@ import {
   syncPhysicsBodies,
   translateSubtree,
   unpinAllBodies,
+  warmUpPhysics,
 } from '../../utils/codeAtlasPhysics';
 import { formatCompactNumber } from '../../utils/format';
 import { usePanelVisible } from '../ModePanel';
@@ -78,6 +80,19 @@ function shortNodeMetric(node: AtlasGraphNode, metric: AtlasSizeMetric): string 
   return `${formatCompactNumber(node.metricValue)}${suffix}`;
 }
 
+interface LabelPoolSlot {
+  el: HTMLDivElement;
+  visible: boolean;
+  text: string;
+  zIndex: string;
+  opacity: string;
+  fontSize: string;
+  fontWeight: string;
+  color: string;
+  bg: string;
+  border: string;
+}
+
 export default function CodeAtlas3DCanvas({
   graph,
   reposByFullName,
@@ -104,7 +119,7 @@ export default function CodeAtlas3DCanvas({
   const bodiesRef = useRef<Map<string, PhysicsBody>>(new Map());
   const graphRef = useRef<AtlasVisibleGraph>(graph);
   const instancesRef = useRef<AtlasInstances | null>(null);
-  const labelPoolRef = useRef<HTMLDivElement[]>([]);
+  const labelPoolRef = useRef<LabelPoolSlot[]>([]);
 
   const sceneRef = useRef<THREE.Scene | null>(null);
   const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
@@ -124,6 +139,8 @@ export default function CodeAtlas3DCanvas({
 
   const hoveredKeyRef = useRef<string | null>(null);
   const draggingNodeKeyRef = useRef<string | null>(null);
+  const hoverDirtyRef = useRef(false);
+  const hudRightRef = useRef(false);
   const [hoveredNode, setHoveredNode] = useState<AtlasGraphNode | null>(null);
   const [hudRight, setHudRight] = useState(false);
   const [webglError, setWebglError] = useState<string | null>(null);
@@ -160,8 +177,8 @@ export default function CodeAtlas3DCanvas({
       previous?.dispose();
       instancesRef.current = new AtlasInstances(
         scene,
-        Math.max(previous?.capacity ?? 1, THREE.MathUtils.ceilPowerOfTwo(Math.max(8, count))),
-        Math.max(previous?.ringCapacity ?? 1, THREE.MathUtils.ceilPowerOfTwo(Math.max(8, arcs)))
+        Math.max(previous?.capacity ?? 64, THREE.MathUtils.ceilPowerOfTwo(Math.max(64, count))),
+        Math.max(previous?.ringCapacity ?? 64, THREE.MathUtils.ceilPowerOfTwo(Math.max(64, arcs)))
       );
     }
     instancesRef.current!.sync(current);
@@ -304,8 +321,12 @@ export default function CodeAtlas3DCanvas({
     const stars = new THREE.Points(starGeom, starMat);
     scene.add(stars);
 
-    // Seed positions immediately. The simulation settles over subsequent frames.
-    syncPhysicsBodies(graphRef.current, bodiesRef.current, true);
+    // Seed positions immediately with a short time-budgeted settle burst on small graphs;
+    // large graphs (>= WORKER_THRESHOLD) run their initial warm-up off-thread in the Worker.
+    const spawned = syncPhysicsBodies(graphRef.current, bodiesRef.current, true);
+    if (spawned > 0 && graphRef.current.nodes.length < WORKER_THRESHOLD) {
+      warmUpPhysics(graphRef.current, bodiesRef.current, { is3D: true, maxSteps: 14, budgetMs: 4 });
+    }
     fitCamera3D(true);
 
     // Pointer raycasting for hover, click, AND 3D node drag-and-pin (plane aligned to camera)
@@ -379,8 +400,7 @@ export default function CodeAtlas3DCanvas({
             const dy = hitPoint.y - prevPoint.y;
             const dz = hitPoint.z - prevPoint.z;
             prevPoint.copy(hitPoint);
-            simulation.wake();
-            translateSubtree(
+            const movedKeys = translateSubtree(
               graphRef.current,
               bodiesRef.current,
               dragState.nodeKey,
@@ -388,6 +408,7 @@ export default function CodeAtlas3DCanvas({
               dy,
               dz
             );
+            simulation.markManualMove(movedKeys);
             propsRef.current.onPinnedCountChange(countPinnedBodies(bodiesRef.current));
           }
         }
@@ -400,7 +421,7 @@ export default function CodeAtlas3DCanvas({
       if (ev.target !== renderer.domElement) {
         if (hoveredKeyRef.current !== null) {
           hoveredKeyRef.current = null;
-          setHoveredNode(null);
+          hoverDirtyRef.current = true;
         }
         return;
       }
@@ -408,12 +429,16 @@ export default function CodeAtlas3DCanvas({
       const nextKey = hit?.key ?? null;
       if (nextKey !== hoveredKeyRef.current) {
         hoveredKeyRef.current = nextKey;
-        setHoveredNode(hit);
+        hoverDirtyRef.current = true;
       }
       renderer.domElement.style.cursor = hit ? 'grab' : 'move';
       if (hit) {
         const bounds = renderer.domElement.getBoundingClientRect();
-        setHudRight(ev.clientX - bounds.left < bounds.width * 0.48);
+        const nextRight = ev.clientX - bounds.left < bounds.width * 0.48;
+        if (nextRight !== hudRightRef.current) {
+          hudRightRef.current = nextRight;
+          hoverDirtyRef.current = true;
+        }
       }
     };
 
@@ -440,9 +465,9 @@ export default function CodeAtlas3DCanvas({
     const onCancelWindow = () => finishDrag();
 
     const onLeave = () => {
-      if (!dragState) {
+      if (!dragState && hoveredKeyRef.current !== null) {
         hoveredKeyRef.current = null;
-        setHoveredNode(null);
+        hoverDirtyRef.current = true;
       }
     };
 
@@ -490,8 +515,11 @@ export default function CodeAtlas3DCanvas({
   // Update bodies & meshes whenever visible graph updates
   useEffect(() => {
     graphRef.current = graph;
-    syncPhysicsBodies(graph, bodiesRef.current, true);
-    simulation.wake();
+    const spawned = syncPhysicsBodies(graph, bodiesRef.current, true);
+    if (spawned > 0 && graph.nodes.length < WORKER_THRESHOLD) {
+      warmUpPhysics(graph, bodiesRef.current, { is3D: true, maxSteps: 6, budgetMs: 4 });
+    }
+    if (spawned > 0) simulation.wake();
     syncSceneMeshes(graph);
 
     if (hoveredKeyRef.current && !graph.nodeByKey.has(hoveredKeyRef.current)) {
@@ -501,7 +529,7 @@ export default function CodeAtlas3DCanvas({
       setHoveredNode(graph.nodeByKey.get(hoveredKeyRef.current) ?? null);
     }
     propsRef.current.onPinnedCountChange(countPinnedBodies(bodiesRef.current));
-  }, [graph, syncSceneMeshes]);
+  }, [graph, syncSceneMeshes, simulation]);
 
   useEffect(() => {
     if (fitSignal > 0) fitCamera3D(false);
@@ -509,8 +537,8 @@ export default function CodeAtlas3DCanvas({
 
   useEffect(() => {
     if (unpinSignal > 0) {
-      simulation.wake();
       unpinAllBodies(bodiesRef.current);
+      simulation.invalidate();
       propsRef.current.onPinnedCountChange(0);
     }
   }, [unpinSignal]);
@@ -550,6 +578,14 @@ export default function CodeAtlas3DCanvas({
       const instances = instancesRef.current;
       if (!renderer || !scene || !camera || !controls || !instances) return;
 
+      // Coalesce React hover HUD updates to at most once per animation frame (zero pointermove churn)
+      if (hoverDirtyRef.current) {
+        hoverDirtyRef.current = false;
+        const hk = hoveredKeyRef.current;
+        setHoveredNode(hk ? graphRef.current.nodeByKey.get(hk) ?? null : null);
+        setHudRight(hudRightRef.current);
+      }
+
       const t = ts * 0.001;
       const currentGraph = graphRef.current;
       const bodies = bodiesRef.current;
@@ -563,7 +599,13 @@ export default function CodeAtlas3DCanvas({
         autoRotate: activeAutoRotate,
       } = propsRef.current;
 
-      simulation.tick(currentGraph, bodies, draggingNodeKeyRef.current ?? hoveredKeyRef.current, reducedMotion);
+      simulation.tick(
+        currentGraph,
+        bodies,
+        draggingNodeKeyRef.current ?? hoveredKeyRef.current,
+        reducedMotion,
+        ts
+      );
 
       // Smooth camera fly-to
       if (initialFitFrames.current > 0 && --initialFitFrames.current === 0) fitCamera3D(reducedMotion);
@@ -711,6 +753,7 @@ export default function CodeAtlas3DCanvas({
         let used = 0;
 
         for (const c of candidates) {
+          if (used >= 96 && !c.isHovered && !c.isSelected) break;
           const padX = 6;
           const padY = 4;
           const x1 = c.sx - c.estW / 2 - padX;
@@ -730,42 +773,85 @@ export default function CodeAtlas3DCanvas({
           }
           placed.push({ x1, y1, x2, y2 });
 
-          let el = pool[used];
-          if (!el) {
-            el = document.createElement('div');
+          let slot = pool[used];
+          if (!slot) {
+            const el = document.createElement('div');
             el.className =
               'pointer-events-none absolute whitespace-nowrap rounded px-1.5 py-0.5 font-mono leading-none';
             overlay.appendChild(el);
-            pool.push(el);
+            slot = {
+              el,
+              visible: false,
+              text: '',
+              zIndex: '',
+              opacity: '',
+              fontSize: '',
+              fontWeight: '',
+              color: '',
+              bg: '',
+              border: '',
+            };
+            pool.push(slot);
           }
 
+          const { el } = slot;
           const dimmed = hasFilter && !c.matches && !c.isHovered && !c.isSelected;
-          if (el.textContent !== c.text) el.textContent = c.text;
-
-          el.style.display = 'block';
-          el.style.zIndex = c.isHovered
-            ? '30'
-            : c.isSelected
-              ? '20'
-              : c.node.kind === 'repo'
-                ? '10'
-                : '1';
-          el.style.transform = `translate(-50%, 0) translate3d(${c.sx.toFixed(1)}px, ${c.sy.toFixed(1)}px, 0)`;
-          el.style.opacity = dimmed ? '0.18' : c.isHovered || c.isSelected ? '1' : '0.92';
-          el.style.fontSize = c.node.kind === 'repo' ? '11.5px' : '10px';
-          el.style.fontWeight = c.node.kind === 'repo' || c.isHovered ? '700' : '500';
-          el.style.color = c.isHovered || c.isSelected ? '#ffffff' : '#e4e4e7';
-          el.style.backgroundColor =
-            c.isHovered || c.isSelected ? 'rgba(17,17,26,0.94)' : 'rgba(9,9,14,0.78)';
-          el.style.border =
+          const nextZ = c.isHovered ? '30' : c.isSelected ? '20' : c.node.kind === 'repo' ? '10' : '1';
+          const nextOpacity = dimmed ? '0.18' : c.isHovered || c.isSelected ? '1' : '0.92';
+          const nextFontSize = c.node.kind === 'repo' ? '11.5px' : '10px';
+          const nextFontWeight = c.node.kind === 'repo' || c.isHovered ? '700' : '500';
+          const nextColor = c.isHovered || c.isSelected ? '#ffffff' : '#e4e4e7';
+          const nextBg = c.isHovered || c.isSelected ? 'rgba(17,17,26,0.94)' : 'rgba(9,9,14,0.78)';
+          const nextBorder =
             c.isHovered || c.isSelected
               ? `1px solid ${c.node.color}`
               : '1px solid rgba(255,255,255,0.1)';
+
+          if (slot.text !== c.text) {
+            el.textContent = c.text;
+            slot.text = c.text;
+          }
+          if (!slot.visible) {
+            el.style.display = 'block';
+            slot.visible = true;
+          }
+          if (slot.zIndex !== nextZ) {
+            el.style.zIndex = nextZ;
+            slot.zIndex = nextZ;
+          }
+          el.style.transform = `translate(-50%, 0) translate3d(${c.sx.toFixed(1)}px, ${c.sy.toFixed(1)}px, 0)`;
+          if (slot.opacity !== nextOpacity) {
+            el.style.opacity = nextOpacity;
+            slot.opacity = nextOpacity;
+          }
+          if (slot.fontSize !== nextFontSize) {
+            el.style.fontSize = nextFontSize;
+            slot.fontSize = nextFontSize;
+          }
+          if (slot.fontWeight !== nextFontWeight) {
+            el.style.fontWeight = nextFontWeight;
+            slot.fontWeight = nextFontWeight;
+          }
+          if (slot.color !== nextColor) {
+            el.style.color = nextColor;
+            slot.color = nextColor;
+          }
+          if (slot.bg !== nextBg) {
+            el.style.backgroundColor = nextBg;
+            slot.bg = nextBg;
+          }
+          if (slot.border !== nextBorder) {
+            el.style.border = nextBorder;
+            slot.border = nextBorder;
+          }
           used += 1;
         }
 
         for (let i = used; i < pool.length; i += 1) {
-          pool[i].style.display = 'none';
+          if (pool[i].visible) {
+            pool[i].el.style.display = 'none';
+            pool[i].visible = false;
+          }
         }
       }
 

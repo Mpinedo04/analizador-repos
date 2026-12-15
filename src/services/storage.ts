@@ -615,6 +615,11 @@ export function setCachedGitTree(tree: CachedGitTree, asDefault = true): void {
 type RawLocShaMap = Record<string, [number, number] | 0>;
 
 let memLocShaCache: RawLocShaMap | null = null;
+let memLocShaCount = 0;
+let locPersistTimer: ReturnType<typeof setTimeout> | null = null;
+let locPersistDirty = false;
+let locUnloadHooked = false;
+const LOC_PERSIST_DEBOUNCE_MS = 2500;
 
 function readLocShaMap(): RawLocShaMap {
   if (memLocShaCache) return memLocShaCache;
@@ -622,28 +627,33 @@ function readLocShaMap(): RawLocShaMap {
     const raw = localStorage.getItem(LOC_SHA_CACHE_KEY);
     if (!raw) {
       memLocShaCache = {};
+      memLocShaCount = 0;
       return memLocShaCache;
     }
     const parsed = JSON.parse(raw) as unknown;
     if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
       memLocShaCache = parsed as RawLocShaMap;
+      memLocShaCount = Object.keys(memLocShaCache).length;
       return memLocShaCache;
     }
   } catch {
     // Ignore corrupt cache
   }
   memLocShaCache = {};
+  memLocShaCount = 0;
   return memLocShaCache;
 }
 
 function persistLocShaMap(map: RawLocShaMap): void {
-  const keys = Object.keys(map);
-  if (keys.length > MAX_LOC_SHA_ENTRIES) {
+  if (memLocShaCount > MAX_LOC_SHA_ENTRIES) {
+    const keys = Object.keys(map);
     const excess = keys.length - MAX_LOC_SHA_ENTRIES;
     for (let i = 0; i < excess; i += 1) {
       delete map[keys[i]];
     }
+    memLocShaCount = Math.max(0, keys.length - excess);
   }
+  locPersistDirty = false;
   try {
     localStorage.setItem(LOC_SHA_CACHE_KEY, JSON.stringify(map));
   } catch {
@@ -654,6 +664,31 @@ function persistLocShaMap(map: RawLocShaMap): void {
       // Keep in-memory cache working even if storage is full
     }
   }
+}
+
+export function flushLocShaCache(): void {
+  if (locPersistTimer) {
+    clearTimeout(locPersistTimer);
+    locPersistTimer = null;
+  }
+  if (!locPersistDirty || !memLocShaCache) return;
+  persistLocShaMap(memLocShaCache);
+}
+
+function scheduleLocPersist(): void {
+  locPersistDirty = true;
+  if (!locUnloadHooked && typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+    locUnloadHooked = true;
+    window.addEventListener('pagehide', flushLocShaCache);
+    window.addEventListener('beforeunload', flushLocShaCache);
+  }
+  if (locPersistTimer) return;
+  locPersistTimer = setTimeout(() => {
+    locPersistTimer = null;
+    if (locPersistDirty && memLocShaCache) {
+      persistLocShaMap(memLocShaCache);
+    }
+  }, LOC_PERSIST_DEBOUNCE_MS);
 }
 
 /**
@@ -679,19 +714,27 @@ export function setCachedBlobLinesBatch(
   if (entries.length === 0) return;
   const map = readLocShaMap();
   for (const { sha, result } of entries) {
+    if (!(sha in map)) memLocShaCount += 1;
     map[sha] = result ? [result.lines, result.nonBlank] : 0;
   }
-  persistLocShaMap(map);
+  scheduleLocPersist();
 }
 
 export function getLocCacheCount(): number {
-  return Object.keys(readLocShaMap()).length;
+  readLocShaMap();
+  return memLocShaCount;
 }
 
 export function clearLocCache(): number {
   const map = readLocShaMap();
-  const count = Object.keys(map).length;
+  const count = memLocShaCount || Object.keys(map).length;
+  if (locPersistTimer) {
+    clearTimeout(locPersistTimer);
+    locPersistTimer = null;
+  }
+  locPersistDirty = false;
   memLocShaCache = {};
+  memLocShaCount = 0;
   try {
     localStorage.removeItem(LOC_SHA_CACHE_KEY);
   } catch {

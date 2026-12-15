@@ -14,7 +14,7 @@ import {
   fetchBlobsBatchGraphQL,
   getRateLimitState,
 } from './githubApi';
-import { getStoredToken, setCachedBlobLinesBatch } from './storage';
+import { flushLocShaCache, getStoredToken, setCachedBlobLinesBatch } from './storage';
 
 export type AtlasTransportMode = 'raw_cdn' | 'graphql' | 'rest';
 
@@ -67,6 +67,7 @@ export interface CodeAtlasLoaderDeps {
   getStoredToken: () => string;
   getRateLimitRemaining: () => { remaining: number; resetAt: number | null };
   setCachedBlobLinesBatch: (entries: Array<{ sha: string; result: AtlasLineCountResult }>) => void;
+  flushCachedBlobLines?: () => void;
   graphqlSpacingMs: number;
 }
 
@@ -80,6 +81,7 @@ const DEFAULT_DEPS: CodeAtlasLoaderDeps = {
     return { remaining: rl.core.remaining, resetAt: rl.core.resetAt };
   },
   setCachedBlobLinesBatch,
+  flushCachedBlobLines: flushLocShaCache,
   graphqlSpacingMs: 140,
 };
 
@@ -183,7 +185,7 @@ export class CodeAtlasLoader {
     this.activeRest = 0;
     this.rateLimited = false;
     this.rateLimitResetAt = null;
-    this.flushCacheNow();
+    this.flushCacheNow(true);
   }
 
   dispose(): void {
@@ -196,12 +198,14 @@ export class CodeAtlasLoader {
       clearTimeout(this.gqlSpacingTimer);
       this.gqlSpacingTimer = null;
     }
-    this.flushCacheNow();
+    this.flushCacheNow(true);
   }
 
   setPaused(paused: boolean): void {
     this.paused = paused;
-    if (!paused) {
+    if (paused) {
+      this.flushCacheNow(true);
+    } else {
       this.rateLimited = false;
       this.pump();
     }
@@ -367,19 +371,26 @@ export class CodeAtlasLoader {
     }
   }
 
-  private flushCacheNow(): void {
-    if (this.pendingCacheWrites.length === 0) return;
-    const batch = this.pendingCacheWrites.splice(0, this.pendingCacheWrites.length);
-    this.deps.setCachedBlobLinesBatch(batch);
+  private flushCacheNow(forceDisk = false): void {
+    if (this.pendingCacheWrites.length > 0) {
+      const batch = this.pendingCacheWrites.splice(0, this.pendingCacheWrites.length);
+      this.deps.setCachedBlobLinesBatch(batch);
+    }
+    if (forceDisk) {
+      this.deps.flushCachedBlobLines?.();
+    }
   }
 
   private scheduleNotify(): void {
     if (this.flushTimer) return;
     this.flushTimer = setTimeout(() => {
       this.flushTimer = null;
-      this.flushCacheNow();
+      const idle =
+        this.activeRaw + this.activeGql + this.activeRest === 0 &&
+        this.rawQueue.length + this.gqlQueue.length + this.restQueue.length === 0;
+      this.flushCacheNow(idle);
       this.onNotify();
-    }, 180);
+    }, 220);
   }
 
   private pullGraphQLBatch(): PendingJob[] {

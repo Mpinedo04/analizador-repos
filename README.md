@@ -30,10 +30,7 @@ Aplicación 100% cliente construida con **React + TypeScript + Vite + Tailwind C
 - **Calor · 30 d** colorea las rutas por commits recientes y ordena los archivos según su tamaño y actividad. Puedes ampliar una muestra parcial.
 - **Evolución** reproduce una selección de versiones reales de cada repo en una línea temporal común. La escala de bytes se mantiene fija y el anillo de cada carpeta muestra cómo varía su composición por lenguaje.
 - **Demo de Storytold** con cinco repos y una evolución simulada, disponible sin conexión.
-
-#### Mejora futura del 2D
-
-Probar WebGL con una cámara ortográfica para mantener la vista plana y dibujar miles de archivos y carpetas en lotes con la GPU, como en el modo 3D. Antes de adoptarlo, comparar la fluidez y la nitidez de las etiquetas con el Canvas 2D actual al desplegar cinco o más niveles. Conservar Canvas 2D como alternativa cuando WebGL no esté disponible.
+- **Motor GPU en 2D y 3D:** tanto el 2D (WebGL con cámara ortográfica y shaders SDF en 5 lotes) como el 3D dibujan miles de carpetas, anillos y archivos en GPU, conservando Canvas 2D optimizado como respaldo automático cuando WebGL no está disponible.
 
 ### 4. Gestión de límites de GitHub API
 - **GitHub Token opcional (solo lectura):** modal discreto en la cabecera (guardado únicamente en `localStorage`) con enlace directo a **Classic Token sin scopes** para pasar de `60 req/h` a `5.000 req/h` y activar GraphQL (100% cobertura histórica).

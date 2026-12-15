@@ -1,5 +1,9 @@
 import * as THREE from 'three';
-import type { AtlasGraphNode, AtlasVisibleGraph } from '../../utils/codeAtlasPhysics';
+import {
+  isSameGraphTopology,
+  type AtlasGraphNode,
+  type AtlasVisibleGraph,
+} from '../../utils/codeAtlasPhysics';
 
 function attribute(count: number, width: number) {
   return new THREE.InstancedBufferAttribute(new Float32Array(count * width), width).setUsage(
@@ -104,8 +108,53 @@ function links(count: number) {
   return { lines, positions, colors };
 }
 
+export interface PickableRecord {
+  position: THREE.Vector3;
+  pickRadius: number;
+}
+
+/**
+ * Pure O(N) analytical ray-sphere intersection picking (zero triangle checks on CPU).
+ * Selects the closest frontmost sphere/cube bounding sphere hit along the ray.
+ */
+export function pickAnalyticalSphere(
+  ray: THREE.Ray,
+  records: ReadonlyMap<string, PickableRecord>
+): string | null {
+  const { origin, direction } = ray;
+  const ox0 = origin.x;
+  const oy0 = origin.y;
+  const oz0 = origin.z;
+  const dx = direction.x;
+  const dy = direction.y;
+  const dz = direction.z;
+
+  let bestKey: string | null = null;
+  let bestDist = Infinity;
+
+  for (const [key, rec] of records) {
+    const r = rec.pickRadius;
+    if (r <= 0.001) continue;
+    const vx = rec.position.x - ox0;
+    const vy = rec.position.y - oy0;
+    const vz = rec.position.z - oz0;
+    const proj = vx * dx + vy * dy + vz * dz;
+    if (proj < 0) continue;
+    const d2 = vx * vx + vy * vy + vz * vz - proj * proj;
+    const r2 = r * r;
+    if (d2 > r2) continue;
+    const hitDist = proj - Math.sqrt(r2 - d2);
+    if (hitDist > 0 && hitDist < bestDist) {
+      bestDist = hitDist;
+      bestKey = key;
+    }
+  }
+  return bestKey;
+}
+
 type Instance = {
   position: THREE.Vector3;
+  pickRadius: number;
   batch: ReturnType<typeof litBatch>;
   index: number;
   glow: THREE.Color;
@@ -124,6 +173,7 @@ export class AtlasInstances {
   private readonly objects;
   private connections: { a: THREE.Vector3; b: THREE.Vector3; color: THREE.Color; target: AtlasGraphNode }[] =
     [];
+  private lastGraph: AtlasVisibleGraph | null = null;
   readonly records = new Map<string, Instance>();
 
   constructor(
@@ -132,7 +182,7 @@ export class AtlasInstances {
     readonly ringCapacity: number
   ) {
     this.spheres = litBatch(
-      new THREE.SphereGeometry(1, 32, 24),
+      new THREE.SphereGeometry(1, 22, 16),
       new THREE.MeshPhysicalMaterial({
         roughness: 0.2,
         metalness: 0.14,
@@ -152,7 +202,7 @@ export class AtlasInstances {
       capacity
     );
     this.rings = litBatch(
-      new THREE.TorusGeometry(1.24, 0.055, 8, 63),
+      new THREE.TorusGeometry(1.24, 0.055, 6, 44),
       new THREE.MeshStandardMaterial({
         roughness: 0.3,
         metalness: 0.15,
@@ -171,13 +221,64 @@ export class AtlasInstances {
   }
 
   sync(graph: AtlasVisibleGraph) {
+    const color = new THREE.Color();
+    const white = new THREE.Color(0xffffff);
+
+    // Fast in-place path when only live line counts / radii / colors changed (zero GC churn!)
+    if (this.lastGraph && isSameGraphTopology(this.lastGraph, graph)) {
+      let ringsNeedFullReslot = false;
+      for (const node of graph.nodes) {
+        const rec = this.records.get(node.key);
+        if (!rec || rec.ringCount !== node.languageRing.length) {
+          ringsNeedFullReslot = true;
+          break;
+        }
+      }
+
+      if (!ringsNeedFullReslot) {
+        for (const node of graph.nodes) {
+          const isBox = node.kind === 'file' || node.kind === 'cluster';
+          const rec = this.records.get(node.key)!;
+          rec.batch.mesh.setColorAt(rec.index, color.set(node.color));
+          rec.glow.set(isBox ? node.color : node.glowColor);
+          if (isBox) {
+            color.lerp(white, 0.42);
+            this.wire.tint.setXYZW(rec.index, color.r, color.g, color.b, 0.65);
+          }
+          if (rec.ringCount > 0) {
+            const total = node.languageRing.reduce((sum, lang) => sum + lang.percentage, 0) || 100;
+            let start = 0;
+            for (let k = 0; k < node.languageRing.length; k += 1) {
+              const lang = node.languageRing[k];
+              const slice = (lang.percentage / total) * Math.PI * 2;
+              const j = rec.firstRing + k;
+              this.arcs.setXY(j, start, Math.max(0.04, slice - (node.languageRing.length > 1 ? 0.055 : 0)));
+              this.rings.mesh.setColorAt(j, color.set(lang.color));
+              this.rings.light.setXYZW(j, color.r * 0.42, color.g * 0.42, color.b * 0.42, 0.94);
+              start += slice;
+            }
+          }
+        }
+        for (const batch of [this.spheres, this.cubes, this.rings]) {
+          if (batch.mesh.instanceColor) batch.mesh.instanceColor.needsUpdate = true;
+        }
+        this.arcs.needsUpdate = true;
+        for (let i = 0; i < this.connections.length; i += 1) {
+          const edge = graph.edges[i];
+          const conn = this.connections[i];
+          conn.color.set(edge.color);
+          conn.target = graph.nodeByKey.get(edge.targetKey)!;
+        }
+        this.lastGraph = graph;
+        return;
+      }
+    }
+
     this.records.clear();
     for (const batch of [this.spheres, this.cubes, this.rings]) {
       batch.mesh.count = 0;
       batch.keys.length = 0;
     }
-    const color = new THREE.Color();
-    const white = new THREE.Color(0xffffff);
     for (const node of graph.nodes) {
       const isBox = node.kind === 'file' || node.kind === 'cluster';
       const batch = isBox ? this.cubes : this.spheres;
@@ -190,6 +291,7 @@ export class AtlasInstances {
       }
       this.records.set(node.key, {
         position: new THREE.Vector3(),
+        pickRadius: 0,
         batch,
         index,
         glow: new THREE.Color(isBox ? node.color : node.glowColor),
@@ -219,6 +321,7 @@ export class AtlasInstances {
       target: graph.nodeByKey.get(edge.targetKey)!,
     }));
     this.links.lines.geometry.setDrawRange(0, this.connections.length * 2);
+    this.lastGraph = graph;
   }
 
   update(
@@ -232,9 +335,16 @@ export class AtlasInstances {
     showRing: boolean
   ) {
     const { batch, index, glow } = rec;
+    const clampedScale = Math.max(0.00001, scale);
+    rec.pickRadius =
+      opacity <= 0.02 || scale <= 0.01
+        ? 0
+        : batch === this.cubes
+          ? clampedScale * 0.78
+          : clampedScale * 1.08;
     const transform = this.transform;
     transform.position.copy(rec.position);
-    transform.scale.setScalar(Math.max(0.00001, scale));
+    transform.scale.setScalar(clampedScale);
     if (batch === this.cubes) {
       transform.rotation.set(tilt, spin, 0);
       this.wire.tint.setW(index, outline);
@@ -275,12 +385,7 @@ export class AtlasInstances {
   }
 
   pick(raycaster: THREE.Raycaster) {
-    // The positions move every frame. Recompute bounds only on a hit test.
-    this.spheres.mesh.computeBoundingSphere();
-    this.cubes.mesh.computeBoundingSphere();
-    const [hit] = raycaster.intersectObjects([this.spheres.mesh, this.cubes.mesh], false);
-    if (hit?.instanceId == null) return null;
-    return (hit.object === this.spheres.mesh ? this.spheres : this.cubes).keys[hit.instanceId];
+    return pickAnalyticalSphere(raycaster.ray, this.records);
   }
 
   dispose() {
@@ -291,5 +396,6 @@ export class AtlasInstances {
       if (obj instanceof THREE.InstancedMesh) obj.dispose();
     }
     this.records.clear();
+    this.lastGraph = null;
   }
 }

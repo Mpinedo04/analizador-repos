@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { demoHeat, demoTrack } from '../../data/demoAtlasData';
-import { CACHE_TTL_MS } from '../../services/storage';
+import { CACHE_TTL_MS, getCachedBlobLines } from '../../services/storage';
 import { atlasReader } from '../../services/atlasHistory';
 import type { AtlasRepoModel } from '../../types/github';
 import { makeFrameReader, timelineFor, type AtlasTrack, type HeatReport } from '../../utils/atlasHistory';
@@ -101,7 +101,7 @@ export function useAtlasHistory(repos: AtlasRepoModel[], hasToken: boolean) {
 
   const active = useMemo(() => tracks.filter((t) => repos.includes(t.repo)), [tracks, repos]);
   const timeline = useMemo(() => timelineFor(active), [active]);
-  const frame = useMemo(() => makeFrameReader(active), [active]);
+  const frame = useMemo(() => makeFrameReader(active, getCachedBlobLines), [active]);
   const last = timeline.dates.length - 1;
   const position = Math.min(index, last);
   const date = timeline.dates[position];

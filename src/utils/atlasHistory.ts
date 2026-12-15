@@ -1,4 +1,4 @@
-import type { AtlasRepoModel, CachedGitTree } from '../types/github';
+import type { AtlasLineCountResult, AtlasRepoModel, CachedGitTree } from '../types/github';
 import { ancestors, buildAtlasRepoModel } from './codeAtlas';
 
 export type HeatReport = {
@@ -82,7 +82,11 @@ export function timelineFor(tracks: AtlasTrack[]) {
 
 // Retain only the current model for each track. Replaying a long timeline
 // must not keep a second, fully expanded Map for every sampled Git tree.
-export function makeFrameReader(tracks: AtlasTrack[]) {
+// Optionally reuses already-cached immutable SHA line counts locally (0 network calls).
+export function makeFrameReader(
+  tracks: AtlasTrack[],
+  lookupCachedLines: (sha: string) => AtlasLineCountResult | undefined = () => undefined
+) {
   const latest = new Map<AtlasTrack, { sample: AtlasSnapshot; model: AtlasRepoModel }>();
   return (at: number) => {
     const frame: AtlasRepoModel[] = [];
@@ -92,7 +96,7 @@ export function makeFrameReader(tracks: AtlasTrack[]) {
       let current = latest.get(track);
       if (current?.sample !== sample) {
         const base = sample.tree
-          ? buildAtlasRepoModel(sample.tree, () => undefined, track.repo.isDemo)
+          ? buildAtlasRepoModel(sample.tree, lookupCachedLines, track.repo.isDemo)
           : track.repo;
         current = { sample, model: { ...base, ref: sample.sha, snapshotAt: sample.at } };
         latest.set(track, current);

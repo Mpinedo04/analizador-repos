@@ -1,8 +1,9 @@
-import { AtlasFileSprites, paintFile } from './atlasFileSprites';
+import { AtlasFileSprites, AtlasSphereSprites, paintFile } from './atlasFileSprites';
 import { useAtlasSimulation } from './useAtlasSimulation';
 import { Focus, Maximize2, Minimize2, Minus, Plus } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { AtlasRepoModel, AtlasSizeMetric } from '../../types/github';
+import { WORKER_THRESHOLD } from '../../utils/atlasSimulation';
 import { formatBytes } from '../../utils/codeAtlas';
 import type { AtlasGraphNode, AtlasVisibleGraph, PhysicsBody } from '../../utils/codeAtlasPhysics';
 import {
@@ -11,6 +12,7 @@ import {
   syncPhysicsBodies,
   translateSubtree,
   unpinAllBodies,
+  warmUpPhysics,
 } from '../../utils/codeAtlasPhysics';
 import { formatCompactNumber } from '../../utils/format';
 import { usePanelVisible } from '../ModePanel';
@@ -132,6 +134,8 @@ export function CodeAtlas2DCanvas({
 
   const hoveredKeyRef = useRef<string | null>(null);
   const draggingNodeKeyRef = useRef<string | null>(null);
+  const hoverDirtyRef = useRef(false);
+  const hudRightRef = useRef(false);
   const [hoveredNode, setHoveredNode] = useState<AtlasGraphNode | null>(null);
   const [isDraggingNode, setIsDraggingNode] = useState(false);
   const [hudRight, setHudRight] = useState(false);
@@ -158,8 +162,11 @@ export function CodeAtlas2DCanvas({
   // Sync physics bodies whenever visible graph changes
   useEffect(() => {
     graphRef.current = graph;
-    syncPhysicsBodies(graph, bodiesRef.current, false);
-    simulation.wake();
+    const spawned = syncPhysicsBodies(graph, bodiesRef.current, false);
+    if (spawned > 0 && graph.nodes.length < WORKER_THRESHOLD) {
+      warmUpPhysics(graph, bodiesRef.current, { is3D: false, maxSteps: 6, budgetMs: 4 });
+    }
+    if (spawned > 0) simulation.wake();
     if (hoveredKeyRef.current && !graph.nodeByKey.has(hoveredKeyRef.current)) {
       hoveredKeyRef.current = null;
       setHoveredNode(null);
@@ -167,12 +174,26 @@ export function CodeAtlas2DCanvas({
       setHoveredNode(graph.nodeByKey.get(hoveredKeyRef.current) ?? null);
     }
     propsRef.current.onPinnedCountChange(countPinnedBodies(bodiesRef.current));
-  }, [graph]);
+  }, [graph, simulation]);
+
+  // Attach native non-passive wheel listener to avoid browser passive-event console errors
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      const factor = e.deltaY < 0 ? 1.16 : 0.86;
+      const cam = cameraRef.current;
+      cam.targetZoom = Math.min(3.5, Math.max(0.14, cam.targetZoom * factor));
+    };
+    canvas.addEventListener('wheel', onWheel, { passive: false });
+    return () => canvas.removeEventListener('wheel', onWheel);
+  }, []);
 
   useEffect(() => {
     if (unpinSignal > 0) {
-      simulation.wake();
       unpinAllBodies(bodiesRef.current);
+      simulation.invalidate();
       propsRef.current.onPinnedCountChange(0);
     }
   }, [unpinSignal]);
@@ -280,6 +301,10 @@ export function CodeAtlas2DCanvas({
     let frameTime = 0;
     let lastGraph: AtlasVisibleGraph | null = null;
     let sprites: AtlasFileSprites | undefined;
+    const sphereSprites = new AtlasSphereSprites();
+    const edgeBatches = new Map<string, number[]>();
+    const dimEdges: number[] = [];
+    const hiEdges: { color: string; x1: number; y1: number; x2: number; y2: number }[] = [];
     const textWidths = new Map<string, number>();
     const positions = new WeakMap<PhysicsBody, { x: number; y: number }>();
     let ordered: AtlasGraphNode[] = [];
@@ -301,6 +326,12 @@ export function CodeAtlas2DCanvas({
 
     const draw = (ts: number) => {
       frameTime = ts * 0.001;
+      if (hoverDirtyRef.current) {
+        hoverDirtyRef.current = false;
+        const hk = hoveredKeyRef.current;
+        setHoveredNode(hk ? graphRef.current.nodeByKey.get(hk) ?? null : null);
+        setHudRight(hudRightRef.current);
+      }
       const ctx = canvas.getContext('2d');
       if (!ctx) return;
 
@@ -318,8 +349,14 @@ export function CodeAtlas2DCanvas({
         showLabels: activeLabels,
       } = propsRef.current;
 
-      // Advance floating physics gently
-      simulation.tick(currentGraph, bodies, draggingNodeKeyRef.current ?? hoveredKeyRef.current, reducedMotion);
+      // Advance floating physics gently with real frame dt compensation
+      simulation.tick(
+        currentGraph,
+        bodies,
+        draggingNodeKeyRef.current ?? hoveredKeyRef.current,
+        reducedMotion,
+        ts
+      );
 
       // Smooth camera interpolation
       cam.x += (cam.targetX - cam.x) * 0.14;
@@ -396,7 +433,11 @@ export function CodeAtlas2DCanvas({
         p.y = b.y + (fixed ? 0 : Math.sin(frameTime * 1.15 + b.phase * 1.3) * 2.1);
       }
 
-      // 1. Draw parent -> child glowing filaments
+      // 1. Draw parent -> child glowing filaments batched by color (1 stroke per color instead of per edge!)
+      for (const coords of edgeBatches.values()) coords.length = 0;
+      dimEdges.length = 0;
+      hiEdges.length = 0;
+
       for (const edge of currentGraph.edges) {
         const bSrc = bodies.get(edge.sourceKey);
         const bDst = bodies.get(edge.targetKey);
@@ -412,20 +453,57 @@ export function CodeAtlas2DCanvas({
 
         const isHighlightedEdge =
           focusPathSet.has(edge.targetKey) && focusPathSet.has(edge.sourceKey);
+        if (isHighlightedEdge) {
+          hiEdges.push({ color: edge.color, x1: pSrc.x, y1: pSrc.y, x2: pDst.x, y2: pDst.y });
+          continue;
+        }
         const dstNode = currentGraph.nodeByKey.get(edge.targetKey);
         const matches = hasFilter && dstNode ? nodeMatchesFilters(dstNode, activeLang, activeSearch) : true;
+        if (hasFilter && !matches) {
+          dimEdges.push(pSrc.x, pSrc.y, pDst.x, pDst.y);
+          continue;
+        }
+        let coords = edgeBatches.get(edge.color);
+        if (!coords) {
+          coords = [];
+          edgeBatches.set(edge.color, coords);
+        }
+        coords.push(pSrc.x, pSrc.y, pDst.x, pDst.y);
+      }
 
+      const normalEdgeW = 1.15 / Math.sqrt(cam.zoom);
+      ctx.lineWidth = normalEdgeW;
+      if (dimEdges.length > 0) {
+        ctx.globalAlpha = 0.06;
+        ctx.strokeStyle = '#94a3b8';
         ctx.beginPath();
-        ctx.moveTo(pSrc.x, pSrc.y);
-        ctx.lineTo(pDst.x, pDst.y);
-        ctx.strokeStyle = edge.color;
-        ctx.globalAlpha = isHighlightedEdge
-          ? 0.82
-          : hasFilter && !matches
-            ? 0.06
-            : 0.28;
-        ctx.lineWidth = isHighlightedEdge ? 2.1 / Math.sqrt(cam.zoom) : 1.15 / Math.sqrt(cam.zoom);
+        for (let i = 0; i < dimEdges.length; i += 4) {
+          ctx.moveTo(dimEdges[i], dimEdges[i + 1]);
+          ctx.lineTo(dimEdges[i + 2], dimEdges[i + 3]);
+        }
         ctx.stroke();
+      }
+      ctx.globalAlpha = 0.28;
+      for (const [color, coords] of edgeBatches) {
+        if (coords.length === 0) continue;
+        ctx.strokeStyle = color;
+        ctx.beginPath();
+        for (let i = 0; i < coords.length; i += 4) {
+          ctx.moveTo(coords[i], coords[i + 1]);
+          ctx.lineTo(coords[i + 2], coords[i + 3]);
+        }
+        ctx.stroke();
+      }
+      if (hiEdges.length > 0) {
+        ctx.globalAlpha = 0.82;
+        ctx.lineWidth = 2.1 / Math.sqrt(cam.zoom);
+        for (const e of hiEdges) {
+          ctx.strokeStyle = e.color;
+          ctx.beginPath();
+          ctx.moveTo(e.x1, e.y1);
+          ctx.lineTo(e.x2, e.y2);
+          ctx.stroke();
+        }
       }
       ctx.globalAlpha = 1;
 
@@ -477,59 +555,83 @@ export function CodeAtlas2DCanvas({
         } else {
           // ---- REPO / FOLDER: Floating Glossy Sphere colored by Depth Level + Segmented Language Ring ----
           const r = radius * (isHovered ? 1.07 : isSelected ? 1.04 : 1);
+          const hot = (node.touches ?? 0) >= 3;
+          const useSphereSprite =
+            !isHovered && !isSelected && r * cam.zoom * dpr <= 68;
 
-          // Soft ambient outer aura
-          const aura = ctx.createRadialGradient(pos.x, pos.y, r * 0.6, pos.x, pos.y, r * 1.75);
-          aura.addColorStop(0, `${node.glowColor}${(node.touches ?? 0) >= 3 ? '88' : isHovered || isSelected ? '55' : '2c'}`);
-          aura.addColorStop(1, `${node.glowColor}00`);
-          ctx.fillStyle = aura;
-          ctx.beginPath();
-          ctx.arc(pos.x, pos.y, r * 1.75, 0, Math.PI * 2);
-          ctx.fill();
+          if (useSphereSprite && sphereSprites.draw(ctx, node.color, node.glowColor, hot, pos.x, pos.y, r)) {
+            // Segmented outer ring sits strictly outside the sphere radius over the cached aura (LOD >= 4px)
+            if (node.languageRing.length > 0 && r * cam.zoom >= 4.0) {
+              const ringR = r + Math.max(3.5, Math.min(6.5, r * 0.14));
+              const ringW = Math.max(2.6, Math.min(4.8, r * 0.11));
+              let angle = -Math.PI / 2;
+              const totalPct = node.languageRing.reduce((s, l) => s + l.percentage, 0) || 100;
+              const gap = node.languageRing.length > 1 ? 0.055 : 0;
 
-          // Segmented outer ring encoding exact % of programming languages inside this repo/folder!
-          if (node.languageRing.length > 0) {
-            const ringR = r + Math.max(3.5, Math.min(6.5, r * 0.14));
-            const ringW = Math.max(2.6, Math.min(4.8, r * 0.11));
-            let angle = -Math.PI / 2;
-            const totalPct = node.languageRing.reduce((s, l) => s + l.percentage, 0) || 100;
-            const gap = node.languageRing.length > 1 ? 0.055 : 0;
-
-            ctx.lineWidth = ringW;
-            ctx.lineCap = 'butt';
-            for (const lang of node.languageRing) {
-              const slice = (lang.percentage / totalPct) * (Math.PI * 2);
-              const arcLen = Math.max(0.03, slice - gap);
-              ctx.beginPath();
-              ctx.arc(pos.x, pos.y, ringR, angle, angle + arcLen);
-              ctx.strokeStyle = lang.color;
-              ctx.stroke();
-              angle += slice;
+              ctx.lineWidth = ringW;
+              ctx.lineCap = 'butt';
+              for (const lang of node.languageRing) {
+                const slice = (lang.percentage / totalPct) * (Math.PI * 2);
+                const arcLen = Math.max(0.03, slice - gap);
+                ctx.beginPath();
+                ctx.arc(pos.x, pos.y, ringR, angle, angle + arcLen);
+                ctx.strokeStyle = lang.color;
+                ctx.stroke();
+                angle += slice;
+              }
             }
+          } else {
+            // Vector close-up / hovered / selected path for maximum crispness
+            const aura = ctx.createRadialGradient(pos.x, pos.y, r * 0.6, pos.x, pos.y, r * 1.75);
+            aura.addColorStop(0, `${node.glowColor}${hot ? '88' : isHovered || isSelected ? '55' : '2c'}`);
+            aura.addColorStop(1, `${node.glowColor}00`);
+            ctx.fillStyle = aura;
+            ctx.beginPath();
+            ctx.arc(pos.x, pos.y, r * 1.75, 0, Math.PI * 2);
+            ctx.fill();
+
+            if (node.languageRing.length > 0) {
+              const ringR = r + Math.max(3.5, Math.min(6.5, r * 0.14));
+              const ringW = Math.max(2.6, Math.min(4.8, r * 0.11));
+              let angle = -Math.PI / 2;
+              const totalPct = node.languageRing.reduce((s, l) => s + l.percentage, 0) || 100;
+              const gap = node.languageRing.length > 1 ? 0.055 : 0;
+
+              ctx.lineWidth = ringW;
+              ctx.lineCap = 'butt';
+              for (const lang of node.languageRing) {
+                const slice = (lang.percentage / totalPct) * (Math.PI * 2);
+                const arcLen = Math.max(0.03, slice - gap);
+                ctx.beginPath();
+                ctx.arc(pos.x, pos.y, ringR, angle, angle + arcLen);
+                ctx.strokeStyle = lang.color;
+                ctx.stroke();
+                angle += slice;
+              }
+            }
+
+            const sphereGrad = ctx.createRadialGradient(
+              pos.x - r * 0.34,
+              pos.y - r * 0.36,
+              r * 0.08,
+              pos.x,
+              pos.y,
+              r
+            );
+            sphereGrad.addColorStop(0, '#ffffff');
+            sphereGrad.addColorStop(0.24, node.color);
+            sphereGrad.addColorStop(0.84, node.glowColor);
+            sphereGrad.addColorStop(1, '#12121c');
+
+            ctx.beginPath();
+            ctx.arc(pos.x, pos.y, r, 0, Math.PI * 2);
+            ctx.fillStyle = sphereGrad;
+            ctx.fill();
+
+            ctx.lineWidth = isHovered || isSelected ? 2.4 : 1.1;
+            ctx.strokeStyle = isHovered || isSelected ? '#ffffff' : 'rgba(255,255,255,0.28)';
+            ctx.stroke();
           }
-
-          // Glossy 3D-like radial sphere body colored strictly by depth level
-          const sphereGrad = ctx.createRadialGradient(
-            pos.x - r * 0.34,
-            pos.y - r * 0.36,
-            r * 0.08,
-            pos.x,
-            pos.y,
-            r
-          );
-          sphereGrad.addColorStop(0, '#ffffff');
-          sphereGrad.addColorStop(0.24, node.color);
-          sphereGrad.addColorStop(0.84, node.glowColor);
-          sphereGrad.addColorStop(1, '#12121c');
-
-          ctx.beginPath();
-          ctx.arc(pos.x, pos.y, r, 0, Math.PI * 2);
-          ctx.fillStyle = sphereGrad;
-          ctx.fill();
-
-          ctx.lineWidth = isHovered || isSelected ? 2.4 : 1.1;
-          ctx.strokeStyle = isHovered || isSelected ? '#ffffff' : 'rgba(255,255,255,0.28)';
-          ctx.stroke();
 
           // Subtle dashed anchor halo when user manually dragged/pinned this sphere
           if (b.pinned) {
@@ -543,8 +645,8 @@ export function CodeAtlas2DCanvas({
             ctx.restore();
           }
 
-          // Subtle expand/collapse badge (+ / -) in top-right corner of sphere
-          if (node.expandable) {
+          // Subtle expand/collapse badge (+ / -) in top-right corner of sphere (LOD >= 10px)
+          if (node.expandable && (r * cam.zoom >= 10 || isHovered || isSelected)) {
             const bx = pos.x + r * 0.72;
             const by = pos.y - r * 0.72;
             const br = Math.max(6, Math.min(8.5, r * 0.24));
@@ -642,6 +744,7 @@ export function CodeAtlas2DCanvas({
       ctx.textBaseline = 'top';
 
       for (const c of labelCandidates) {
+        if (placedBoxes.length >= 96 && !c.isHovered && !c.isSelected) break;
         const isRepo = c.node.kind === 'repo';
         const isShape = c.node.kind === 'file' || c.node.kind === 'cluster';
         const fontSize = isRepo ? 12 : isShape ? 10 : 10.5;
@@ -743,8 +846,15 @@ export function CodeAtlas2DCanvas({
           const stepDy = (e.clientY - drag.lastY) / z;
           drag.lastX = e.clientX;
           drag.lastY = e.clientY;
-          simulation.wake();
-          translateSubtree(graphRef.current, bodiesRef.current, drag.nodeKey, stepDx, stepDy, 0);
+          const movedKeys = translateSubtree(
+            graphRef.current,
+            bodiesRef.current,
+            drag.nodeKey,
+            stepDx,
+            stepDy,
+            0
+          );
+          simulation.markManualMove(movedKeys);
           propsRef.current.onPinnedCountChange(countPinnedBodies(bodiesRef.current));
         } else {
           cameraRef.current.targetX = drag.camStartX - totalDx / z;
@@ -760,11 +870,15 @@ export function CodeAtlas2DCanvas({
     const nextKey = hit?.key ?? null;
     if (nextKey !== hoveredKeyRef.current) {
       hoveredKeyRef.current = nextKey;
-      setHoveredNode(hit);
+      hoverDirtyRef.current = true;
     }
     if (hit && canvasRef.current) {
       const rect = canvasRef.current.getBoundingClientRect();
-      setHudRight(e.clientX - rect.left < rect.width * 0.48);
+      const nextRight = e.clientX - rect.left < rect.width * 0.48;
+      if (nextRight !== hudRightRef.current) {
+        hudRightRef.current = nextRight;
+        hoverDirtyRef.current = true;
+      }
     }
   };
 
@@ -791,13 +905,6 @@ export function CodeAtlas2DCanvas({
     }
   };
 
-  const handleWheel = (e: React.WheelEvent<HTMLCanvasElement>) => {
-    e.preventDefault();
-    const factor = e.deltaY < 0 ? 1.16 : 0.86;
-    const cam = cameraRef.current;
-    cam.targetZoom = Math.min(3.5, Math.max(0.18, cam.targetZoom * factor));
-  };
-
   return (
     <div
       ref={containerRef}
@@ -813,10 +920,11 @@ export function CodeAtlas2DCanvas({
           dragRef.current.nodeKey = null;
           draggingNodeKeyRef.current = null;
           setIsDraggingNode(false);
-          hoveredKeyRef.current = null;
-          setHoveredNode(null);
+          if (hoveredKeyRef.current !== null) {
+            hoveredKeyRef.current = null;
+            hoverDirtyRef.current = true;
+          }
         }}
-        onWheel={handleWheel}
         className={`block h-full w-full touch-none ${
           isDraggingNode
             ? 'cursor-grabbing'
