@@ -339,7 +339,11 @@ export default function CodeAtlas2DWebGLCanvas({
       const cam = camStateRef.current;
       const wx = (sx - bounds.width / 2) / cam.zoom + cam.x;
       const wy = (sy - bounds.height / 2) / cam.zoom + cam.y;
-      return hitTest2DWorld(graphRef.current, bodiesRef.current, wx, wy, cam.zoom);
+      const visibleKeys =
+        propsRef.current.layoutMode === 'grid' && gridLayoutRef.current?.filteredLanguage
+          ? gridLayoutRef.current.positions
+          : null;
+      return hitTest2DWorld(graphRef.current, bodiesRef.current, wx, wy, cam.zoom, visibleKeys);
     };
 
     const onPointerDown = (e: PointerEvent) => {
@@ -548,7 +552,7 @@ export default function CodeAtlas2DWebGLCanvas({
     graphRef.current = graph;
     const spawned = syncPhysicsBodies(graph, bodiesRef.current, false);
     if (layoutMode === 'grid') {
-      gridLayoutRef.current = computeAtlasGridLayout(graph, false);
+      gridLayoutRef.current = computeAtlasGridLayout(graph, false, languageFilter);
       if (spawned > 0) {
         // Place newly revealed nodes near their grid target so expansion feels immediate
         for (const [k, pt] of gridLayoutRef.current.positions) {
@@ -568,19 +572,33 @@ export default function CodeAtlas2DWebGLCanvas({
     }
     syncInstances(graph);
 
-    if (hoveredKeyRef.current && !graph.nodeByKey.has(hoveredKeyRef.current)) {
+    if (
+      hoveredKeyRef.current &&
+      (!graph.nodeByKey.has(hoveredKeyRef.current) ||
+        (layoutMode === 'grid' &&
+          gridLayoutRef.current?.filteredLanguage &&
+          !gridLayoutRef.current.positions.has(hoveredKeyRef.current)))
+    ) {
       hoveredKeyRef.current = null;
       setHoveredNode(null);
     } else if (hoveredKeyRef.current) {
       setHoveredNode(graph.nodeByKey.get(hoveredKeyRef.current) ?? null);
     }
     propsRef.current.onPinnedCountChange(countPinnedBodies(bodiesRef.current));
-  }, [graph, layoutMode, syncInstances, simulation]);
+  }, [graph, layoutMode, languageFilter, syncInstances, simulation]);
 
-  // Reframe smoothly whenever switching between Graph and Grid layout
+  // Reframe smoothly whenever switching between Graph and Grid layout or toggling language filter in Grid
   useEffect(() => {
     if (layoutMode === 'grid') {
-      gridLayoutRef.current = computeAtlasGridLayout(graphRef.current, false);
+      gridLayoutRef.current = computeAtlasGridLayout(graphRef.current, false, languageFilter);
+      if (
+        hoveredKeyRef.current &&
+        gridLayoutRef.current.filteredLanguage &&
+        !gridLayoutRef.current.positions.has(hoveredKeyRef.current)
+      ) {
+        hoveredKeyRef.current = null;
+        setHoveredNode(null);
+      }
       fitView();
     } else {
       gridLayoutRef.current = null;
@@ -588,7 +606,7 @@ export default function CodeAtlas2DWebGLCanvas({
       const timer = setTimeout(fitView, 160);
       return () => clearTimeout(timer);
     }
-  }, [layoutMode, fitView, simulation]);
+  }, [layoutMode, languageFilter, fitView, simulation]);
 
   useEffect(() => {
     if (unpinSignal > 0) {
@@ -729,11 +747,19 @@ export default function CodeAtlas2DWebGLCanvas({
         }
       }
 
+      const gl = gridLayoutRef.current;
+      const isFilteredGrid = Boolean(isGrid && gl?.filteredLanguage);
+
       for (let i = 0; i < currentGraph.nodes.length; i += 1) {
         const node = currentGraph.nodes[i];
         const b = bodies.get(node.key);
         const rec = records.get(node.key);
         if (!b || !rec) continue;
+
+        if (isFilteredGrid && !gl!.positions.has(node.key)) {
+          instances.updateNode(rec, node, b.x, b.y, 0, 0, false, false, false, cam.zoom);
+          continue;
+        }
 
         const isHovered = hoveredKey === node.key;
         const isSelected = activeSelected === node.key;
@@ -770,7 +796,6 @@ export default function CodeAtlas2DWebGLCanvas({
       renderer.render(scene, camera);
 
       // Position floating Grid section headers (zero React re-renders)
-      const gl = gridLayoutRef.current;
       const updateSectionEl = (
         el: HTMLDivElement | null,
         sec: NonNullable<AtlasGridLayoutResult['folders']> | null,
@@ -793,7 +818,11 @@ export default function CodeAtlas2DWebGLCanvas({
         if (el.textContent !== nextText) el.textContent = nextText;
       };
       updateSectionEl(foldersHeaderRef.current, gl?.folders ?? null, '● CARPETAS Y REPOS');
-      updateSectionEl(filesHeaderRef.current, gl?.files ?? null, '■ ARCHIVOS');
+      updateSectionEl(
+        filesHeaderRef.current,
+        gl?.files ?? null,
+        gl?.filteredLanguage ? `■ ARCHIVOS · ${gl.filteredLanguage}` : '■ ARCHIVOS'
+      );
 
       // Crisp screen-space HTML label overlay with style diffing & MAX_LABELS cap
       const overlay = labelOverlayRef.current;
@@ -817,6 +846,7 @@ export default function CodeAtlas2DWebGLCanvas({
         for (let i = 0; i < currentGraph.nodes.length; i += 1) {
           const node = currentGraph.nodes[i];
           if (node.transition?.exiting) continue;
+          if (isFilteredGrid && !gl!.positions.has(node.key)) continue;
           const isHovered = hoveredKey === node.key;
           const isSelected = activeSelected === node.key;
           const isShape = node.kind === 'file' || node.kind === 'cluster';
@@ -1032,6 +1062,19 @@ export default function CodeAtlas2DWebGLCanvas({
           style={{ left: `${focusPulse.x}px`, top: `${focusPulse.y}px` }}
         />
       )}
+
+      {layoutMode === 'grid' &&
+        languageFilter &&
+        !graph.nodes.some((n) => n.kind === 'file' && n.fileEntry?.language === languageFilter) && (
+          <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center p-6">
+            <div className="rounded-xl border border-zinc-800/90 bg-[#101019]/92 px-4 py-3 text-center text-xs text-zinc-300 shadow-xl backdrop-blur-md">
+              No hay archivos de <strong className="text-white">{languageFilter}</strong> en los nodos desplegados actualmente.
+              <div className="mt-1 text-[11px] text-zinc-400">
+                Pulsa <strong>Desplegar</strong> para abrir más carpetas o quita el filtro para ver la cuadrícula completa.
+              </div>
+            </div>
+          </div>
+        )}
 
       {/* Top-left subtle interaction hint */}
       <div className="rp-atlas-hint pointer-events-none absolute left-3 top-3 z-20 max-w-[calc(100%-175px)] truncate rounded-lg border border-zinc-800/80 bg-zinc-950/75 px-2.5 py-1 text-[10px] text-zinc-400 backdrop-blur-sm">

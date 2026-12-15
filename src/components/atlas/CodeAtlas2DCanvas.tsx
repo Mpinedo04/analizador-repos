@@ -187,7 +187,7 @@ export function CodeAtlas2DCanvas({
     graphRef.current = graph;
     const spawned = syncPhysicsBodies(graph, bodiesRef.current, false);
     if (layoutMode === 'grid') {
-      gridLayoutRef.current = computeAtlasGridLayout(graph, false);
+      gridLayoutRef.current = computeAtlasGridLayout(graph, false, languageFilter);
     } else {
       gridLayoutRef.current = null;
       if (spawned > 0 && graph.nodes.length < WORKER_THRESHOLD) {
@@ -195,14 +195,20 @@ export function CodeAtlas2DCanvas({
       }
       if (spawned > 0) simulation.wake();
     }
-    if (hoveredKeyRef.current && !graph.nodeByKey.has(hoveredKeyRef.current)) {
+    if (
+      hoveredKeyRef.current &&
+      (!graph.nodeByKey.has(hoveredKeyRef.current) ||
+        (layoutMode === 'grid' &&
+          gridLayoutRef.current?.filteredLanguage &&
+          !gridLayoutRef.current.positions.has(hoveredKeyRef.current)))
+    ) {
       hoveredKeyRef.current = null;
       setHoveredNode(null);
     } else if (hoveredKeyRef.current) {
       setHoveredNode(graph.nodeByKey.get(hoveredKeyRef.current) ?? null);
     }
     propsRef.current.onPinnedCountChange(countPinnedBodies(bodiesRef.current));
-  }, [graph, layoutMode, simulation]);
+  }, [graph, layoutMode, languageFilter, simulation]);
 
   // Attach native non-passive wheel listener to avoid browser passive-event console errors
   useEffect(() => {
@@ -274,7 +280,7 @@ export function CodeAtlas2DCanvas({
 
   useEffect(() => {
     if (layoutMode === 'grid') {
-      gridLayoutRef.current = computeAtlasGridLayout(graphRef.current, false);
+      gridLayoutRef.current = computeAtlasGridLayout(graphRef.current, false, languageFilter);
       fitView();
     } else {
       gridLayoutRef.current = null;
@@ -282,7 +288,7 @@ export function CodeAtlas2DCanvas({
       const timer = setTimeout(fitView, 160);
       return () => clearTimeout(timer);
     }
-  }, [layoutMode, fitView, simulation]);
+  }, [layoutMode, languageFilter, fitView, simulation]);
 
   // A metric or color change should not cancel the initial fit.
   const hasNodes = graph.nodes.length > 0;
@@ -315,9 +321,14 @@ export function CodeAtlas2DCanvas({
 
     const nodes = graphRef.current.nodes;
     const bodies = bodiesRef.current;
+    const visibleKeys =
+      propsRef.current.layoutMode === 'grid' && gridLayoutRef.current?.filteredLanguage
+        ? gridLayoutRef.current.positions
+        : null;
     for (let i = nodes.length - 1; i >= 0; i -= 1) {
       const node = nodes[i];
       if (node.transition?.exiting) continue;
+      if (visibleKeys && !visibleKeys.has(node.key)) continue;
       const b = bodies.get(node.key);
       if (!b) continue;
       if (node.kind === 'file' || node.kind === 'cluster') {
@@ -586,7 +597,11 @@ export function CodeAtlas2DCanvas({
         lastHovered = hoveredKeyRef.current;
       }
 
+      const gl2d = gridLayoutRef.current;
+      const isFilteredGrid = Boolean(isGrid && gl2d?.filteredLanguage);
+
       for (const node of ordered) {
+        if (isFilteredGrid && !gl2d!.positions.has(node.key)) continue;
         const b = bodies.get(node.key);
         if (!b) continue;
         const pos = positions.get(b)!;
@@ -753,6 +768,7 @@ export function CodeAtlas2DCanvas({
       const labelCandidates: Label2DCandidate[] = [];
       for (const node of currentGraph.nodes) {
         if (node.transition?.exiting) continue;
+        if (isFilteredGrid && !gl2d!.positions.has(node.key)) continue;
         const b = bodies.get(node.key);
         if (!b) continue;
         const pos = positions.get(b)!;

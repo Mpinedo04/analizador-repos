@@ -24,6 +24,8 @@ export interface AtlasGridLayoutResult {
   positions: Map<string, GridPoint>;
   folders: GridSectionBounds | null;
   files: GridSectionBounds | null;
+  /** Non-null when the grid is compacted to files of a single filtered language */
+  filteredLanguage: string | null;
   minX: number;
   maxX: number;
   minY: number;
@@ -126,23 +128,33 @@ function layoutSection(
 }
 
 /**
- * Computes a deterministic, collision-free 2-section grid layout sorted largest → smallest
+ * Computes a deterministic, collision-free grid layout sorted largest → smallest
  * (top-left → right → next row down):
- *   1. Folders & Repos (spheres/circles)
- *   2. Files & Clusters (squares/cubes)
+ * - Default (no `languageFilter`): two separate sections — Folders & Repos (spheres) above,
+ *   Files & Clusters (squares/cubes) below.
+ * - With `languageFilter` (e.g. `'CSS'`): hides folders and non-matching files, compacting ONLY
+ *   the matching files into a single clean largest → smallest grid.
  *
  * Works identically in 2D (`+Y` downward) and 3D Three.js (`+Y` upward) by flipping the Y axis
  * around the centered grid midpoint when `is3D` is true.
  */
 export function computeAtlasGridLayout(
   graph: AtlasVisibleGraph,
-  is3D: boolean
+  is3D: boolean,
+  languageFilter?: string | null
 ): AtlasGridLayoutResult {
+  const activeLang = languageFilter?.trim() || null;
   const folderNodes: AtlasGraphNode[] = [];
   const fileNodes: AtlasGraphNode[] = [];
 
   for (const node of graph.nodes) {
     if (node.transition?.exiting) continue;
+    if (activeLang) {
+      if (node.kind === 'file' && node.fileEntry?.language === activeLang) {
+        fileNodes.push(node);
+      }
+      continue;
+    }
     if (node.kind === 'repo' || node.kind === 'dir') {
       folderNodes.push(node);
     } else {
@@ -159,6 +171,7 @@ export function computeAtlasGridLayout(
       positions,
       folders: null,
       files: null,
+      filteredLanguage: activeLang,
       minX: -100,
       maxX: 100,
       minY: -100,
@@ -244,6 +257,7 @@ export function computeAtlasGridLayout(
     positions,
     folders: foldersBounds,
     files: filesBounds,
+    filteredLanguage: activeLang,
     minX: offsetX,
     maxX: offsetX + overallWidth,
     minY: Math.min(yA, yB),

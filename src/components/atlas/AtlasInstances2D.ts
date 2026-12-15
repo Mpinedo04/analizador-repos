@@ -21,7 +21,8 @@ export function hitTest2DWorld(
   bodies: ReadonlyMap<string, PhysicsBody>,
   wx: number,
   wy: number,
-  zoom: number
+  zoom: number,
+  visibleKeys?: ReadonlyMap<string, unknown> | null
 ): AtlasGraphNode | null {
   const nodes = graph.nodes;
   let fileHit: AtlasGraphNode | null = null;
@@ -29,6 +30,7 @@ export function hitTest2DWorld(
   for (let i = nodes.length - 1; i >= 0; i -= 1) {
     const node = nodes[i];
     if (node.transition?.exiting) continue;
+    if (visibleKeys && !visibleKeys.has(node.key)) continue;
     const b = bodies.get(node.key);
     if (!b) continue;
     if (node.kind === 'file' || node.kind === 'cluster') {

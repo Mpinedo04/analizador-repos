@@ -589,7 +589,7 @@ export default function CodeAtlas3DCanvas({
     graphRef.current = graph;
     const spawned = syncPhysicsBodies(graph, bodiesRef.current, true);
     if (layoutMode === 'grid') {
-      gridLayoutRef.current = computeAtlasGridLayout(graph, true);
+      gridLayoutRef.current = computeAtlasGridLayout(graph, true, languageFilter);
       if (spawned > 0) {
         for (const [k, pt] of gridLayoutRef.current.positions) {
           const b = bodiesRef.current.get(k);
@@ -609,19 +609,33 @@ export default function CodeAtlas3DCanvas({
     }
     syncSceneMeshes(graph);
 
-    if (hoveredKeyRef.current && !graph.nodeByKey.has(hoveredKeyRef.current)) {
+    if (
+      hoveredKeyRef.current &&
+      (!graph.nodeByKey.has(hoveredKeyRef.current) ||
+        (layoutMode === 'grid' &&
+          gridLayoutRef.current?.filteredLanguage &&
+          !gridLayoutRef.current.positions.has(hoveredKeyRef.current)))
+    ) {
       hoveredKeyRef.current = null;
       setHoveredNode(null);
     } else if (hoveredKeyRef.current) {
       setHoveredNode(graph.nodeByKey.get(hoveredKeyRef.current) ?? null);
     }
     propsRef.current.onPinnedCountChange(countPinnedBodies(bodiesRef.current));
-  }, [graph, layoutMode, syncSceneMeshes, simulation]);
+  }, [graph, layoutMode, languageFilter, syncSceneMeshes, simulation]);
 
-  // Smoothly frame frontal 3D gallery wall when entering Grid mode, or wake constellation returning to Graph
+  // Smoothly frame frontal 3D gallery wall when entering Grid mode or filtering by language in Grid
   useEffect(() => {
     if (layoutMode === 'grid') {
-      gridLayoutRef.current = computeAtlasGridLayout(graphRef.current, true);
+      gridLayoutRef.current = computeAtlasGridLayout(graphRef.current, true, languageFilter);
+      if (
+        hoveredKeyRef.current &&
+        gridLayoutRef.current.filteredLanguage &&
+        !gridLayoutRef.current.positions.has(hoveredKeyRef.current)
+      ) {
+        hoveredKeyRef.current = null;
+        setHoveredNode(null);
+      }
       initialFitFrames.current = 0;
       fitCamera3D(false);
     } else {
@@ -630,7 +644,7 @@ export default function CodeAtlas3DCanvas({
       const timer = setTimeout(() => fitCamera3D(false), 180);
       return () => clearTimeout(timer);
     }
-  }, [layoutMode, fitCamera3D, simulation]);
+  }, [layoutMode, languageFilter, fitCamera3D, simulation]);
 
   useEffect(() => {
     if (fitSignal > 0) fitCamera3D(false);
@@ -756,11 +770,19 @@ export default function CodeAtlas3DCanvas({
       const hasFilter = Boolean(activeLang || activeSearch.trim());
       const hoveredKey = hoveredKeyRef.current;
 
+      const gl3d = gridLayoutRef.current;
+      const isFilteredGrid = Boolean(isGrid && gl3d?.filteredLanguage);
+
       // Update mesh transforms, subtle floating bob, cube rotation & filter dimming
       for (const node of currentGraph.nodes) {
         const b = bodies.get(node.key);
         const rec = meshes.get(node.key);
         if (!b || !rec) continue;
+
+        if (isFilteredGrid && !gl3d!.positions.has(node.key)) {
+          instances.update(rec, 0, 0, 0, 0, 0, 0, false);
+          continue;
+        }
 
         const isHovered = hoveredKey === node.key;
         const isSelected = activeSelected === node.key;
@@ -797,7 +819,6 @@ export default function CodeAtlas3DCanvas({
       // Project 3D Grid section headers cleanly onto viewport
       const wView = renderer.domElement.clientWidth;
       const hView = renderer.domElement.clientHeight;
-      const gl3d = gridLayoutRef.current;
       const updateSection3D = (
         el: HTMLDivElement | null,
         sec: NonNullable<AtlasGridLayoutResult['folders']> | null,
@@ -825,7 +846,11 @@ export default function CodeAtlas3DCanvas({
         if (el.textContent !== nextText) el.textContent = nextText;
       };
       updateSection3D(foldersHeaderRef.current, gl3d?.folders ?? null, '● CARPETAS Y REPOS');
-      updateSection3D(filesHeaderRef.current, gl3d?.files ?? null, '■ ARCHIVOS');
+      updateSection3D(
+        filesHeaderRef.current,
+        gl3d?.files ?? null,
+        gl3d?.filteredLanguage ? `■ ARCHIVOS · ${gl3d.filteredLanguage}` : '■ ARCHIVOS'
+      );
 
       // Update crisp non-overlapping HTML projected labels overlay (zero React state churn per frame!)
       const overlay = labelOverlayRef.current;
@@ -851,6 +876,7 @@ export default function CodeAtlas3DCanvas({
 
         for (const node of currentGraph.nodes) {
           if (node.transition?.exiting) continue;
+          if (isFilteredGrid && !gl3d!.positions.has(node.key)) continue;
           const isHovered = hoveredKey === node.key;
           const isSelected = activeSelected === node.key;
           const matches = !hasFilter || nodeMatchesFilters(node, activeLang, activeSearch);
@@ -1079,6 +1105,19 @@ export default function CodeAtlas3DCanvas({
           className="rp-focus-ripple left-1/2 top-1/2 z-10"
         />
       )}
+
+      {layoutMode === 'grid' &&
+        languageFilter &&
+        !graph.nodes.some((n) => n.kind === 'file' && n.fileEntry?.language === languageFilter) && (
+          <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center p-6">
+            <div className="rounded-xl border border-zinc-800/90 bg-[#101019]/92 px-4 py-3 text-center text-xs text-zinc-300 shadow-xl backdrop-blur-md">
+              No hay archivos de <strong className="text-white">{languageFilter}</strong> en los nodos desplegados actualmente.
+              <div className="mt-1 text-[11px] text-zinc-400">
+                Pulsa <strong>Desplegar</strong> para abrir más carpetas o quita el filtro para ver la cuadrícula completa.
+              </div>
+            </div>
+          </div>
+        )}
 
       {/* Top-left 3D interaction hint */}
       <div className="rp-atlas-hint pointer-events-none absolute left-3 top-3 z-20 max-w-[calc(100%-175px)] truncate rounded-lg border border-zinc-800/80 bg-zinc-950/75 px-2.5 py-1 text-[10px] text-zinc-400 backdrop-blur-sm">

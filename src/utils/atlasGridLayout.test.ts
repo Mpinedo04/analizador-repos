@@ -84,4 +84,46 @@ describe('atlasGridLayout', () => {
     expect(chooseGridColumns(12, 'folders')).toBe(6);
     expect(chooseGridColumns(24, 'files')).toBe(6);
   });
+
+  it('compacts only matching language files into a single file grid and restores full grid when cleared', () => {
+    const repos = buildDemoAtlasFamily();
+    const expandedKeys = new Set<string>();
+    for (const repo of repos) {
+      for (const dir of repo.dirs.values()) {
+        expandedKeys.add(makeNodeKey(repo.fullName, 'dir', dir.path));
+      }
+    }
+
+    const graph = buildVisibleAtlasGraph({
+      repos,
+      visibleRepoKeys: new Set(repos.map((r) => r.fullName.toLowerCase())),
+      expandedKeys,
+      expandedClusterKeys: new Set(),
+      metric: 'lines',
+    });
+
+    const cssFiles = graph.nodes
+      .filter((n) => n.kind === 'file' && n.fileEntry?.language === 'CSS')
+      .sort((a, b) => b.metricValue - a.metricValue);
+    expect(cssFiles.length).toBeGreaterThan(1);
+
+    const filtered = computeAtlasGridLayout(graph, false, 'CSS');
+    expect(filtered.filteredLanguage).toBe('CSS');
+    expect(filtered.folders).toBeNull();
+    expect(filtered.files).not.toBeNull();
+    expect(filtered.files!.count).toBe(cssFiles.length);
+    expect(filtered.positions.size).toBe(cssFiles.length);
+
+    // Top-left is the largest CSS file, second largest sits to its right
+    const p0 = filtered.positions.get(cssFiles[0].key)!;
+    const p1 = filtered.positions.get(cssFiles[1].key)!;
+    expect(p0.x).toBeLessThan(p1.x);
+    expect(p0.y).toBe(p1.y);
+
+    // Clearing language filter restores both folders and all files
+    const restored = computeAtlasGridLayout(graph, false, null);
+    expect(restored.filteredLanguage).toBeNull();
+    expect(restored.folders).not.toBeNull();
+    expect(restored.positions.size).toBe(graph.nodes.length);
+  });
 });
