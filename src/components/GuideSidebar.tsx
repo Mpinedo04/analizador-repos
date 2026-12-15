@@ -99,7 +99,7 @@ const guides: Record<AppMode, ModeGuide> = {
     details: [
       ['¿Qué significan las formas y los colores?', <>Las <strong>bolas</strong> son repositorios y carpetas coloreados por nivel de profundidad (Nivel 0 índigo, Nivel 1 cian, Nivel 2 esmeralda, Nivel 3 ámbar…). Su anillo exterior muestra el reparto de lenguajes. Los <strong>cuadrados</strong> (en 2D) o <strong>cubos</strong> (en 3D) son archivos coloreados según su lenguaje de programación.</>],
       ['¿Cómo cuenta las líneas de código exactas?', <>Descarga el árbol recursivo del repo y lee los archivos de texto (hasta 1 MB, excluyendo binarios y enlaces simbólicos) contando líneas totales y sin vacías, exactamente como un análisis real archivo a archivo. Mientras cuenta, indica el progreso real y nunca inventa cifras.</>],
-      ['¿Por qué es mucho más rápido con Token y caché?', <>Cada archivo se guarda por su hash <code>SHA</code> inmutable en este navegador, de modo que si vuelves a abrir un repo los archivos sin cambios se cargan al instante. Con <strong>GitHub Token</strong> se leen lotes de ~20 archivos por consulta GraphQL. Puedes limpiar esa caché con <strong>Vaciar caché</strong>.</>],
+      ['¿Por qué es tan rápido y casi no gasta cuota?', <>En repos públicos lee el texto exacto fijado al commit vía <code>raw.githubusercontent.com</code> sin consumir cuota de tu token API. En repos privados usa lotes GraphQL serializados (~40 archivos por consulta). Además cada archivo se guarda por su hash <code>SHA</code> inmutable en este navegador, y puedes limpiarlo con <strong>Caché</strong>.</>],
     ],
     demo: 'Probar demo (5 repos storytold)',
   },

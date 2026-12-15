@@ -377,6 +377,8 @@ export function buildAtlasRepoModel(
     owner: tree.owner,
     name: tree.name,
     ref: tree.ref,
+    commitSha: tree.commitSha,
+    isPrivate: tree.isPrivate,
     fetchedAt: tree.fetchedAt,
     truncated: tree.truncated,
     isDemo,

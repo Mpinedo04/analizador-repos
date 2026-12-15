@@ -1144,15 +1144,23 @@ export function CodeAtlasView({
                   </span>
                 )}
 
-                {loaderStatus.transport === 'graphql' && (
+                {loaderStatus.transport === 'raw_cdn' ? (
                   <span
-                    title="Lectura exacta en lotes GraphQL (~20 blobs por punto)"
-                    className="hidden items-center gap-0.5 font-mono text-[10px] text-emerald-400/80 2xl:inline-flex"
+                    title="Lectura exacta vía raw.githubusercontent.com fijada al commit del árbol (0 cuota API)"
+                    className="hidden items-center gap-0.5 font-mono text-[10px] text-emerald-400/90 xl:inline-flex"
+                  >
+                    <Zap className="h-3 w-3" />
+                    0 cuota API
+                  </span>
+                ) : loaderStatus.transport === 'graphql' ? (
+                  <span
+                    title="Lectura exacta en lotes GraphQL serializados (~40 blobs por punto)"
+                    className="hidden items-center gap-0.5 font-mono text-[10px] text-emerald-400/80 xl:inline-flex"
                   >
                     <Zap className="h-3 w-3" />
                     GQL
                   </span>
-                )}
+                ) : null}
 
                 {globalProgress.pendingFiles > 0 && (
                   !hasToken && loaderStatus.unauthBudgetLeft <= 0 ? (
@@ -1176,11 +1184,19 @@ export function CodeAtlasView({
                   ) : (
                     <button
                       type="button"
-                      onClick={() => loaderRef.current?.setPaused(!loaderStatus.paused)}
+                      onClick={() =>
+                        loaderRef.current?.setPaused(
+                          !(loaderStatus.paused || loaderStatus.rateLimited)
+                        )
+                      }
                       className="inline-flex items-center gap-1 rounded-md border border-zinc-700 bg-zinc-900 px-2 py-1 text-[10px] text-zinc-200 hover:border-indigo-500/40"
                     >
-                      {loaderStatus.paused ? <Play className="h-3 w-3" /> : <Pause className="h-3 w-3" />}
-                      {loaderStatus.paused ? 'Reanudar' : 'Pausar'}
+                      {loaderStatus.paused || loaderStatus.rateLimited ? (
+                        <Play className="h-3 w-3" />
+                      ) : (
+                        <Pause className="h-3 w-3" />
+                      )}
+                      {loaderStatus.paused || loaderStatus.rateLimited ? 'Reanudar' : 'Pausar'}
                     </button>
                   )
                 )}

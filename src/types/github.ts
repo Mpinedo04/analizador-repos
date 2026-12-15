@@ -611,6 +611,10 @@ export interface CachedGitTree {
   owner: string;
   name: string;
   ref: string;
+  /** Exact immutable 40-char commit SHA corresponding to this tree snapshot (for bit-identical raw CDN reads) */
+  commitSha?: string;
+  /** True when the repository is private (skips public raw.githubusercontent.com and uses safe GraphQL/REST) */
+  isPrivate?: boolean;
   fetchedAt: number;
   truncated: boolean;
   entries: GitTreeApiEntry[];
@@ -676,6 +680,8 @@ export interface AtlasRepoModel {
   owner: string;
   name: string;
   ref: string;
+  commitSha?: string;
+  isPrivate?: boolean;
   fetchedAt: number;
   truncated: boolean;
   isDemo: boolean;

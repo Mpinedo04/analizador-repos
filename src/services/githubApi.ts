@@ -383,6 +383,7 @@ export async function syncRateLimit(): Promise<RateLimitState> {
 interface GitHubRepoResponse {
   full_name: string;
   name: string;
+  private?: boolean;
   description: string | null;
   html_url: string;
   stargazers_count: number;
@@ -5392,8 +5393,10 @@ interface GitHubTreeApiResponse {
 }
 
 /**
- * Fetches the full recursive Git tree for a repository (1–2 Core API calls, cached 15 min).
- * Follows the exact same resolution strategy as the userscript (`default_branch` -> `/git/trees/{ref}?recursive=1`).
+ * Fetches the full recursive Git tree for a repository (cached 15 min).
+ * Resolves the exact immutable `commitSha` and `isPrivate` flag so public repos can read
+ * exact file contents via `raw.githubusercontent.com/{owner}/{repo}/{commitSha}/{path}`
+ * with 0 API token quota consumption and 100% bit-for-bit fidelity.
  */
 export async function fetchRepoGitTree(
   owner: string,
@@ -5411,6 +5414,62 @@ export async function fetchRepoGitTree(
   let canonicalOwner = owner;
   let canonicalRepo = repo;
   let resolvedRef = explicitRef?.trim() || '';
+  let commitSha: string | undefined;
+  let isPrivate = false;
+
+  const token = getStoredToken();
+
+  // Fast 1-call metadata path with Token: fetches canonical owner/name, visibility, default branch AND commit SHA in 1 point
+  if (!resolvedRef && token) {
+    try {
+      const cleanOwner = owner.replace(/"/g, '');
+      const cleanRepo = repo.replace(/"/g, '');
+      const query = `query {
+        repository(owner: "${cleanOwner}", name: "${cleanRepo}") {
+          owner { login }
+          name
+          isPrivate
+          defaultBranchRef {
+            name
+            target { oid }
+          }
+        }
+      }`;
+      const gqlRes = await fetch(`${API_BASE}/graphql`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ query }),
+        signal,
+      });
+      updateBucketFromHeaders('core', gqlRes.headers);
+      if (gqlRes.ok) {
+        const payload = (await gqlRes.json()) as {
+          data?: {
+            repository?: {
+              owner?: { login?: string };
+              name?: string;
+              isPrivate?: boolean;
+              defaultBranchRef?: { name?: string; target?: { oid?: string } } | null;
+            } | null;
+          };
+        };
+        const r = payload.data?.repository;
+        if (r?.owner?.login && r.name) {
+          canonicalOwner = r.owner.login;
+          canonicalRepo = r.name;
+          isPrivate = Boolean(r.isPrivate);
+          resolvedRef = r.defaultBranchRef?.name || 'main';
+          commitSha = r.defaultBranchRef?.target?.oid || undefined;
+        }
+      }
+    } catch (err) {
+      if ((err as Error)?.name === 'AbortError') throw err;
+      // Fall back seamlessly to REST below
+    }
+  }
 
   if (!resolvedRef) {
     const repoInfo = await githubFetch<GitHubRepoResponse>(
@@ -5420,6 +5479,7 @@ export async function fetchRepoGitTree(
     );
     canonicalOwner = repoInfo.owner.login;
     canonicalRepo = repoInfo.name;
+    isPrivate = Boolean(repoInfo.private);
     resolvedRef = repoInfo.default_branch || 'main';
   }
 
@@ -5429,8 +5489,36 @@ export async function fetchRepoGitTree(
     if (cachedCanonical) return cachedCanonical;
   }
 
+  // If we don't yet have the immutable commit SHA for a public repo, resolve it in 1 lightweight call
+  // so raw.githubusercontent.com reads are locked bit-for-bit to this exact tree snapshot.
+  if (!commitSha && !isPrivate) {
+    try {
+      const shaRes = await fetch(
+        `${API_BASE}/repos/${encodeURIComponent(canonicalOwner)}/${encodeURIComponent(canonicalRepo)}/commits/${encodeURIComponent(resolvedRef)}`,
+        {
+          headers: {
+            ...buildHeaders(),
+            Accept: 'application/vnd.github.sha',
+          },
+          signal,
+        }
+      );
+      updateBucketFromHeaders('core', shaRes.headers);
+      if (shaRes.ok) {
+        const shaText = (await shaRes.text()).trim();
+        if (/^[a-fA-F0-9]{40}$/.test(shaText)) {
+          commitSha = shaText;
+        }
+      }
+    } catch (err) {
+      if ((err as Error)?.name === 'AbortError') throw err;
+      // Non-fatal: ref name still works cleanly as fallback
+    }
+  }
+
+  const treeTarget = commitSha || resolvedRef;
   const treeRes = await githubFetch<GitHubTreeApiResponse>(
-    `/repos/${encodeURIComponent(canonicalOwner)}/${encodeURIComponent(canonicalRepo)}/git/trees/${encodeURIComponent(resolvedRef)}?recursive=1`,
+    `/repos/${encodeURIComponent(canonicalOwner)}/${encodeURIComponent(canonicalRepo)}/git/trees/${encodeURIComponent(treeTarget)}?recursive=1`,
     'core',
     signal
   );
@@ -5453,6 +5541,8 @@ export async function fetchRepoGitTree(
     owner: canonicalOwner,
     name: canonicalRepo,
     ref: resolvedRef,
+    commitSha,
+    isPrivate,
     fetchedAt: Date.now(),
     truncated: Boolean(treeRes.truncated),
     entries,
@@ -5460,6 +5550,64 @@ export async function fetchRepoGitTree(
 
   setCachedGitTree(result, !explicitRef);
   return result;
+}
+
+/**
+ * Fetches exact raw text directly from GitHub's public CDN (`raw.githubusercontent.com`)
+ * locked to the exact immutable `commitSha` (or `ref`) from the tree snapshot.
+ * Consumes ZERO (0) GitHub API token quota and supports browser CORS natively.
+ */
+export async function fetchBlobRawCDN(
+  owner: string,
+  repo: string,
+  refOrCommitSha: string,
+  path: string,
+  signal?: AbortSignal
+): Promise<string> {
+  const encodedPath = path
+    .split('/')
+    .map((seg) => encodeURIComponent(seg))
+    .join('/');
+  const url = `https://raw.githubusercontent.com/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/${encodeURIComponent(refOrCommitSha)}/${encodedPath}`;
+
+  let response: Response;
+  try {
+    response = await fetch(url, { signal });
+  } catch (err) {
+    if ((err as Error)?.name === 'AbortError') throw err;
+    throw new GitHubApiError('Error de red al descargar archivo desde raw.githubusercontent.com.', 0, 'network');
+  }
+
+  if (response.status === 429) {
+    const retryAfter = response.headers.get('retry-after');
+    const resetAt = retryAfter && Number.isFinite(Number(retryAfter))
+      ? Date.now() + Number(retryAfter) * 1000
+      : Date.now() + 60_000;
+    throw new GitHubApiError(
+      'GitHub CDN aplicó una pausa temporal (HTTP 429).',
+      429,
+      'rate_limit',
+      resetAt
+    );
+  }
+
+  if (response.status === 404 || response.status === 403) {
+    throw new GitHubApiError(
+      `Archivo no accesible vía raw CDN (HTTP ${response.status}).`,
+      response.status,
+      'not_found'
+    );
+  }
+
+  if (!response.ok) {
+    throw new GitHubApiError(
+      `No se pudo descargar ${path} (HTTP ${response.status}).`,
+      response.status,
+      'unknown'
+    );
+  }
+
+  return response.text();
 }
 
 /**
@@ -5567,13 +5715,22 @@ export async function fetchBlobsBatchGraphQL(
     throw new GitHubApiError('Error de red al consultar blobs vía GraphQL.', 0, 'network');
   }
 
+  updateBucketFromHeaders('core', response.headers);
+
   if (response.status === 403 || response.status === 429) {
+    const retryAfter = response.headers.get('retry-after');
     const resetHeader = response.headers.get('x-ratelimit-reset');
+    const resetAt =
+      retryAfter && Number.isFinite(Number(retryAfter))
+        ? Date.now() + Number(retryAfter) * 1000
+        : resetHeader
+          ? Number(resetHeader) * 1000
+          : Date.now() + 60_000;
     throw new GitHubApiError(
-      'Límite de cuota de GitHub GraphQL alcanzado al contar líneas.',
+      'Límite de cuota (o pausa temporal anti-ráfaga) de GitHub GraphQL alcanzado al contar líneas.',
       response.status,
       'rate_limit',
-      resetHeader ? Number(resetHeader) * 1000 : null,
+      resetAt,
       'core'
     );
   }
@@ -5593,12 +5750,23 @@ export async function fetchBlobsBatchGraphQL(
     errors?: Array<{ message?: string; type?: string }>;
   };
 
-  if (payload.errors?.some((e) => e.type === 'RATE_LIMITED')) {
+  if (
+    payload.errors?.some(
+      (e) =>
+        e.type === 'RATE_LIMITED' ||
+        /rate limit|secondary rate|abuse/i.test(e.message ?? '')
+    )
+  ) {
+    const retryAfter = response.headers.get('retry-after');
+    const resetAt =
+      retryAfter && Number.isFinite(Number(retryAfter))
+        ? Date.now() + Number(retryAfter) * 1000
+        : Date.now() + 60_000;
     throw new GitHubApiError(
-      'Límite de cuota de GitHub GraphQL alcanzado al contar líneas.',
+      'Límite de cuota (o pausa temporal anti-ráfaga) de GitHub GraphQL alcanzado al contar líneas.',
       403,
       'rate_limit',
-      null,
+      resetAt,
       'core'
     );
   }

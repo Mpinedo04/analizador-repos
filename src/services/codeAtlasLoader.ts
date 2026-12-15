@@ -1,16 +1,21 @@
 import type { AtlasLineCountResult, AtlasRepoModel } from '../types/github';
 import {
   MAX_CONCURRENT_BLOBS,
+  MAX_TEXT_BYTES,
   applyBlobLinesToRepo,
   countLines,
 } from '../utils/codeAtlas';
 import {
   GitHubApiError,
+  type GraphQLBlobFetchItem,
+  fetchBlobRawCDN,
   fetchBlobRawREST,
   fetchBlobsBatchGraphQL,
   getRateLimitState,
 } from './githubApi';
 import { getStoredToken, setCachedBlobLinesBatch } from './storage';
+
+export type AtlasTransportMode = 'raw_cdn' | 'graphql' | 'rest';
 
 export interface AtlasLoaderStatus {
   activeRequests: number;
@@ -18,71 +23,163 @@ export interface AtlasLoaderStatus {
   paused: boolean;
   rateLimited: boolean;
   rateLimitResetAt: number | null;
-  transport: 'graphql' | 'rest';
-  /** Number of blobs remaining in the unauthenticated auto-budget (Infinity when token is set) */
+  transport: AtlasTransportMode;
+  /** Number of API REST blobs remaining in unauthenticated auto-budget (Infinity when token is set or public raw CDN is active) */
   unauthBudgetLeft: number;
 }
+
+type JobStage = 'raw_cdn' | 'graphql' | 'rest';
 
 interface PendingJob {
   repoKey: string;
   owner: string;
   repoName: string;
+  refOrCommitSha: string;
+  path: string;
   sha: string;
   size: number;
   depth: number;
   priority: number; // higher = processed first (e.g. currently expanded folder!)
+  stage: JobStage;
 }
 
-const GQL_BATCH_MAX_BLOBS = 20;
-const GQL_BATCH_MAX_BYTES = 480 * 1024;
-const GQL_SINGLE_BLOB_LIMIT = 240 * 1024;
+export interface CodeAtlasLoaderDeps {
+  fetchBlobRawCDN: (
+    owner: string,
+    repo: string,
+    refOrCommitSha: string,
+    path: string,
+    signal?: AbortSignal
+  ) => Promise<string>;
+  fetchBlobRawREST: (
+    owner: string,
+    repo: string,
+    sha: string,
+    signal?: AbortSignal
+  ) => Promise<string>;
+  fetchBlobsBatchGraphQL: (
+    owner: string,
+    repo: string,
+    shas: string[],
+    signal?: AbortSignal
+  ) => Promise<Map<string, GraphQLBlobFetchItem>>;
+  getStoredToken: () => string;
+  getRateLimitRemaining: () => { remaining: number; resetAt: number | null };
+  setCachedBlobLinesBatch: (entries: Array<{ sha: string; result: AtlasLineCountResult }>) => void;
+  graphqlSpacingMs: number;
+}
+
+const DEFAULT_DEPS: CodeAtlasLoaderDeps = {
+  fetchBlobRawCDN,
+  fetchBlobRawREST,
+  fetchBlobsBatchGraphQL,
+  getStoredToken,
+  getRateLimitRemaining: () => {
+    const rl = getRateLimitState();
+    return { remaining: rl.core.remaining, resetAt: rl.core.resetAt };
+  },
+  setCachedBlobLinesBatch,
+  graphqlSpacingMs: 140,
+};
+
+const MAX_CONCURRENT_RAW = MAX_CONCURRENT_BLOBS; // 6 parallel CDN GETs (0 API token quota!)
+const MAX_CONCURRENT_GQL = 1; // Serial GraphQL POSTs obey GitHub's secondary rate-limit guidance
+const MAX_CONCURRENT_REST = 2; // Gentle REST concurrency (prevents avalanche fallbacks)
+const GQL_BATCH_MAX_BLOBS = 40;
+const GQL_BATCH_MAX_BYTES = 750 * 1024;
+const GQL_SINGLE_BLOB_LIMIT = 300 * 1024;
 const UNAUTH_DEFAULT_BUDGET = 24;
 
 /**
- * Progressive, SHA-deduplicated exact line-count queue faithfully modeled after
- * the user's Tampermonkey script:
- * - `MAX_CONCURRENT = 6`
- * - Deduplicates SHAs across every loaded repo (`bySha`)
- * - Prioritizes newly expanded folders (`enqueue(repo, prefix)`) sorted by shallowest depth first
- * - Uses batched GitHub GraphQL (~20 blobs/point) when a Token is active with automatic REST raw fallback
- * - Persists immutable SHA results in `localStorage` (`repopulse_loc_sha_v1`)
+ * Progressive, SHA-deduplicated exact line-count queue with strict anti-loop guarantees:
+ *
+ * - **Public repos (primary):** reads immutable commit-pinned snapshots via
+ *   `raw.githubusercontent.com/{owner}/{repo}/{commitSha}/{path}` — 100% bit-identical fidelity,
+ *   ZERO GitHub API token consumption, and works even without a PAT.
+ * - **Private repos (or raw CDN fallback):** uses serialized GitHub GraphQL batches (~40 blobs/pt
+ *   with spacing to avoid secondary rate limits) when a Token is set, falling back cleanly to
+ *   throttled REST `/git/blobs/{sha}`.
+ * - **Zero infinite loops:** each unique SHA transitions strictly forward (`raw_cdn` -> `rest` or
+ *   `graphql` -> `rest`) and is NEVER re-enqueued into the same failing transport. Non-rate-limit
+ *   REST errors permanently settle the SHA as failed until an explicit user reset.
  */
 export class CodeAtlasLoader {
+  private deps: CodeAtlasLoaderDeps;
   private repos = new Map<string, AtlasRepoModel>();
   private queuedShas = new Set<string>();
-  private queue: PendingJob[] = [];
-  private active = 0;
+  private rawDisabledRepos = new Set<string>();
+  private rawConfirmedRepos = new Set<string>();
+
+  private rawQueue: PendingJob[] = [];
+  private gqlQueue: PendingJob[] = [];
+  private restQueue: PendingJob[] = [];
+
+  private activeRaw = 0;
+  private activeGql = 0;
+  private activeRest = 0;
+
   private paused = false;
   private rateLimited = false;
   private rateLimitResetAt: number | null = null;
   private unauthBudgetLeft = UNAUTH_DEFAULT_BUDGET;
   private abortController = new AbortController();
   private flushTimer: ReturnType<typeof setTimeout> | null = null;
+  private gqlSpacingTimer: ReturnType<typeof setTimeout> | null = null;
+  private lastGqlFinishedAt = 0;
   private pendingCacheWrites: Array<{ sha: string; result: AtlasLineCountResult }> = [];
   private onNotify: () => void;
 
-  constructor(onNotify: () => void) {
+  constructor(onNotify: () => void, deps?: Partial<CodeAtlasLoaderDeps>) {
     this.onNotify = onNotify;
+    this.deps = { ...DEFAULT_DEPS, ...deps };
+  }
+
+  private canUseRawCDN(repoKey: string, isPrivate?: boolean): boolean {
+    return !isPrivate && !this.rawDisabledRepos.has(repoKey);
+  }
+
+  private sortQueue(q: PendingJob[]): void {
+    q.sort((a, b) => {
+      if (b.priority !== a.priority) return b.priority - a.priority;
+      if (a.depth !== b.depth) return a.depth - b.depth;
+      return a.size - b.size;
+    });
   }
 
   registerRepo(repo: AtlasRepoModel): void {
-    this.repos.set(repo.fullName.toLowerCase(), repo);
+    const key = repo.fullName.toLowerCase();
+    this.repos.set(key, repo);
+    if (repo.isPrivate) {
+      this.rawDisabledRepos.add(key);
+    }
   }
 
   unregisterRepo(fullName: string): void {
     const key = fullName.toLowerCase();
     this.repos.delete(key);
-    this.queue = this.queue.filter((j) => j.repoKey !== key);
+    this.rawQueue = this.rawQueue.filter((j) => j.repoKey !== key);
+    this.gqlQueue = this.gqlQueue.filter((j) => j.repoKey !== key);
+    this.restQueue = this.restQueue.filter((j) => j.repoKey !== key);
     this.scheduleNotify();
   }
 
   clearAll(): void {
     this.abortController.abort();
     this.abortController = new AbortController();
+    if (this.gqlSpacingTimer) {
+      clearTimeout(this.gqlSpacingTimer);
+      this.gqlSpacingTimer = null;
+    }
     this.repos.clear();
     this.queuedShas.clear();
-    this.queue = [];
-    this.active = 0;
+    this.rawDisabledRepos.clear();
+    this.rawConfirmedRepos.clear();
+    this.rawQueue = [];
+    this.gqlQueue = [];
+    this.restQueue = [];
+    this.activeRaw = 0;
+    this.activeGql = 0;
+    this.activeRest = 0;
     this.rateLimited = false;
     this.rateLimitResetAt = null;
     this.flushCacheNow();
@@ -93,6 +190,10 @@ export class CodeAtlasLoader {
     if (this.flushTimer) {
       clearTimeout(this.flushTimer);
       this.flushTimer = null;
+    }
+    if (this.gqlSpacingTimer) {
+      clearTimeout(this.gqlSpacingTimer);
+      this.gqlSpacingTimer = null;
     }
     this.flushCacheNow();
   }
@@ -106,7 +207,7 @@ export class CodeAtlasLoader {
     this.scheduleNotify();
   }
 
-  /** Grants extra unauthenticated REST budget when the user explicitly clicks "Contar más" */
+  /** Grants extra unauthenticated REST budget when the user explicitly clicks "Contar +20 archivos" */
   grantExtraUnauthBudget(extra = 20): void {
     this.unauthBudgetLeft += extra;
     this.paused = false;
@@ -118,10 +219,14 @@ export class CodeAtlasLoader {
   resetFailedState(): void {
     this.rateLimited = false;
     this.rateLimitResetAt = null;
-    // Allow re-enqueuing any unfinished SHAs across loaded repos
+    const stillQueued = new Set<string>();
+    for (const j of this.rawQueue) stillQueued.add(j.sha);
+    for (const j of this.gqlQueue) stillQueued.add(j.sha);
+    for (const j of this.restQueue) stillQueued.add(j.sha);
+
     for (const repo of this.repos.values()) {
       for (const f of repo.files.values()) {
-        if (!f.done && f.text) {
+        if (!f.done && f.text && !stillQueued.has(f.sha)) {
           this.queuedShas.delete(f.sha);
         }
       }
@@ -129,29 +234,61 @@ export class CodeAtlasLoader {
   }
 
   getStatus(): AtlasLoaderStatus {
-    const hasToken = Boolean(getStoredToken());
+    const hasToken = Boolean(this.deps.getStoredToken());
+    const activeRequests = this.activeRaw + this.activeGql + this.activeRest;
+    const queuedBlobs = this.rawQueue.length + this.gqlQueue.length + this.restQueue.length;
+
+    let transport: AtlasTransportMode;
+    if (this.activeRaw > 0 || this.rawQueue.length > 0) {
+      transport = 'raw_cdn';
+    } else if (this.activeGql > 0 || this.gqlQueue.length > 0) {
+      transport = 'graphql';
+    } else if (this.activeRest > 0 || this.restQueue.length > 0) {
+      transport = 'rest';
+    } else {
+      const liveRepos = Array.from(this.repos.values()).filter((r) => !r.isDemo);
+      const anyRawEligible = liveRepos.some((r) =>
+        this.canUseRawCDN(r.fullName.toLowerCase(), r.isPrivate)
+      );
+      if (anyRawEligible) transport = 'raw_cdn';
+      else transport = hasToken ? 'graphql' : 'rest';
+    }
+
+    const needsRestBudget = !hasToken && this.restQueue.length > 0 && this.rawQueue.length === 0;
     return {
-      activeRequests: this.active,
-      queuedBlobs: this.queue.length,
+      activeRequests,
+      queuedBlobs,
       paused: this.paused,
       rateLimited: this.rateLimited,
       rateLimitResetAt: this.rateLimitResetAt,
-      transport: hasToken ? 'graphql' : 'rest',
-      unauthBudgetLeft: hasToken ? Infinity : this.unauthBudgetLeft,
+      transport,
+      unauthBudgetLeft: hasToken || !needsRestBudget ? Infinity : this.unauthBudgetLeft,
     };
   }
 
   /**
    * Enqueues uncounted text blobs for a repository (optionally prioritizing a specific folder `prefix`).
-   * Exact port of the userscript's `enqueue(owner, repoName, repo, prefix)`.
+   * Public repos route to `raw.githubusercontent.com` (0 API quota); private repos route to
+   * serialized GraphQL batches (with token) or REST.
    */
   enqueue(repo: AtlasRepoModel, prefix = '', highPriority = false): void {
     if (repo.isDemo) return;
     const repoKey = repo.fullName.toLowerCase();
-    this.repos.set(repoKey, repo);
+    this.registerRepo(repo);
 
+    const hasToken = Boolean(this.deps.getStoredToken());
+    const useRaw = this.canUseRawCDN(repoKey, repo.isPrivate);
+    const refOrCommitSha = repo.commitSha || repo.ref;
     const priorityBoost = highPriority ? 10 : 1;
-    const newJobs: PendingJob[] = [];
+
+    const bumpInQueue = (q: PendingJob[], sha: string): boolean => {
+      const existing = q.find((j) => j.sha === sha);
+      if (existing) {
+        if (existing.priority < priorityBoost) existing.priority = priorityBoost;
+        return true;
+      }
+      return false;
+    };
 
     for (const [path, file] of repo.files) {
       if (file.done || !file.text) continue;
@@ -159,41 +296,67 @@ export class CodeAtlasLoader {
       if (!matchesPrefix) continue;
 
       if (this.queuedShas.has(file.sha)) {
-        // If already queued at lower priority, bump it so expanded folder counts first!
         if (highPriority) {
-          const existing = this.queue.find((j) => j.sha === file.sha);
-          if (existing && existing.priority < priorityBoost) {
-            existing.priority = priorityBoost;
-          }
+          bumpInQueue(this.rawQueue, file.sha) ||
+            bumpInQueue(this.gqlQueue, file.sha) ||
+            bumpInQueue(this.restQueue, file.sha);
         }
         continue;
       }
 
       this.queuedShas.add(file.sha);
-      newJobs.push({
+      const stage: JobStage = useRaw
+        ? 'raw_cdn'
+        : hasToken && file.size <= GQL_SINGLE_BLOB_LIMIT
+          ? 'graphql'
+          : 'rest';
+
+      const job: PendingJob = {
         repoKey,
         owner: repo.owner,
         repoName: repo.name,
+        refOrCommitSha,
+        path,
         sha: file.sha,
         size: file.size,
         depth: file.depth,
         priority: priorityBoost,
-      });
+        stage,
+      };
+
+      if (stage === 'raw_cdn') this.rawQueue.push(job);
+      else if (stage === 'graphql') this.gqlQueue.push(job);
+      else this.restQueue.push(job);
     }
 
-    if (newJobs.length > 0) {
-      this.queue.push(...newJobs);
-    }
-
-    // Sort highest priority first, then shallowest path first (matching userscript)
-    this.queue.sort((a, b) => {
-      if (b.priority !== a.priority) return b.priority - a.priority;
-      if (a.depth !== b.depth) return a.depth - b.depth;
-      return a.size - b.size;
-    });
+    this.sortQueue(this.rawQueue);
+    this.sortQueue(this.gqlQueue);
+    this.sortQueue(this.restQueue);
 
     this.pump();
     this.scheduleNotify();
+  }
+
+  private demoteRepoFromRawCDN(repoKey: string): void {
+    this.rawDisabledRepos.add(repoKey);
+    const hasToken = Boolean(this.deps.getStoredToken());
+    const remainingRaw: PendingJob[] = [];
+
+    for (const job of this.rawQueue) {
+      if (job.repoKey !== repoKey) {
+        remainingRaw.push(job);
+        continue;
+      }
+      if (hasToken && job.size <= GQL_SINGLE_BLOB_LIMIT) {
+        this.gqlQueue.push({ ...job, stage: 'graphql' });
+      } else {
+        this.restQueue.push({ ...job, stage: 'rest' });
+      }
+    }
+
+    this.rawQueue = remainingRaw;
+    this.sortQueue(this.gqlQueue);
+    this.sortQueue(this.restQueue);
   }
 
   private applyResultAcrossRepos(sha: string, result: AtlasLineCountResult): void {
@@ -206,7 +369,7 @@ export class CodeAtlasLoader {
   private flushCacheNow(): void {
     if (this.pendingCacheWrites.length === 0) return;
     const batch = this.pendingCacheWrites.splice(0, this.pendingCacheWrites.length);
-    setCachedBlobLinesBatch(batch);
+    this.deps.setCachedBlobLinesBatch(batch);
   }
 
   private scheduleNotify(): void {
@@ -219,19 +382,14 @@ export class CodeAtlasLoader {
   }
 
   private pullGraphQLBatch(): PendingJob[] {
-    const first = this.queue[0];
+    const first = this.gqlQueue[0];
     if (!first) return [];
-
-    // Large single blob -> send directly via REST raw
-    if (first.size > GQL_SINGLE_BLOB_LIMIT) {
-      return [this.queue.shift()!];
-    }
 
     const batch: PendingJob[] = [];
     let bytesSum = 0;
     const remaining: PendingJob[] = [];
 
-    for (const job of this.queue) {
+    for (const job of this.gqlQueue) {
       if (
         batch.length < GQL_BATCH_MAX_BLOBS &&
         job.repoKey === first.repoKey &&
@@ -244,81 +402,140 @@ export class CodeAtlasLoader {
         remaining.push(job);
       }
     }
-    this.queue = remaining;
+    this.gqlQueue = remaining;
     return batch;
   }
 
   private pump(): void {
-    const hasToken = Boolean(getStoredToken());
+    if (this.paused || this.rateLimited) return;
+    const hasToken = Boolean(this.deps.getStoredToken());
 
-    while (this.active < MAX_CONCURRENT_BLOBS && this.queue.length > 0 && !this.paused && !this.rateLimited) {
-      // Without token, protect the user's 60 req/h free quota cleanly
-      if (!hasToken) {
-        const rl = getRateLimitState();
-        if (this.unauthBudgetLeft <= 0 || (rl.core.resetAt !== null && rl.core.remaining <= 8)) {
-          this.paused = true;
-          this.scheduleNotify();
-          return;
+    // 1. Public Raw CDN lane (0 API quota consumed, up to 6 concurrent GETs)
+    while (this.activeRaw < MAX_CONCURRENT_RAW && this.rawQueue.length > 0 && !this.paused && !this.rateLimited) {
+      const job = this.rawQueue.shift()!;
+      if (this.rawDisabledRepos.has(job.repoKey)) {
+        if (hasToken && job.size <= GQL_SINGLE_BLOB_LIMIT) {
+          this.gqlQueue.push({ ...job, stage: 'graphql' });
+        } else {
+          this.restQueue.push({ ...job, stage: 'rest' });
         }
-        this.unauthBudgetLeft -= 1;
-        const job = this.queue.shift()!;
-        this.runRestSingle(job);
         continue;
       }
+      this.runRawCDN(job);
+    }
 
-      // With token: batched GraphQL for small/medium text blobs, REST raw for >240KB files
-      const batch = this.pullGraphQLBatch();
-      if (batch.length === 0) break;
-      if (batch.length === 1 && batch[0].size > GQL_SINGLE_BLOB_LIMIT) {
-        this.runRestSingle(batch[0]);
+    // 2. Private / Fallback Serial GraphQL lane (strictly 1 batch in flight + spacing to avoid secondary limits)
+    if (this.gqlQueue.length > 0 && this.activeGql < MAX_CONCURRENT_GQL && !this.paused && !this.rateLimited) {
+      if (!hasToken) {
+        // Token was cleared mid-run -> move remaining GraphQL jobs to REST
+        while (this.gqlQueue.length > 0) {
+          this.restQueue.push({ ...this.gqlQueue.shift()!, stage: 'rest' });
+        }
       } else {
-        this.runGraphQLBatch(batch);
+        const elapsed = Date.now() - this.lastGqlFinishedAt;
+        const waitMs = this.deps.graphqlSpacingMs - elapsed;
+        if (waitMs > 0 && this.lastGqlFinishedAt > 0) {
+          if (!this.gqlSpacingTimer) {
+            this.gqlSpacingTimer = setTimeout(() => {
+              this.gqlSpacingTimer = null;
+              this.pump();
+            }, waitMs);
+          }
+        } else {
+          const batch = this.pullGraphQLBatch();
+          if (batch.length > 0) {
+            this.runGraphQLBatch(batch);
+          }
+        }
       }
+    }
+
+    // 3. Throttled REST API lane (max 2 concurrent; protects unauth 60 req/h budget cleanly)
+    while (this.activeRest < MAX_CONCURRENT_REST && this.restQueue.length > 0 && !this.paused && !this.rateLimited) {
+      if (!hasToken) {
+        const rl = this.deps.getRateLimitRemaining();
+        if (this.unauthBudgetLeft <= 0 || (rl.resetAt !== null && rl.remaining <= 8)) {
+          // Only pause the whole loader if no free raw_cdn jobs remain
+          if (this.rawQueue.length === 0 && this.activeRaw === 0) {
+            this.paused = true;
+            this.scheduleNotify();
+          }
+          break;
+        }
+        this.unauthBudgetLeft -= 1;
+      }
+      const job = this.restQueue.shift()!;
+      this.runRestSingle(job);
     }
   }
 
-  private runRestSingle(job: PendingJob): void {
-    this.active += 1;
+  private runRawCDN(job: PendingJob): void {
+    this.activeRaw += 1;
     const signal = this.abortController.signal;
 
-    fetchBlobRawREST(job.owner, job.repoName, job.sha, signal)
+    this.deps
+      .fetchBlobRawCDN(job.owner, job.repoName, job.refOrCommitSha, job.path, signal)
       .then((text) => {
         if (signal.aborted) return;
-        const res = countLines(text);
+        this.rawConfirmedRepos.add(job.repoKey);
+        // Guard against unexpected >1MB payload (matching userscript MAX_TEXT_BYTES)
+        const res = text.length > MAX_TEXT_BYTES * 1.1 ? null : countLines(text);
         this.applyResultAcrossRepos(job.sha, res);
       })
       .catch((err) => {
         if ((err as Error)?.name === 'AbortError') return;
+
         if (err instanceof GitHubApiError && err.type === 'rate_limit') {
           this.rateLimited = true;
           this.rateLimitResetAt = err.resetAt;
-          // Put job back so user can resume after reset/token
-          this.queuedShas.delete(job.sha);
-          this.queue.unshift(job);
+          this.rawQueue.unshift(job);
+          return;
         }
-        // Non-rate errors leave SHA in queuedShas so we never spin in an infinite retry loop
+
+        const hasToken = Boolean(this.deps.getStoredToken());
+        if (
+          err instanceof GitHubApiError &&
+          err.type === 'not_found' &&
+          !this.rawConfirmedRepos.has(job.repoKey)
+        ) {
+          // First raw CDN probe returned 404/403 -> repo is likely private or ref unavailable on raw CDN.
+          // Switch this repo once to GraphQL (with token) or REST (without token), never back to raw CDN.
+          this.demoteRepoFromRawCDN(job.repoKey);
+          if (hasToken && job.size <= GQL_SINGLE_BLOB_LIMIT) {
+            this.gqlQueue.unshift({ ...job, stage: 'graphql' });
+          } else {
+            this.restQueue.unshift({ ...job, stage: 'rest' });
+          }
+          return;
+        }
+
+        // Single-file raw miss (e.g. unusual path chars): fall back ONCE to REST `/git/blobs/{sha}`
+        // Never back to raw_cdn, so zero loops possible!
+        this.restQueue.push({ ...job, stage: 'rest' });
       })
       .finally(() => {
-        this.active = Math.max(0, this.active - 1);
+        this.activeRaw = Math.max(0, this.activeRaw - 1);
         this.scheduleNotify();
         this.pump();
       });
   }
 
   private runGraphQLBatch(batch: PendingJob[]): void {
-    this.active += 1;
+    this.activeGql += 1;
     const signal = this.abortController.signal;
     const { owner, repoName } = batch[0];
     const shas = batch.map((b) => b.sha);
 
-    fetchBlobsBatchGraphQL(owner, repoName, shas, signal)
+    this.deps
+      .fetchBlobsBatchGraphQL(owner, repoName, shas, signal)
       .then((map) => {
         if (signal.aborted) return;
         for (const job of batch) {
           const item = map.get(job.sha);
           if (!item) {
-            // Rare GraphQL miss: fall back to REST raw single blob cleanly
-            this.queue.push(job);
+            // CRITICAL FIX: never push back into GraphQL queue!
+            // Fall back strictly ONCE to throttled REST `/git/blobs/{sha}`.
+            this.restQueue.push({ ...job, stage: 'rest' });
             continue;
           }
           if (item.isBinary || item.text === null) {
@@ -333,19 +550,44 @@ export class CodeAtlasLoader {
         if (err instanceof GitHubApiError && err.type === 'rate_limit') {
           this.rateLimited = true;
           this.rateLimitResetAt = err.resetAt;
-          for (const job of batch) {
-            this.queuedShas.delete(job.sha);
-          }
-          this.queue.unshift(...batch);
+          this.gqlQueue.unshift(...batch);
           return;
         }
-        // GraphQL failed (e.g. token scope or oversized response): gracefully fall back to REST raw
+        // GraphQL batch failed (non-rate-limit): enqueue ONCE into throttled REST lane (never 20 parallel calls!)
         for (const job of batch) {
-          this.runRestSingle(job);
+          this.restQueue.push({ ...job, stage: 'rest' });
         }
       })
       .finally(() => {
-        this.active = Math.max(0, this.active - 1);
+        this.activeGql = Math.max(0, this.activeGql - 1);
+        this.lastGqlFinishedAt = Date.now();
+        this.scheduleNotify();
+        this.pump();
+      });
+  }
+
+  private runRestSingle(job: PendingJob): void {
+    this.activeRest += 1;
+    const signal = this.abortController.signal;
+
+    this.deps
+      .fetchBlobRawREST(job.owner, job.repoName, job.sha, signal)
+      .then((text) => {
+        if (signal.aborted) return;
+        const res = countLines(text);
+        this.applyResultAcrossRepos(job.sha, res);
+      })
+      .catch((err) => {
+        if ((err as Error)?.name === 'AbortError') return;
+        if (err instanceof GitHubApiError && err.type === 'rate_limit') {
+          this.rateLimited = true;
+          this.rateLimitResetAt = err.resetAt;
+          this.restQueue.unshift(job);
+        }
+        // Non-rate REST errors: SHA stays in queuedShas and is NEVER retried again (strictly finite!)
+      })
+      .finally(() => {
+        this.activeRest = Math.max(0, this.activeRest - 1);
         this.scheduleNotify();
         this.pump();
       });
