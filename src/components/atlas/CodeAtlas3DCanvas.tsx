@@ -7,6 +7,7 @@ import { formatBytes } from '../../utils/codeAtlas';
 import type { AtlasGraphNode, AtlasVisibleGraph, PhysicsBody } from '../../utils/codeAtlasPhysics';
 import {
   countPinnedBodies,
+  displayRadius,
   stepAtlasPhysics,
   syncPhysicsBodies,
   translateSubtree,
@@ -70,6 +71,9 @@ function nodeMatchesFilters(
 }
 
 function shortNodeMetric(node: AtlasGraphNode, metric: AtlasSizeMetric): string {
+  if (node.touches !== undefined) {
+    return node.touches === 0 && node.partialHeat ? 'Sin datos' : `${node.touches}${node.partialHeat ? '+' : ''} ${node.touches === 1 && !node.partialHeat ? 'commit' : 'commits'}`;
+  }
   if (metric === 'bytes') {
     const b = node.dirAgg?.size ?? node.fileEntry?.size ?? 0;
     return formatBytes(b);
@@ -323,6 +327,15 @@ export default function CodeAtlas3DCanvas({
         rec.ringSignature = ringSig;
       }
 
+      if (rec.colorHex !== node.color) {
+        const mat = rec.primaryMesh.material as THREE.MeshStandardMaterial;
+        mat.color.set(node.color);
+        mat.emissive.set(node.glowColor);
+        if (rec.edgeLines) {
+          (rec.edgeLines.material as THREE.LineBasicMaterial).color.set(node.color).lerp(new THREE.Color('#ffffff'), 0.42);
+        }
+        rec.colorHex = node.color;
+      }
       // Apply exact scale matching global LOC radius
       const s = node.kind === 'file' || node.kind === 'cluster' ? node.radius * 1.85 : node.radius;
       rec.group.scale.set(s, s, s);
@@ -704,7 +717,7 @@ export default function CodeAtlas3DCanvas({
   useEffect(() => {
     graphRef.current = graph;
     syncPhysicsBodies(graph, bodiesRef.current, true);
-    for (let i = 0; i < 6; i += 1) {
+    for (let i = 0; i < (graph.nodes[0]?.transition ? 0 : 6); i += 1) {
       stepAtlasPhysics(graph, bodiesRef.current, { is3D: true, dt: 0.9 });
     }
     syncSceneMeshes(graph);
@@ -822,8 +835,8 @@ export default function CodeAtlas3DCanvas({
         const bobX = isStatic ? 0 : Math.cos(t * 0.8 + b.phase * 1.2) * 1.4;
         rec.group.position.set(b.x + bobX, b.y + bobY, b.z);
 
-        const baseScale =
-          node.kind === 'file' || node.kind === 'cluster' ? node.radius * 1.85 : node.radius;
+        const radius = displayRadius(node, ts);
+        const baseScale = node.kind === 'file' || node.kind === 'cluster' ? radius * 1.85 : radius;
         const boost = isHovered ? 1.14 : isSelected ? 1.07 : 1;
         rec.group.scale.setScalar(baseScale * boost);
 
@@ -838,14 +851,14 @@ export default function CodeAtlas3DCanvas({
         }
 
         const mat = rec.primaryMesh.material as THREE.MeshStandardMaterial | THREE.MeshPhysicalMaterial;
-        mat.opacity = dimmed ? 0.14 : 0.96;
+        mat.opacity = (dimmed ? 0.14 : 0.96) * (node.transition?.exiting ? radius / node.transition.from : 1);
         mat.emissiveIntensity = isHovered
           ? 0.65
           : isSelected
             ? 0.46
             : dimmed
               ? 0.04
-              : node.kind === 'repo'
+              : (node.touches ?? 0) >= 3 ? 0.55 : node.kind === 'repo'
                 ? 0.28
                 : 0.2;
 
@@ -924,6 +937,7 @@ export default function CodeAtlas3DCanvas({
         const candidates: LabelCandidate[] = [];
 
         for (const node of currentGraph.nodes) {
+          if (node.transition?.exiting) continue;
           const isHovered = hoveredKey === node.key;
           const isSelected = activeSelected === node.key;
           const matches = nodeMatchesFilters(node, activeLang, activeSearch);
@@ -1092,7 +1106,7 @@ export default function CodeAtlas3DCanvas({
       <div ref={labelOverlayRef} className="pointer-events-none absolute inset-0 z-10 overflow-hidden" />
 
       {/* Top-left 3D interaction hint */}
-      <div className="pointer-events-none absolute left-3 top-3 z-20 rounded-lg border border-zinc-800/80 bg-zinc-950/75 px-2.5 py-1 text-[10px] text-zinc-400 backdrop-blur-sm">
+      <div className="rp-atlas-hint pointer-events-none absolute left-3 top-3 z-20 rounded-lg border border-zinc-800/80 bg-zinc-950/75 px-2.5 py-1 text-[10px] text-zinc-400 backdrop-blur-sm">
         3D WebGL · Clic en bola: desplegar · Arrastrar bola: mover y fijar · Arrastrar fondo: orbitar 360° · Rueda: zoom
       </div>
 

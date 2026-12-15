@@ -1,3 +1,4 @@
+import { heatColor, type HeatReport } from './atlasHistory';
 import type {
   AtlasDirAgg,
   AtlasFileEntry,
@@ -43,6 +44,9 @@ export interface AtlasGraphNode {
   /** Direct file/folder reference */
   dirAgg?: AtlasDirAgg;
   fileEntry?: AtlasFileEntry;
+  touches?: number;
+  partialHeat?: boolean;
+  transition?: { from: number; start: number; exiting?: boolean };
   /** Cluster metadata when a huge flat folder is grouped */
   clusterCount?: number;
   clusterTotalLines?: number;
@@ -176,14 +180,16 @@ export function buildVisibleAtlasGraph(params: {
   expandedKeys: Set<string>;
   expandedClusterKeys: Set<string>;
   metric: AtlasSizeMetric;
+  heat?: Map<string, HeatReport>;
+  scale?: { repoMax: number; fileMax: number };
 }): AtlasVisibleGraph {
   const { repos, visibleRepoKeys, expandedKeys, expandedClusterKeys, metric } = params;
 
   const activeRepos = repos.filter((r) => visibleRepoKeys.has(r.fullName.toLowerCase()));
 
   // Compute global maxima across all visible repos so sphere sizes stay strictly proportional
-  let globalMaxRepoValue = 1;
-  let globalMaxFileValue = 1;
+  let globalMaxRepoValue = params.scale?.repoMax ?? 1;
+  let globalMaxFileValue = params.scale?.fileMax ?? 1;
 
   for (const repo of activeRepos) {
     const root = repo.dirs.get('');
@@ -206,6 +212,12 @@ export function buildVisibleAtlasGraph(params: {
   const nodeByKey = new Map<string, AtlasGraphNode>();
 
   const pushNode = (node: AtlasGraphNode) => {
+    const report = params.heat?.get(node.repoFullName);
+    if (report && node.kind !== 'cluster') {
+      node.touches = report.counts.get(node.path) ?? 0;
+      node.partialHeat = report.incomplete || report.more;
+      node.color = node.glowColor = heatColor(node.touches, node.partialHeat);
+    }
     nodes.push(node);
     nodeByKey.set(node.key, node);
   };
@@ -350,6 +362,9 @@ export function buildVisibleAtlasGraph(params: {
     addDirRecursive(root, null);
   }
 
+  if (params.heat) {
+    for (const edge of edges) edge.color = nodeByKey.get(edge.targetKey)!.color;
+  }
   return {
     nodes,
     edges,
@@ -660,4 +675,27 @@ export function stepAtlasPhysics(
     b.y += b.vy;
     if (is3D) b.z += b.vz;
   }
+}
+
+export const FRAME_FADE_MS = 420;
+
+// Only the rendering radius changes between snapshots. The metrics, picking
+// index, edges and inspector always refer to the current commit.
+export function transitionGraph(before: AtlasVisibleGraph, after: AtlasVisibleGraph, start: number): AtlasVisibleGraph {
+  const nodes = after.nodes.map((node) => ({
+    ...node, transition: { from: before.nodeByKey.get(node.key)?.radius ?? 0, start, exiting: false },
+  }));
+  for (const node of before.nodes) {
+    if (!after.nodeByKey.has(node.key)) {
+      nodes.push({ ...node, radius: 0, transition: { from: node.radius, start, exiting: true } });
+    }
+  }
+  return { ...after, nodes };
+}
+
+export function displayRadius(node: AtlasGraphNode, ts: number) {
+  if (!node.transition) return node.radius;
+  const { start, from } = node.transition;
+  const t = Math.min(1, Math.max(0, (ts - start) / FRAME_FADE_MS));
+  return from + (node.radius - from) * t * t * (3 - 2 * t);
 }

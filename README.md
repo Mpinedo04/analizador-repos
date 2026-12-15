@@ -25,7 +25,13 @@ Aplicación 100% cliente construida con **React + TypeScript + Vite + Tailwind C
 - **Tabla comparativa ordenable** con salto directo a la radiografía individual.
 - **Listas de seguimiento** guardadas en `localStorage`.
 
-### 3. Gestión de límites de GitHub API
+### 3. Tamaño repos en 2D y 3D
+- **Tamaño** compara hasta doce repos por líneas, líneas sin vacías o bytes.
+- **Calor · 30 d** colorea las rutas por commits recientes y ordena los archivos según su tamaño y actividad. Puedes ampliar una muestra parcial.
+- **Evolución** reproduce una selección de versiones reales de cada repo en una línea temporal común. La escala de bytes se mantiene fija y el anillo de cada carpeta muestra cómo varía su composición por lenguaje.
+- **Demo de Storytold** con cinco repos y una evolución simulada, disponible sin conexión.
+
+### 4. Gestión de límites de GitHub API
 - **GitHub Token opcional (solo lectura):** modal discreto en la cabecera (guardado únicamente en `localStorage`) con enlace directo a **Classic Token sin scopes** para pasar de `60 req/h` a `5.000 req/h` y activar GraphQL (100% cobertura histórica).
 - **Caché local de 15 minutos** por repositorio y por rango temporal, cola con *throttling* para `/search/issues` y fallback automático vía Core API ante `HTTP 422`.
 - **Fallback a datos demo** ante errores `403/429` o para explorar sin consumir cuota.

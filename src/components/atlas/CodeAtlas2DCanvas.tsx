@@ -5,6 +5,7 @@ import { formatBytes } from '../../utils/codeAtlas';
 import type { AtlasGraphNode, AtlasVisibleGraph, PhysicsBody } from '../../utils/codeAtlasPhysics';
 import {
   countPinnedBodies,
+  displayRadius,
   stepAtlasPhysics,
   syncPhysicsBodies,
   translateSubtree,
@@ -56,6 +57,9 @@ function nodeMatchesFilters(
 }
 
 function shortNodeMetric(node: AtlasGraphNode, metric: AtlasSizeMetric): string {
+  if (node.touches !== undefined) {
+    return node.touches === 0 && node.partialHeat ? 'Sin datos' : `${node.touches}${node.partialHeat ? '+' : ''} ${node.touches === 1 && !node.partialHeat ? 'commit' : 'commits'}`;
+  }
   if (metric === 'bytes') {
     const b = node.dirAgg?.size ?? node.fileEntry?.size ?? 0;
     return formatBytes(b);
@@ -154,7 +158,7 @@ export function CodeAtlas2DCanvas({
     graphRef.current = graph;
     syncPhysicsBodies(graph, bodiesRef.current, false);
     // Warm up a few frames synchronously so newly opened children settle swiftly without explosive jump
-    for (let i = 0; i < 6; i += 1) {
+    for (let i = 0; i < (graph.nodes[0]?.transition ? 0 : 6); i += 1) {
       stepAtlasPhysics(graph, bodiesRef.current, { is3D: false, dt: 0.9 });
     }
     if (hoveredKeyRef.current && !graph.nodeByKey.has(hoveredKeyRef.current)) {
@@ -187,7 +191,7 @@ export function CodeAtlas2DCanvas({
     for (const node of nodes) {
       const b = bodies.get(node.key);
       if (!b) continue;
-      const pad = node.radius + 36;
+      const pad = node.radius + 38;
       minX = Math.min(minX, b.x - pad);
       maxX = Math.max(maxX, b.x + pad);
       minY = Math.min(minY, b.y - pad);
@@ -198,7 +202,7 @@ export function CodeAtlas2DCanvas({
     const rect = container.getBoundingClientRect();
     const spanX = Math.max(180, maxX - minX);
     const spanY = Math.max(180, maxY - minY);
-    const nextZoom = Math.min(1.65, Math.max(0.22, Math.min((rect.width - 70) / spanX, (rect.height - 70) / spanY)));
+    const nextZoom = Math.min(1.65, Math.max(0.22, Math.min((rect.width - 70) / spanX, (rect.height - (rect.width < 600 ? 94 : 144)) / spanY)));
 
     cameraRef.current.targetX = (minX + maxX) / 2;
     cameraRef.current.targetY = (minY + maxY) / 2;
@@ -211,17 +215,13 @@ export function CodeAtlas2DCanvas({
     }
   }, [fitSignal, fitView]);
 
-  // Auto-fit once on initial repo load
-  const initialCountRef = useRef(0);
+  // A metric or color change should not cancel the initial fit.
+  const hasNodes = graph.nodes.length > 0;
   useEffect(() => {
-    const repoCount = graph.nodes.filter((n) => n.kind === 'repo').length;
-    if (repoCount > 0 && initialCountRef.current === 0) {
-      const timer = setTimeout(fitView, 120);
-      initialCountRef.current = repoCount;
-      return () => clearTimeout(timer);
-    }
-    initialCountRef.current = repoCount;
-  }, [graph.nodes, fitView]);
+    if (!hasNodes) return;
+    const timer = setTimeout(fitView, 150);
+    return () => clearTimeout(timer);
+  }, [hasNodes, fitView]);
 
   // Smooth fly-to when Inspector or Search requests focusing a node
   useEffect(() => {
@@ -248,6 +248,7 @@ export function CodeAtlas2DCanvas({
     const bodies = bodiesRef.current;
     for (let i = nodes.length - 1; i >= 0; i -= 1) {
       const node = nodes[i];
+      if (node.transition?.exiting) continue;
       const b = bodies.get(node.key);
       if (!b) continue;
       if (node.kind === 'file' || node.kind === 'cluster') {
@@ -442,15 +443,16 @@ export function CodeAtlas2DCanvas({
         const alpha = hasFilter && !matches && !isHovered && !isSelected ? 0.16 : 1;
 
         ctx.save();
-        ctx.globalAlpha = alpha;
+        const radius = displayRadius(node, ts);
+        ctx.globalAlpha = alpha * (node.transition?.exiting ? radius / node.transition.from : 1);
 
         if (node.kind === 'file' || node.kind === 'cluster') {
           // ---- FILE: Rounded Square colored by programming language ----
-          const half = node.radius * (isHovered ? 1.18 : isSelected ? 1.1 : 1);
+          const half = radius * (isHovered ? 1.18 : isSelected ? 1.1 : 1);
           const size = half * 2;
           const corner = Math.max(2.5, Math.min(6, half * 0.32));
 
-          if (isHovered || isSelected) {
+          if (isHovered || isSelected || (node.touches ?? 0) >= 3) {
             ctx.shadowColor = node.color;
             ctx.shadowBlur = isHovered ? 18 : 12;
           }
@@ -487,11 +489,11 @@ export function CodeAtlas2DCanvas({
           }
         } else {
           // ---- REPO / FOLDER: Floating Glossy Sphere colored by Depth Level + Segmented Language Ring ----
-          const r = node.radius * (isHovered ? 1.07 : isSelected ? 1.04 : 1);
+          const r = radius * (isHovered ? 1.07 : isSelected ? 1.04 : 1);
 
           // Soft ambient outer aura
           const aura = ctx.createRadialGradient(pos.x, pos.y, r * 0.6, pos.x, pos.y, r * 1.75);
-          aura.addColorStop(0, `${node.glowColor}${isHovered || isSelected ? '55' : '2c'}`);
+          aura.addColorStop(0, `${node.glowColor}${(node.touches ?? 0) >= 3 ? '88' : isHovered || isSelected ? '55' : '2c'}`);
           aura.addColorStop(1, `${node.glowColor}00`);
           ctx.fillStyle = aura;
           ctx.beginPath();
@@ -594,6 +596,7 @@ export function CodeAtlas2DCanvas({
 
       const labelCandidates: Label2DCandidate[] = [];
       for (const node of currentGraph.nodes) {
+        if (node.transition?.exiting) continue;
         const b = bodies.get(node.key);
         if (!b) continue;
         const pos = visualPos(b);
@@ -655,12 +658,13 @@ export function CodeAtlas2DCanvas({
         const isRepo = c.node.kind === 'repo';
         const isShape = c.node.kind === 'file' || c.node.kind === 'cluster';
         const fontSize = isRepo ? 12 : isShape ? 10 : 10.5;
-        const text = c.secondary ? `${c.primary} · ${c.secondary}` : c.primary;
+        const text = c.secondary && (width >= 520 || c.isHovered) ? `${c.primary} · ${c.secondary}` : c.primary;
 
         ctx.font = `${isRepo || c.isHovered ? 700 : 500} ${fontSize}px "JetBrains Mono", monospace`;
         const measuredW = ctx.measureText(text).width;
         const pillW = measuredW + 12;
         const pillH = fontSize + 7;
+        c.sx = Math.max(pillW / 2 + 4, Math.min(width - pillW / 2 - 4, c.sx));
 
         const padX = 5;
         const padY = 4;
@@ -830,7 +834,7 @@ export function CodeAtlas2DCanvas({
       />
 
       {/* Top-left subtle interaction hint */}
-      <div className="pointer-events-none absolute left-3 top-3 z-10 rounded-lg border border-zinc-800/80 bg-zinc-950/75 px-2.5 py-1 text-[10px] text-zinc-400 backdrop-blur-sm">
+      <div className="rp-atlas-hint pointer-events-none absolute left-3 top-3 z-10 rounded-lg border border-zinc-800/80 bg-zinc-950/75 px-2.5 py-1 text-[10px] text-zinc-400 backdrop-blur-sm">
         2D · Clic en bola: desplegar · Arrastrar bola: mover y fijar · Arrastrar fondo: desplazar · Rueda: zoom
       </div>
 

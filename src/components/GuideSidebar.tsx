@@ -90,16 +90,19 @@ const guides: Record<AppMode, ModeGuide> = {
     demo: 'Probar Demo AutoCraft',
   },
   atlas: {
-    summary: 'Disecciona el tamaño real, carpetas y lenguajes de uno o varios repos en 2D y 3D.',
+    summary: 'Explora el tamaño, la actividad y la evolución de tus repos en 2D y 3D.',
     steps: [
       <>Añade repos individuales con <code>usuario/repo</code>, abre el selector de <strong>Usuario / Org</strong> para marcar varios a la vez o importa una lista.</>,
       <>Pulsa cualquier <strong>bola</strong> (repositorio o carpeta) para desplegar sus subcarpetas y archivos. El tamaño es proporcional entre todos los repos cargados.</>,
-      <>Alterna entre <strong>2D</strong> y <strong>3D</strong>, cambia la escala (<strong>Líneas</strong>, <strong>Sin vacías</strong> o <strong>Bytes</strong>) y pulsa un lenguaje para resaltarlo.</>,
+      <>Elige <strong>Calor · 30 d</strong> para ver dónde se trabaja o <strong>Evolución</strong> para reproducir los cambios. Vuelve a <strong>Tamaño</strong> para comparar líneas.</>,
     ],
     details: [
+      ['¿Dónde se concentra la actividad?', <>En <strong>Calor</strong>, cada commit cuenta una vez por ruta. Azul indica cero, naranja de uno a cinco y rojo seis o más. El gris indica que faltan datos. Pulsa un archivo del <strong>Inspector</strong> para localizarlo. La lista ordena por bytes × commits.</>],
+      ['¿Cómo funciona la reproducción?', <>En <strong>Evolución</strong>, pulsa ▶ o arrastra por las barras. Su altura indica el tamaño total. Cada repo aparece desde su primer commit y muestra su última versión muestreada hasta esa fecha. Los anillos reflejan los lenguajes por bytes.</>],
+      ['¿Cuánta cuota usa el historial?', <>Las dos vistas consultan GitHub solo al abrirlas y reutilizan datos durante 15 minutos. Calor empieza con hasta 30 commits por repo. Si hay más, puedes ampliar la muestra. Evolución toma hasta 10 versiones por repo. Con poca cuota se reducen las consultas.</>],
       ['¿Qué significan las formas y los colores?', <>Las <strong>bolas</strong> son repositorios y carpetas coloreados por nivel de profundidad (Nivel 0 índigo, Nivel 1 cian, Nivel 2 esmeralda, Nivel 3 ámbar…). Su anillo exterior muestra el reparto de lenguajes. Los <strong>cuadrados</strong> (en 2D) o <strong>cubos</strong> (en 3D) son archivos coloreados según su lenguaje de programación.</>],
       ['¿Cómo cuenta las líneas de código exactas?', <>Descarga el árbol recursivo del repo y lee los archivos de texto (hasta 1 MB, excluyendo binarios y enlaces simbólicos) contando líneas totales y sin vacías, exactamente como un análisis real archivo a archivo. Mientras cuenta, indica el progreso real y nunca inventa cifras.</>],
-      ['¿Por qué es tan rápido y casi no gasta cuota?', <>En repos públicos lee el texto exacto fijado al commit vía <code>raw.githubusercontent.com</code> sin consumir cuota de tu token API. En repos privados usa lotes GraphQL serializados (~40 archivos por consulta). Además cada archivo se guarda por su hash <code>SHA</code> inmutable en este navegador, y puedes limpiarlo con <strong>Caché</strong>.</>],
+      ['¿Cómo ahorra cuota el recuento de líneas?', <>En repos públicos lee el texto exacto fijado al commit vía <code>raw.githubusercontent.com</code> sin consumir cuota de tu token API. En repos privados usa lotes GraphQL serializados (~40 archivos por consulta). Además cada archivo se guarda por su hash <code>SHA</code> inmutable en este navegador, y puedes limpiarlo con <strong>Caché</strong>.</>],
     ],
     demo: 'Probar demo (5 repos storytold)',
   },

@@ -8,6 +8,7 @@ Pulsa **Guía** en la cabecera. Elige una sección para ver tres pasos y desplie
 | Ver dónde trabaja un equipo | **Usuario / Org** | Pulsa **Cargar repos** y analiza al menos dos. |
 | Comparar proyectos | **Comparador** | Añade repos o escanea una cuenta. |
 | Seguir a un bot | **Monitor Bot** | Escribe el bot, elige fechas y pulsa **Monitorizar**. |
+| Ver qué archivos crecen o cambian | **Tamaño repos** | Añade un repo y elige **Calor** o **Evolución**. |
 
 **¿Han bajado los PRs de golpe?** Abre **Radiografía → Evolución → Eventos de PRs**. Elige el día y compara entradas, merges y cierres sin merge.
 
@@ -54,6 +55,17 @@ Ordena la tabla por **Evolución**. Un guion indica que falta una comparación. 
 3. Consulta **Registro de trabajo** para ver acciones concretas, **Actividad en el tiempo** para ver cuándo ocurrieron y **Mapa animado de ruta** para seguir los saltos entre repos.
 
 Con token, **Saneamiento del Backlog → Backlog acumulado** muestra la cola de todo el equipo. Selecciona **PRs reales** o **Issues**, ajusta los **Hitos** y revisa los títulos de lote excluidos. El filtro de repos se comparte entre las vistas.
+
+</details>
+
+<details>
+<summary><strong>Tamaño repos · Actividad y evolución en 2D y 3D</strong></summary>
+
+1. Abre hasta doce repos o prueba la demo de cinco. Pulsa una esfera para desplegar su contenido y elige una métrica de tamaño.
+2. En **Calor · 30 d**, cada commit suma una vez por archivo y carpeta. El azul señala cero cambios, el naranja de uno a cinco y el rojo seis o más. En el Inspector, pulsa un archivo para localizarlo. Se ordenan por bytes × commits.
+3. En **Evolución**, pulsa ▶ o arrastra por las barras. La altura indica el tamaño conjunto y los anillos muestran la distribución de lenguajes por bytes. Los repos aparecen desde su primer commit. Cada uno conserva la última versión de la muestra hasta que llega la siguiente.
+
+Las dos vistas consultan GitHub al abrirlas y reutilizan datos durante 15 minutos. Calor comienza con hasta 30 commits recientes por repo. **Ver más** amplía la muestra. Si GitHub omite archivos o falta revisar commits, el gris indica actividad desconocida. Evolución usa hasta diez versiones por repo de la rama analizada. Los cambios entre versiones pueden quedar fuera de la muestra.
 
 </details>
 

@@ -37,7 +37,7 @@ const examples = {
   },
   atlas: {
     title: '¿De qué está hecho cada proyecto?',
-    text: 'Compara el tamaño real en líneas de código de los cinco repos de Storytold, despliega sus carpetas y explora sus lenguajes en 2D y 3D.',
+    text: 'Compara cinco repos de Storytold en 2D y 3D. Localiza los archivos más activos o reproduce la evolución de los proyectos.',
     link: 'Explorar mapa de ejemplo',
     label: '5 repos · storytold',
   },

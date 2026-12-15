@@ -676,6 +676,8 @@ export interface AtlasDirAgg {
 }
 
 export interface AtlasRepoModel {
+  /** Historical tree, sized in bytes only. */
+  snapshotAt?: number;
   fullName: string;
   owner: string;
   name: string;

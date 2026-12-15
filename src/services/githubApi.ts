@@ -235,7 +235,8 @@ function delay(ms: number, signal?: AbortSignal): Promise<void> {
 async function githubFetch<T>(
   path: string,
   bucket: 'core' | 'search',
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  onHeaders?: (headers: Headers) => void
 ): Promise<T> {
   let response: Response;
   try {
@@ -331,6 +332,7 @@ async function githubFetch<T>(
     );
   }
 
+  onHeaders?.(response.headers);
   return (await response.json()) as T;
 }
 
@@ -5792,4 +5794,23 @@ export async function fetchBlobsBatchGraphQL(
     }
   });
   return out;
+}
+
+// Keep authentication, rate-limit accounting and GitHub errors in the same client.
+// Only page numbers are read from Link. Requests always stay on the configured API.
+export async function fetchAtlasPage<T>(
+  repo: { owner: string; name: string },
+  resource: string,
+  signal: AbortSignal
+) {
+  let last = 1;
+  let next = false;
+  const path = `/repos/${encodeURIComponent(repo.owner)}/${encodeURIComponent(repo.name)}/${resource}`;
+  const data = await githubFetch<T>(path, 'core', signal, (headers) => {
+    const link = headers.get('link') ?? '';
+    next = link.includes('rel="next"');
+    const url = link.match(/<([^>]+)>;\s*rel="last"/)?.[1];
+    if (url) last = Number(new URL(url).searchParams.get('page')) || 1;
+  });
+  return { data, next, last };
 }

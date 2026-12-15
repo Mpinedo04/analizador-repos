@@ -27,6 +27,12 @@ export function AtlasHoverHud({
 
   const repo = reposByFullName.get(node.repoFullName.toLowerCase());
   const rootAgg = repo?.dirs.get('');
+  const activity = node.touches !== undefined && (
+    <div className="flex items-center justify-between gap-2 text-orange-200">
+      <span>{node.partialHeat ? 'En la muestra' : 'Últimos 30 días'}</span>
+      <strong>{node.touches} commits</strong>
+    </div>
+  );
 
   if (node.kind === 'cluster') {
     return (
@@ -94,6 +100,8 @@ export function AtlasHoverHud({
         </div>
 
         <div className="mt-2 space-y-1 text-[11px]">
+          {activity}
+          {repo?.snapshotAt == null && <>
           <div className="flex justify-between gap-3">
             <span className="text-zinc-400">Líneas exactas</span>
             <span className="font-mono font-semibold tabular-nums text-zinc-100">
@@ -108,6 +116,7 @@ export function AtlasHoverHud({
               </span>
             </div>
           )}
+          </>}
           <div className="flex justify-between gap-3">
             <span className="text-zinc-400">Tamaño</span>
             <span className="font-mono tabular-nums text-zinc-300">{formatBytes(f.size)}</span>
@@ -170,6 +179,8 @@ export function AtlasHoverHud({
       </div>
 
       <div className="mt-2 space-y-1 text-[11px]">
+        {activity}
+        {repo?.snapshotAt == null && <>
         <div className="flex justify-between gap-3">
           <span className="text-zinc-400">Líneas exactas</span>
           <span className="font-mono font-semibold tabular-nums text-zinc-100">
@@ -183,6 +194,7 @@ export function AtlasHoverHud({
             {agg.pending > 0 ? '+' : ''}
           </span>
         </div>
+        </>}
         <div className="flex justify-between gap-3">
           <span className="text-zinc-400">Tamaño · Archivos</span>
           <span className="font-mono tabular-nums text-zinc-300">

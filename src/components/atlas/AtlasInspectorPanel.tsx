@@ -171,11 +171,13 @@ export function AtlasInspectorPanel({
     return [''];
   }, [activeRepo, activeFile, activeDirAgg]);
 
+  const historical = activeRepo?.snapshotAt != null;
   const githubUrl = activeRepo
     ? activeFile
       ? `https://github.com/${activeRepo.fullName}/blob/${encodeURIComponent(activeRepo.ref)}/${activeFile.path}`
       : activeDirAgg?.path
         ? `https://github.com/${activeRepo.fullName}/tree/${encodeURIComponent(activeRepo.ref)}/${activeDirAgg.path}`
+        : historical ? `https://github.com/${activeRepo.fullName}/tree/${activeRepo.ref}`
         : `https://github.com/${activeRepo.fullName}`
     : null;
 
@@ -197,7 +199,7 @@ export function AtlasInspectorPanel({
                     ? `${formatExactInt(portfolioMerged.totalNonBlank)} sin vacías`
                     : `${formatExactInt(portfolioMerged.totalLines)} líneas`}
               </strong>
-              {portfolioMerged.totalPending > 0 ? '+' : ''}
+              {metric !== 'bytes' && portfolioMerged.totalPending > 0 ? '+' : ''}
             </span>
           </div>
 
@@ -237,7 +239,9 @@ export function AtlasInspectorPanel({
                     <span>
                       {formatExactInt(root?.files ?? 0)} archivos · {formatBytes(root?.size ?? 0)}
                     </span>
-                    {pending === 0 ? (
+                    {repo.snapshotAt != null ? (
+                      <span className="text-indigo-300">{new Date(repo.snapshotAt).toLocaleDateString('es-ES', { timeZone: 'UTC' })}</span>
+                    ) : pending === 0 ? (
                       <span className="text-emerald-400">✓ 100% exacto</span>
                     ) : (
                       <span className="text-amber-300">contando… faltan {pending}</span>
@@ -323,7 +327,7 @@ export function AtlasInspectorPanel({
                   )
                 )}
 
-                {!activeFile && activeDirAgg && (
+                {!historical && !activeFile && activeDirAgg && (
                   activeDirAgg.pending === 0 ? (
                     <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[10px] text-emerald-300">
                       <CheckCircle2 className="h-3 w-3" />
@@ -362,7 +366,7 @@ export function AtlasInspectorPanel({
                   {selectedNode?.expanded ? 'Colapsar' : 'Desplegar'}
                 </button>
               )}
-              {!activeFile && activeDirAgg && activeDirAgg.pending > 0 && !activeRepo.isDemo && (
+              {!activeFile && activeDirAgg && activeDirAgg.pending > 0 && !activeRepo.isDemo && !historical && (
                 <button
                   type="button"
                   onClick={() => onCountFolderNow(activeRepo.fullName, activeDirAgg.path)}
@@ -395,7 +399,20 @@ export function AtlasInspectorPanel({
           </div>
 
           {/* Exact Metrics Grid */}
-          {activeFile ? (
+          {selectedNode?.touches !== undefined && (
+            <p className="mt-3 text-xs text-orange-200">
+              {selectedNode.touches} commits {selectedNode.partialHeat ? 'en la muestra' : 'en 30 días'}
+            </p>
+          )}
+          {historical ? (
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-1 font-mono text-[11px] text-indigo-200">
+              <span>{formatBytes(activeFile?.size ?? activeDirAgg?.size ?? 0)}
+                {!activeFile && ` · ${activeDirAgg?.files} ${activeDirAgg?.files === 1 ? 'archivo' : 'archivos'}`}</span>
+              <span title="Última versión de la muestra hasta esta fecha">
+                {new Date(activeRepo.snapshotAt!).toLocaleDateString('es-ES', { timeZone: 'UTC' })} · {activeRepo.ref.slice(0, 7)}
+              </span>
+            </div>
+          ) : activeFile ? (
             <div className="mt-3 grid grid-cols-2 gap-2 font-mono text-xs sm:grid-cols-4">
               <div className="rounded-xl border border-zinc-800/80 bg-zinc-950/70 p-2.5">
                 <div className="text-[10px] text-zinc-500">Líneas totales</div>
@@ -500,7 +517,7 @@ export function AtlasInspectorPanel({
                       onClick={() =>
                         onSelectLanguageFilter(isActive ? null : lang.language)
                       }
-                      title={`${lang.language}: ${lang.percentage.toFixed(1)}% · ${formatExactInt(lang.lines)} líneas · ${lang.files} archivos · Clic para resaltar en el mapa`}
+                      title={`${lang.language}: ${lang.percentage.toFixed(1)}% · ${historical ? formatBytes(lang.bytes) : formatExactInt(lang.lines) + ' líneas'} · ${lang.files} archivos · Clic para resaltar en el mapa`}
                       style={{
                         width: `${Math.max(lang.percentage, 1.2)}%`,
                         backgroundColor: lang.color,

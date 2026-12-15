@@ -65,6 +65,8 @@ import { formatCompactNumber, parseOrgInput, parseRepoInput } from '../../utils/
 import { DemoSpotlight } from '../DemoSpotlight';
 import { QueryPanel } from '../QueryPanel';
 import { RateLimitBanner } from '../RateLimitBanner';
+import { AtlasHistoryBar, HeatRanking } from './AtlasHistoryBar';
+import { useAtlasHistory, useFrameTransition } from './useAtlasHistory';
 import { AtlasInspectorPanel } from './AtlasInspectorPanel';
 import { CodeAtlas2DCanvas } from './CodeAtlas2DCanvas';
 
@@ -99,7 +101,7 @@ export function CodeAtlasView({
 
   // Visualization options
   const [dimension, setDimension] = useState<AtlasViewDimension>('2d');
-  const [metric, setMetric] = useState<AtlasSizeMetric>('lines');
+  const [baseMetric, setMetric] = useState<AtlasSizeMetric>('lines');
   const [showLabels, setShowLabels] = useState(true);
   const [autoRotate3D, setAutoRotate3D] = useState(true);
   const [languageFilter, setLanguageFilter] = useState<string | null>(null);
@@ -115,7 +117,7 @@ export function CodeAtlasView({
   const [inspectorOpen, setInspectorOpen] = useState(() =>
     typeof window !== 'undefined' ? window.innerWidth >= 1024 : true
   );
-  const [legendOpen, setLegendOpen] = useState(true);
+  const [legendOpen, setLegendOpen] = useState(() => window.innerWidth >= 768);
   const [addPanelOpen, setAddPanelOpen] = useState(false);
 
   const toggleFullscreen = useCallback(() => {
@@ -194,6 +196,9 @@ export function CodeAtlasView({
 
   useEffect(() => {
     const loader = loaderRef.current;
+    // StrictMode runs cleanup before mounting effects again. Renew the
+    // aborted controller so the first real repo can still count lines.
+    loader?.clearAll();
     return () => {
       loader?.dispose();
     };
@@ -216,37 +221,44 @@ export function CodeAtlasView({
 
   const loaderStatus = loaderRef.current.getStatus();
 
-  const reposByFullName = useMemo(
-    () => new Map(repos.map((r) => [r.fullName.toLowerCase(), r])),
-    [repos]
-  );
-
-  const visibleRepos = useMemo(
+  const selectedRepos = useMemo(
     () => repos.filter((r) => visibleRepoKeys.has(r.fullName.toLowerCase())),
     [repos, visibleRepoKeys]
   );
-
-  // Build unified visible graph across ALL visible repos
-  const graph = useMemo(
-    () =>
-      buildVisibleAtlasGraph({
-        repos,
-        visibleRepoKeys,
-        expandedKeys,
-        expandedClusterKeys,
-        metric,
-      }),
-    // Revision numbers inside each repo trigger graph rebuild when exact line counts stream in
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [
-      repos,
-      repos.map((r) => r.revision).join(','),
-      visibleRepoKeys,
-      expandedKeys,
-      expandedClusterKeys,
-      metric,
-    ]
+  const history = useAtlasHistory(selectedRepos, hasToken);
+  const historical = history.date != null;
+  const metric = historical ? 'bytes' : baseMetric;
+  const visibleRepos = history.visible;
+  const revisions = historical ? '' : visibleRepos.map((r) => r.revision).join(',');
+  const reposByFullName = useMemo(
+    () => new Map(visibleRepos.map((r) => [r.fullName.toLowerCase(), r])),
+    [visibleRepos]
   );
+  const graph = useMemo(() => buildVisibleAtlasGraph({
+    repos: visibleRepos, visibleRepoKeys, expandedKeys, expandedClusterKeys, metric,
+    heat: history.heat, scale: historical ? history.timeline : undefined,
+  }), [visibleRepos, revisions, visibleRepoKeys, expandedKeys, expandedClusterKeys,
+    metric, history.heat, historical, history.timeline]);
+  const drawing = useFrameTransition(graph, history.date);
+  useEffect(() => {
+    setFocusRequest(null);
+    setFitSignal((n) => n + 1);
+  }, [historical]);
+
+  // Show the first level of a manageable tree on first entering playback.
+  useEffect(() => {
+    if (!historical) return;
+    const first = visibleRepos[0];
+    const root = first?.dirs.get('');
+    if (root && root.childFiles.length + root.childDirs.length <= 20) {
+      setExpandedKeys((prev) => new Set(prev).add(makeNodeKey(first.fullName, 'dir', '')));
+    }
+  }, [historical]);
+  useEffect(() => {
+    if (!historical) return;
+    const timer = setTimeout(() => setFitSignal((n) => n + 1), 460);
+    return () => clearTimeout(timer);
+  }, [historical, visibleRepos.length, history.position === history.last]);
 
   const selectedNode = selectedKey ? graph.nodeByKey.get(selectedKey) ?? null : null;
 
@@ -477,7 +489,7 @@ export function CodeAtlasView({
           next.add(key);
           // Prioritize exact line counting of the newly expanded folder (exact userscript behavior!)
           const repoModel = reposByFullName.get(repoFullName.toLowerCase());
-          if (repoModel && !repoModel.isDemo) {
+          if (repoModel && !repoModel.isDemo && repoModel.snapshotAt == null) {
             loaderRef.current?.enqueue(repoModel, dirPath, true);
           }
         }
@@ -542,7 +554,7 @@ export function CodeAtlasView({
         if ((node.kind === 'repo' || node.kind === 'dir') && node.expandable && !node.expanded) {
           next.add(node.key);
           const model = reposByFullName.get(node.repoFullName.toLowerCase());
-          if (model && !model.isDemo) {
+          if (model && !model.isDemo && model.snapshotAt == null) {
             loaderRef.current?.enqueue(model, node.path, true);
           }
         }
@@ -562,7 +574,7 @@ export function CodeAtlasView({
     setVisibleRepoKeys((prev) => {
       const next = new Set(prev);
       if (next.has(key)) {
-        if (next.size > 1) next.delete(key);
+        if (selectedRepos.length > 1) next.delete(key);
       } else {
         next.add(key);
       }
@@ -584,6 +596,10 @@ export function CodeAtlasView({
     setVisibleRepoKeys((prev) => {
       const next = new Set(prev);
       next.delete(key);
+      if (!repos.some((r) => next.has(r.fullName.toLowerCase()))) {
+        const first = repos.find((r) => r.fullName.toLowerCase() !== key);
+        if (first) next.add(first.fullName.toLowerCase());
+      }
       return next;
     });
     setExpandedKeys((prev) => {
@@ -631,7 +647,7 @@ export function CodeAtlasView({
   const hasRepos = repos.length > 0;
   const portfolioMerged = useMemo(
     () => mergeRepoLanguages(visibleRepos, metric),
-    [visibleRepos, metric]
+    [visibleRepos, metric, revisions]
   );
 
   const sphereCount = useMemo(
@@ -1017,14 +1033,14 @@ export function CodeAtlasView({
       className={
         isFullscreen
           ? 'fixed inset-0 z-50 flex h-screen w-screen flex-col overflow-hidden bg-[#08080d]'
-          : 'flex h-[calc(100dvh-100px)] min-h-[620px] w-full flex-col overflow-hidden rounded-2xl border border-zinc-800/90 bg-[#0b0b10] shadow-2xl'
+          : 'flex h-[calc(100dvh-100px)] max-sm:h-[calc(100dvh-148px)] min-h-[620px] w-full flex-col overflow-hidden rounded-2xl border border-zinc-800/90 bg-[#0b0b10] shadow-2xl'
       }
     >
       {/* Unified Compact Top Studio Header (1 cohesive bar instead of scattered boxes) */}
-      <div className="shrink-0 border-b border-zinc-800/80 bg-[#101016]">
+      <div className="max-h-[55%] shrink-0 overflow-y-auto border-b border-zinc-800/80 bg-[#101016]">
         {/* Row 1: Loaded Repo Chips + Exact Counting Status + Add/Clear */}
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-800/60 px-3 py-1.5">
-          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
+          <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto sm:basis-72 sm:flex-wrap">
             {repos.every((r) => r.isDemo) && (
               <span className="inline-flex items-center gap-1 rounded-full border border-indigo-500/30 bg-indigo-500/10 px-2 py-0.5 text-[10px] font-medium text-indigo-300">
                 <Sparkles className="h-3 w-3" />
@@ -1035,12 +1051,12 @@ export function CodeAtlasView({
             {repos.map((repo) => {
               const key = repo.fullName.toLowerCase();
               const isVisible = visibleRepoKeys.has(key);
-              const root = repo.dirs.get('');
+              const root = (historical ? reposByFullName.get(key) : repo)?.dirs.get('');
               const isExact = (root?.pending ?? 0) === 0;
               return (
                 <div
                   key={repo.fullName}
-                  className={`inline-flex items-center rounded-lg border text-[11px] transition-colors ${
+                  className={`inline-flex shrink-0 items-center rounded-lg border text-[11px] transition-colors ${
                     isVisible
                       ? 'border-zinc-700/90 bg-zinc-950/90 text-zinc-100'
                       : 'border-zinc-800/70 bg-zinc-950/40 text-zinc-500 opacity-55'
@@ -1074,7 +1090,9 @@ export function CodeAtlasView({
                           : `${formatExactInt(metric === 'nonBlank' ? root.nonBlank : root.lines)}${root.pending > 0 ? '+' : ''}`}
                       </span>
                     )}
-                    {isExact ? (
+                    {historical ? (
+                      !root && isVisible && <span className="text-[10px] text-zinc-500">Sin versión</span>
+                    ) : isExact ? (
                       <CheckCircle2
                         className="h-3 w-3 text-emerald-400"
                         aria-label="100% exacto"
@@ -1108,7 +1126,7 @@ export function CodeAtlasView({
               );
             })}
 
-            {visibleRepos.length < repos.length && (
+            {selectedRepos.length < repos.length && (
               <button
                 type="button"
                 onClick={() => {
@@ -1122,9 +1140,9 @@ export function CodeAtlasView({
             )}
           </div>
 
-          <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+          <div className="flex max-w-full shrink-0 flex-wrap items-center gap-1.5">
             {/* Compact live exact LOC progress & cache controls */}
-            {!repos.every((r) => r.isDemo) && (
+            {!historical && !repos.every((r) => r.isDemo) && (
               <div className="flex items-center gap-1.5 text-[11px]">
                 {globalProgress.pendingFiles === 0 ? (
                   <span className="hidden items-center gap-1 font-medium text-emerald-300 xl:inline-flex">
@@ -1144,13 +1162,13 @@ export function CodeAtlasView({
                   </span>
                 )}
 
-                {loaderStatus.transport === 'raw_cdn' ? (
+                {history.lens !== 'size' ? null : loaderStatus.transport === 'raw_cdn' ? (
                   <span
-                    title="Lectura exacta vía raw.githubusercontent.com fijada al commit del árbol (0 cuota API)"
+                    title="Lectura exacta vía raw.githubusercontent.com fijada al commit del árbol (Archivos sin cuota)"
                     className="hidden items-center gap-0.5 font-mono text-[10px] text-emerald-400/90 xl:inline-flex"
                   >
                     <Zap className="h-3 w-3" />
-                    0 cuota API
+                    Archivos sin cuota
                   </span>
                 ) : loaderStatus.transport === 'graphql' ? (
                   <span
@@ -1223,12 +1241,12 @@ export function CodeAtlasView({
               }`}
             >
               <Plus className="h-3.5 w-3.5" />
-              Añadir repos
+              <span className="sr-only sm:not-sr-only">Añadir repos</span>
             </button>
             <button
               type="button"
               onClick={clearAllRepos}
-              title="Vaciar espacio y volver al inicio"
+              aria-label="Vaciar espacio" title="Vaciar espacio y volver al inicio"
               className="inline-flex items-center gap-1 rounded-lg border border-zinc-800 px-2 py-1 text-[11px] text-zinc-400 transition-colors hover:border-rose-500/35 hover:text-rose-300"
             >
               <Trash2 className="h-3 w-3" />
@@ -1239,12 +1257,12 @@ export function CodeAtlasView({
 
         {/* Row 2: Main Interactive Controls + Real Fullscreen + Collapsible Inspector Toggle */}
         <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5">
-          <div className="flex flex-wrap items-center gap-1.5">
+          <div className="flex flex-wrap items-center gap-1.5 max-sm:w-full max-sm:flex-nowrap max-sm:overflow-x-auto max-sm:[&>*]:shrink-0">
             {/* 2D vs 3D WebGL Switcher */}
             <div className="inline-flex items-center rounded-lg border border-zinc-800 bg-zinc-950/90 p-0.5 text-[11px]">
               <button
                 type="button"
-                onClick={() => setDimension('2d')}
+                onClick={() => { setFocusRequest(null); setDimension('2d'); }}
                 aria-pressed={dimension === '2d'}
                 className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 font-semibold transition-colors ${
                   dimension === '2d'
@@ -1257,7 +1275,7 @@ export function CodeAtlasView({
               </button>
               <button
                 type="button"
-                onClick={() => setDimension('3d')}
+                onClick={() => { setFocusRequest(null); setDimension('3d'); }}
                 aria-pressed={dimension === '3d'}
                 className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 font-semibold transition-colors ${
                   dimension === '3d'
@@ -1281,7 +1299,9 @@ export function CodeAtlasView({
                   key={key}
                   type="button"
                   onClick={() => setMetric(key)}
-                  className={`rounded-md px-2 py-1 font-medium transition-colors ${
+                  disabled={historical && key !== 'bytes'}
+                  title={historical ? 'La evolución muestra el tamaño de cada versión en bytes' : undefined}
+                  className={`rounded-md px-2 py-1 font-medium transition-colors disabled:opacity-40 ${
                     metric === key
                       ? 'bg-zinc-800 text-zinc-100'
                       : 'text-zinc-400 hover:text-zinc-200'
@@ -1433,6 +1453,8 @@ export function CodeAtlasView({
           </div>
         </div>
 
+        <AtlasHistoryBar state={history} />
+
         {/* Inline notices (loading, rate-limit, truncated, cache cleared) */}
         {(loadingRepo || apiError || cacheNotice || loaderStatus.rateLimited || globalProgress.truncatedRepos.length > 0) && (
           <div className="space-y-1.5 border-t border-zinc-800/70 bg-[#0d0d14] px-3 py-2 text-[11px]">
@@ -1486,10 +1508,10 @@ export function CodeAtlasView({
       {/* Main Edge-to-Edge Split Stage: Full-Height 2D/3D Canvas + Collapsible Docked Inspector */}
       <div className="relative flex min-h-0 flex-1 overflow-hidden">
         {/* Interactive 2D/3D Canvas Pane (takes 100% height & remaining/full width) */}
-        <div className="relative h-full min-w-0 flex-1">
+        <div className="relative h-full min-w-0 flex-1 [container-type:inline-size]">
           {dimension === '2d' ? (
             <CodeAtlas2DCanvas
-              graph={graph}
+              graph={drawing}
               reposByFullName={reposByFullName}
               metric={metric}
               selectedKey={selectedKey}
@@ -1514,7 +1536,7 @@ export function CodeAtlasView({
               }
             >
               <CodeAtlas3DCanvas
-                graph={graph}
+                graph={drawing}
                 reposByFullName={reposByFullName}
                 metric={metric}
                 selectedKey={selectedKey}
@@ -1537,9 +1559,9 @@ export function CodeAtlasView({
           {/* Integrated Translucent Bottom Visual Legend HUD (zero loose boxes!) */}
           <div className="pointer-events-none absolute bottom-2.5 left-3 right-3 z-20 flex items-end justify-between gap-2">
             {legendOpen ? (
-              <div className="pointer-events-auto flex max-w-full flex-wrap items-center gap-x-3 gap-y-1.5 rounded-xl border border-zinc-800/90 bg-[#0c0c13]/88 px-3 py-1.5 text-[10px] shadow-xl backdrop-blur-md">
-                {/* Depth level spheres legend */}
-                <div className="flex flex-wrap items-center gap-1.5">
+              <div className="pointer-events-auto flex max-h-[105px] max-w-full flex-wrap overflow-y-auto items-center gap-x-3 gap-y-1.5 rounded-xl border border-zinc-800/90 bg-[#0c0c13]/88 px-3 py-1.5 text-[10px] shadow-xl backdrop-blur-md">
+                {!history.heat && (
+                <div className="hidden flex-wrap items-center gap-1.5 sm:flex">
                   <span className="font-semibold text-zinc-400">Bolas (niveles):</span>
                   {DEPTH_LEVEL_PALETTE.slice(0, 6).map((lvl) => (
                     <span
@@ -1556,6 +1578,7 @@ export function CodeAtlasView({
                   ))}
                 </div>
 
+                )}
                 {portfolioMerged.stats.length > 0 && (
                   <>
                     <span className="hidden h-3 w-px bg-zinc-800 sm:inline-block" />
@@ -1627,7 +1650,13 @@ export function CodeAtlasView({
                 className="pointer-events-auto inline-flex items-center gap-1.5 rounded-lg border border-zinc-800/90 bg-[#0c0c13]/85 px-2.5 py-1 text-[10px] font-medium text-zinc-300 shadow-lg backdrop-blur-md hover:border-indigo-500/40 hover:text-white"
               >
                 <Layers className="h-3 w-3 text-indigo-400" />
-                Leyenda · {graph.nodes.length} nodos
+                Leyenda
+                {historical && (
+                  <span className="flex h-1.5 w-24 overflow-hidden rounded-full">
+                    {portfolioMerged.stats.map((stat) =>
+                      <span key={stat.language} style={{ width: stat.percentage + '%', backgroundColor: stat.color }} />)}
+                  </span>
+                )}
               </button>
             )}
           </div>
@@ -1650,9 +1679,16 @@ export function CodeAtlasView({
               </button>
             </div>
             <div className="min-h-0 flex-1 overflow-y-auto">
+              {history.heat && <HeatRanking repos={visibleRepos} heat={history.heat} focus={(repo, path) => {
+                const folder = repo.files.get(path)?.dir ?? '';
+                const cluster = makeNodeKey(repo.fullName, 'cluster', folder);
+                setExpandedClusterKeys((prev) => new Set(prev).add(cluster));
+                handleSelectAndFocus(makeNodeKey(repo.fullName, 'file', path), repo.fullName, 'file', path);
+                if (window.innerWidth < 1024) setInspectorOpen(false);
+              }} />}
               <AtlasInspectorPanel
                 visibleRepos={visibleRepos}
-                selectedNode={selectedNode}
+                selectedNode={selectedNode ?? graph.nodes[0] ?? null}
                 reposByFullName={reposByFullName}
                 metric={metric}
                 languageFilter={languageFilter}
@@ -1664,7 +1700,7 @@ export function CodeAtlasView({
                 }
                 onCountFolderNow={(repoFullName, dirPath) => {
                   const model = reposByFullName.get(repoFullName.toLowerCase());
-                  if (model) {
+                  if (model && model.snapshotAt == null) {
                     loaderRef.current?.setPaused(false);
                     loaderRef.current?.enqueue(model, dirPath, true);
                     setRevisionTick((n) => n + 1);

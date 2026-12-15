@@ -802,3 +802,25 @@ dialog.rp-guide::backdrop { background: #05050acf; backdrop-filter: blur(2px); }
   .rp-guide-scroll { padding-block: 14px; }
   .rp-guide-card { padding-block: 10px; }
 }
+
+/* Keep the canvas controls reachable even with the inspector or guide open. */
+@container (max-width: 780px) {
+  .rp-atlas-hint { display: none; }
+}
+
+/* The highlighted bar marks the selected revision. Keep a native range for
+   dragging, touch, arrow keys and accessible position announcements. */
+.rp-atlas-time { appearance: none; background: transparent; }
+.rp-atlas-time::-webkit-slider-thumb {
+  appearance: none;
+  width: var(--step-width);
+  height: 20px;
+  background: transparent;
+}
+.rp-atlas-time::-moz-range-thumb {
+  width: var(--step-width);
+  height: 20px;
+  background: transparent;
+  border: none;
+}
+.rp-atlas-time:focus-visible { outline: 2px solid #a5b4fc; outline-offset: 3px; }

@@ -1,3 +1,4 @@
+import { countTouches, type AtlasTrack, type HeatReport } from '../utils/atlasHistory';
 import type { AtlasLineCountResult, AtlasRepoModel, CachedGitTree, GitTreeApiEntry } from '../types/github';
 import { buildAtlasRepoModel } from '../utils/codeAtlas';
 
@@ -180,4 +181,35 @@ export function buildDemoAtlasSingle(fullName = 'storytold/photocraft'): AtlasRe
     DEMO_BLUEPRINTS.find((b) => b.fullName.toLowerCase() === fullName.toLowerCase()) ??
     DEMO_BLUEPRINTS[0];
   return buildDemoRepo(found);
+}
+
+// Demonstration only. The final state is the exact same five-repo portfolio.
+export function demoTrack(repo: AtlasRepoModel): AtlasTrack {
+  const offset = [0, 3, 1, 2, 5][DEMO_BLUEPRINTS.findIndex((b) => b.fullName === repo.fullName)] ?? 0;
+  const samples = [];
+  for (let i = offset; i <= 12; i++) {
+    const at = Date.UTC(2025, 11 + i, 1);
+    const sha = 'demo-' + i;
+    const fraction = (i - offset + 1) / (13 - offset);
+    const entries: GitTreeApiEntry[] = Array.from(repo.files.values())
+      .slice(0, Math.ceil(repo.files.size * fraction))
+      .map((file) => ({
+        path: file.path, mode: '100644', type: 'blob', sha: sha + file.sha,
+        size: Math.round(file.size * (0.25 + 0.75 * fraction)),
+      }));
+    if (i < 8) entries.push({ path: 'prototype.js', type: 'blob', mode: '100644', sha, size: 12500 });
+    samples.push({ at, sha, tree: i === 12 ? undefined : {
+      fullName: repo.fullName, name: repo.name, owner: repo.owner, ref: sha,
+      entries, fetchedAt: at, truncated: false,
+    } });
+  }
+  return { repo, samples };
+}
+
+export function demoHeat(repo: AtlasRepoModel): HeatReport {
+  const total = [12, 8, 4, 0, 2][DEMO_BLUEPRINTS.findIndex((b) => b.fullName === repo.fullName)] ?? 0;
+  const files = Array.from(repo.files.values()).filter((f) => f.text).sort((a, b) => b.size - a.size);
+  const changes = Array.from({ length: total }, (_, i) =>
+    [files[i % 3 === 0 ? 1 : 0].path, files[(i * 3 + 2) % files.length].path]);
+  return { counts: countTouches(changes), commits: total, more: false, incomplete: false };
 }

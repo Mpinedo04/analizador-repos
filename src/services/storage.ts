@@ -87,6 +87,11 @@ export function getStoredToken(): string {
 export function setStoredToken(token: string): void {
   try {
     const trimmed = token.trim();
+    if (atlasIdentity !== trimmed) {
+      atlasPages.clear();
+      atlasWeight = 0;
+      atlasIdentity = '';
+    }
     if (!trimmed) {
       localStorage.removeItem(TOKEN_KEY);
     } else {
@@ -693,4 +698,36 @@ export function clearLocCache(): number {
     // Ignore
   }
   return count;
+}
+
+// Historical trees can be much larger than localStorage. Keep compact results in
+// memory for this tab, bounded by total entries and the normal 15-minute TTL.
+const atlasPages = new Map<string, { at: number; weight: number; value: unknown }>();
+let atlasWeight = 0;
+let atlasIdentity = '';
+
+export async function cachedAtlasPage<T>(
+  key: string, fetchPage: () => Promise<T>, weight: (value: T) => number
+): Promise<T> {
+  const identity = getStoredToken();
+  if (identity !== atlasIdentity) {
+    atlasPages.clear();
+    atlasWeight = 0;
+    atlasIdentity = identity;
+  }
+  const hit = atlasPages.get(key);
+  if (hit && Date.now() - hit.at < CACHE_TTL_MS) return hit.value as T;
+  const value = await fetchPage();
+  const size = Math.max(1, weight(value));
+  if (size > 250_000 || identity !== atlasIdentity) return value;
+  atlasWeight -= atlasPages.get(key)?.weight ?? 0;
+  atlasPages.delete(key);
+  atlasPages.set(key, { value, at: Date.now(), weight: size });
+  atlasWeight += size;
+  while (atlasWeight > 250_000 || atlasPages.size > 1200) {
+    const [oldKey, old] = atlasPages.entries().next().value!;
+    atlasWeight -= old.weight;
+    atlasPages.delete(oldKey);
+  }
+  return value;
 }
