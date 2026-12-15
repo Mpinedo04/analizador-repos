@@ -29,12 +29,13 @@ import {
   getFileMetricValue,
   getLanguageBreakdown,
   makeNodeKey,
-  mergeRepoLanguages,
+  type mergeRepoLanguages,
 } from '../../utils/codeAtlas';
 import type { AtlasGraphNode } from '../../utils/codeAtlasPhysics';
 
 interface AtlasInspectorPanelProps {
   visibleRepos: AtlasRepoModel[];
+  portfolioMerged: ReturnType<typeof mergeRepoLanguages>;
   selectedNode: AtlasGraphNode | null;
   reposByFullName: Map<string, AtlasRepoModel>;
   metric: AtlasSizeMetric;
@@ -51,6 +52,7 @@ type ChildSortKey = 'metric' | 'bytes' | 'name';
 
 export function AtlasInspectorPanel({
   visibleRepos,
+  portfolioMerged,
   selectedNode,
   reposByFullName,
   metric,
@@ -64,28 +66,15 @@ export function AtlasInspectorPanel({
 }: AtlasInspectorPanelProps) {
   const [childSort, setChildSort] = useState<ChildSortKey>('metric');
 
-  const portfolioMerged = useMemo(
-    () => mergeRepoLanguages(visibleRepos, metric),
-    [visibleRepos, metric]
-  );
-
-  // Comparative bar between loaded visible repos
-  const repoComparisonRows = useMemo(() => {
-    const rows = visibleRepos
-      .map((repo) => {
-        const root = repo.dirs.get('');
-        const val = root ? getDirMetricValue(root, metric, false) : 0;
-        return {
-          repo,
-          root,
-          val,
-          pending: root?.pending ?? 0,
-        };
-      })
-      .sort((a, b) => b.val - a.val);
-    const total = rows.reduce((sum, r) => sum + r.val, 0);
-    return { rows, total };
-  }, [visibleRepos, metric]);
+  // The loader updates roots in place. Read the current values for all (at most 12) repos.
+  const rows = visibleRepos
+    .map((repo) => {
+      const root = repo.dirs.get('');
+      const val = root ? getDirMetricValue(root, metric, false) : 0;
+      return { repo, root, val, pending: root?.pending ?? 0 };
+    })
+    .sort((a, b) => b.val - a.val);
+  const total = rows.reduce((sum, row) => sum + row.val, 0);
 
   const activeRepo = selectedNode
     ? reposByFullName.get(selectedNode.repoFullName.toLowerCase()) ?? visibleRepos[0] ?? null
@@ -109,7 +98,7 @@ export function AtlasInspectorPanel({
       };
     }
     return getLanguageBreakdown(activeDirAgg, metric);
-  }, [activeDirAgg, metric]);
+  }, [activeDirAgg, activeRepo?.revision, metric]);
 
   const childItems = useMemo(() => {
     if (!activeRepo || !activeDirAgg) return [];
@@ -158,7 +147,7 @@ export function AtlasInspectorPanel({
       return b.bytes - a.bytes;
     });
     return all;
-  }, [activeRepo, activeDirAgg, metric, childSort]);
+  }, [activeRepo, activeRepo?.revision, activeDirAgg, metric, childSort]);
 
   const breadcrumbPaths = useMemo(() => {
     if (!activeRepo) return [];
@@ -184,11 +173,11 @@ export function AtlasInspectorPanel({
   return (
     <div className="divide-y divide-zinc-800/80">
       {/* Multi-repo comparative breakdown when >= 2 repos are floating together */}
-      {repoComparisonRows.rows.length >= 2 && (
+      {rows.length >= 2 && (
         <section className="p-3.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h3 className="text-[11px] font-semibold uppercase tracking-wider text-zinc-300">
-              Comparativa ({repoComparisonRows.rows.length} repos)
+              Comparativa ({rows.length} repos)
             </h3>
             <span className="font-mono text-[11px] text-zinc-400">
               Total:{' '}
@@ -204,9 +193,8 @@ export function AtlasInspectorPanel({
           </div>
 
           <div className="mt-2.5 space-y-1.5">
-            {repoComparisonRows.rows.map(({ repo, root, val, pending }) => {
-              const pct =
-                repoComparisonRows.total > 0 ? (val / repoComparisonRows.total) * 100 : 0;
+            {rows.map(({ repo, root, val, pending }) => {
+              const pct = total > 0 ? (val / total) * 100 : 0;
               const rootKey = makeNodeKey(repo.fullName, 'dir', '');
               const isSelected = selectedNode?.key === rootKey;
               return (

@@ -1687,6 +1687,7 @@ export function CodeAtlasView({
               }} />}
               <AtlasInspectorPanel
                 visibleRepos={visibleRepos}
+                portfolioMerged={portfolioMerged}
                 selectedNode={selectedNode ?? graph.nodes[0] ?? null}
                 reposByFullName={reposByFullName}
                 metric={metric}
