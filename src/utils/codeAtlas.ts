@@ -29,7 +29,7 @@ export const BINARY_EXT = new Set(
     'woff woff2 ttf otf eot ' +
     'zip gz tgz bz2 xz 7z rar tar jar war apk ipa dmg iso ' +
     'pdf doc docx xls xlsx ppt pptx odt rtf epub ' +
-    'exe dll so dylib bin o a lib class pyc wasm parquet ' +
+    'exe dll so dylib bin o a lib class pyc wasm parquet olean ilean ' +
     'sqlite db lockb'
   ).split(' ')
 );
@@ -185,6 +185,10 @@ const LANG_BY_EXT: Record<string, LanguageDefinition> = {
   zig: { name: 'Zig', color: '#ec915c' },
   lua: { name: 'Lua', color: '#00a2ff' },
   hs: { name: 'Haskell', color: '#5e5086' },
+  lean: { name: 'Lean', color: '#5c7cfa' },
+  hlean: { name: 'Lean', color: '#5c7cfa' },
+  olean: { name: 'Lean', color: '#5c7cfa' },
+  ilean: { name: 'Lean', color: '#5c7cfa' },
   ex: { name: 'Elixir', color: '#6e4a7e' },
   exs: { name: 'Elixir', color: '#6e4a7e' },
   scala: { name: 'Scala', color: '#c22d40' },
@@ -451,6 +455,7 @@ const LANG_BY_BASENAME: Record<string, LanguageDefinition> = {
   gemfile: { name: 'Ruby', color: '#cc342d' },
   rakefile: { name: 'Ruby', color: '#cc342d' },
   justfile: { name: 'Makefile', color: '#427819' },
+  'lean-toolchain': { name: 'Lean', color: '#5c7cfa' },
   license: { name: 'Texto', color: '#94a3b8' },
   '.gitignore': { name: 'Config', color: '#9ca3af' },
   '.gitattributes': { name: 'Config', color: '#9ca3af' },

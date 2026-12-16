@@ -488,9 +488,19 @@ function createMonolithScreenTexture(
     ctx.fillText(String(idx + 1).padStart(2, ' '), 16, y);
 
     const trimmed = raw.trim();
-    if (trimmed.startsWith('//') || trimmed.startsWith('#') || trimmed.startsWith('/*')) {
+    if (
+      trimmed.startsWith('//') ||
+      trimmed.startsWith('#') ||
+      trimmed.startsWith('/*') ||
+      trimmed.startsWith('--') ||
+      trimmed.startsWith('/-')
+    ) {
       ctx.fillStyle = '#71717a';
-    } else if (/^(import|export|from|const|let|fn|pub|def|class|struct|interface|return)\b/.test(trimmed)) {
+    } else if (
+      /^(import|export|from|const|let|fn|pub|def|class|struct|structure|interface|return|theorem|lemma|inductive|abbrev|instance|namespace|open)\b/.test(
+        trimmed
+      )
+    ) {
       ctx.fillStyle = '#c4b5fd';
     } else {
       ctx.fillStyle = '#e4e4e7';

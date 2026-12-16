@@ -97,6 +97,11 @@ describe('codeAtlas domain engine (userscript exact parity)', () => {
     expect(detectLanguage('crates/core/scene.rs').name).toBe('Rust');
     expect(detectLanguage('Dockerfile.prod').name).toBe('Docker');
     expect(detectLanguage('shaders/blur.wgsl').name).toBe('WGSL / Shader');
+    expect(detectLanguage('Mathlib/Algebra/Group/Basic.lean').name).toBe('Lean');
+    expect(detectLanguage('lakefile.lean').name).toBe('Lean');
+    expect(detectLanguage('lean-toolchain').name).toBe('Lean');
+    expect(isTextCandidate('Mathlib/Algebra/Group/Basic.lean', 4000)).toBe(true);
+    expect(isTextCandidate('.lake/build/lib/Main.olean', 4000)).toBe(false);
 
     const demoRepos = buildDemoAtlasFamily();
     expect(demoRepos).toHaveLength(5);

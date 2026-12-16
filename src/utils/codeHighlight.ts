@@ -22,11 +22,17 @@ const COMMON_KEYWORDS = new Set([
   'this', 'throw', 'trait', 'true', 'True', 'False', 'try', 'type', 'typedef', 'typeof', 'undefined',
   'unsafe', 'use', 'using', 'var', 'virtual', 'void', 'where', 'while', 'with', 'yield',
   'vec2', 'vec3', 'vec4', 'mat4', 'uniform', 'varying', 'attribute', 'storage', 'workgroup',
+  'theorem', 'lemma', 'axiom', 'inductive', 'structure', 'abbrev', 'opaque', 'instance',
+  'variable', 'universe', 'section', 'end', 'open', 'by', 'have', 'show', 'calc', 'exact',
+  'apply', 'rw', 'simp', 'intro', 'intros', 'rfl', 'sorry', 'mutual', 'deriving', 'macro',
+  'syntax', 'elab', 'example', 'then', 'forall', 'exists', 'Prop', 'Type', 'Sort',
 ]);
 
 const HASH_COMMENT_LANGS = new Set([
   'python', 'shell', 'bash', 'yaml', 'toml', 'ruby', 'dockerfile', 'makefile', 'r', 'perl',
 ]);
+
+const DASH_COMMENT_LANGS = new Set(['lean', 'haskell', 'sql', 'lua']);
 
 export const TOKEN_COLOR_CLASS: Record<HighlightTokenKind, string> = {
   plain: 'text-zinc-200',
@@ -46,6 +52,8 @@ export function tokenizeCodeLine(line: string, language?: string): HighlightToke
   if (!line) return [];
   const lang = (language ?? '').toLowerCase();
   const useHashComment = HASH_COMMENT_LANGS.has(lang);
+  const useDashComment = DASH_COMMENT_LANGS.has(lang);
+  const useLeanBlockComment = lang === 'lean';
   const tokens: HighlightToken[] = [];
   const n = line.length;
   let i = 0;
@@ -61,15 +69,20 @@ export function tokenizeCodeLine(line: string, language?: string): HighlightToke
     const ch = line[i];
     const next = i + 1 < n ? line[i + 1] : '';
 
-    // Line comments: // or # (for Python/Shell/YAML/TOML)
-    if ((ch === '/' && next === '/') || (useHashComment && ch === '#')) {
+    // Line comments: //, # (Python/Shell/YAML/TOML) or -- (Lean/Haskell/SQL/Lua)
+    if (
+      (ch === '/' && next === '/') ||
+      (useHashComment && ch === '#') ||
+      (useDashComment && ch === '-' && next === '-')
+    ) {
       push('comment', line.slice(i));
       break;
     }
 
-    // Inline block comment /* ... */
-    if (ch === '/' && next === '*') {
-      const end = line.indexOf('*/', i + 2);
+    // Inline block comment /* ... */ or Lean /- ... -/
+    if ((ch === '/' && next === '*') || (useLeanBlockComment && ch === '/' && next === '-')) {
+      const closeMarker = next === '-' ? '-/' : '*/';
+      const end = line.indexOf(closeMarker, i + 2);
       if (end === -1) {
         push('comment', line.slice(i));
         break;
