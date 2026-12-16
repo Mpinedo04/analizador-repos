@@ -11,6 +11,7 @@ import {
   buildWalkTourStops,
   classifyGalleryExhibit,
   computeApproachSpawn,
+  computePortalExitSpawn,
   resolveInitialGalleryLocation,
   resolveWalkMovement,
 } from './atlasGalleryLayout';
@@ -262,5 +263,104 @@ describe('atlasGalleryLayout (3D Walk Mode procedural rooms)', () => {
     const heatStops = buildWalkTourStops({ visibleRepos: demoRepos, metric: 'lines', heat, maxStops: 5 });
     expect(heatStops.length).toBeGreaterThan(0);
     expect(heatStops[0].heatCount).toBeGreaterThan(0);
+  });
+
+  it('spawns the walker coherently emerging from the exact doorway they exited (subfolder, lobby, wings, and multi-wing parents)', () => {
+    const demoRepos = buildDemoAtlasFamily();
+    const photo = demoRepos[0];
+
+    // 1. Exiting `assets` -> `photocraft` root emerges from the `assets` North door facing South (yaw = Math.PI)
+    const rootRoom = buildGalleryRoomPlan({
+      visibleRepos: demoRepos,
+      location: { kind: 'dir', repoFullName: photo.fullName, dirPath: '', wing: 0 },
+      metric: 'lines',
+    });
+    const assetsDoor = rootRoom.doors.find((d) => d.label === 'assets')!;
+    const exitAssetsPose = computePortalExitSpawn(rootRoom, {
+      kind: 'dir',
+      repoFullName: photo.fullName,
+      dirPath: 'assets',
+      wing: 0,
+    });
+    expect(exitAssetsPose.x).toBeCloseTo(assetsDoor.x, 1);
+    expect(exitAssetsPose.z).toBeCloseTo(assetsDoor.z + 2.35, 1);
+    expect(exitAssetsPose.yaw).toBeCloseTo(Math.PI, 4);
+
+    // 2. Exiting `photocraft` root -> Vestíbulo emerges from `photocraft`'s North door facing South
+    const lobbyRoom = buildGalleryRoomPlan({
+      visibleRepos: demoRepos,
+      location: { kind: 'lobby' },
+      metric: 'lines',
+    });
+    const photoLobbyDoor = lobbyRoom.doors.find((d) => d.label === 'photocraft')!;
+    const exitRepoPose = computePortalExitSpawn(lobbyRoom, {
+      kind: 'dir',
+      repoFullName: photo.fullName,
+      dirPath: '',
+      wing: 0,
+    });
+    expect(exitRepoPose.x).toBeCloseTo(photoLobbyDoor.x, 1);
+    expect(exitRepoPose.z).toBeCloseTo(photoLobbyDoor.z + 2.35, 1);
+    expect(exitRepoPose.yaw).toBeCloseTo(Math.PI, 4);
+
+    // 3. Jumping up 2+ levels via breadcrumb (`src/engine/gpu` -> `src`) emerges from ancestor `engine` door
+    const srcRoom = buildGalleryRoomPlan({
+      visibleRepos: demoRepos,
+      location: { kind: 'dir', repoFullName: photo.fullName, dirPath: 'src', wing: 0 },
+      metric: 'lines',
+    });
+    const engineDoor = srcRoom.doors.find((d) => d.label === 'engine')!;
+    const jumpUpPose = computePortalExitSpawn(srcRoom, {
+      kind: 'dir',
+      repoFullName: photo.fullName,
+      dirPath: 'src/engine/gpu',
+      wing: 0,
+    });
+    expect(jumpUpPose.x).toBeCloseTo(engineDoor.x, 1);
+    expect(jumpUpPose.yaw).toBeCloseTo(Math.PI, 4);
+
+    // 4. Multi-wing parent folder (>8 subfolders): exiting subfolder #10 routes back to wing 1 and emerges from its exact door
+    const manySubdirs = Array.from({ length: 12 }, (_, i) => ({
+      path: `dir_${String(i).padStart(2, '0')}/file.ts`,
+      mode: '100644',
+      type: 'blob' as const,
+      sha: `s_${i}`,
+      size: 10000 - i * 400,
+    }));
+    const bigRepo = buildAtlasRepoModel(
+      {
+        fullName: 'acme/many-rooms',
+        owner: 'acme',
+        name: 'many-rooms',
+        ref: 'main',
+        fetchedAt: Date.now(),
+        truncated: false,
+        entries: manySubdirs,
+      },
+      () => ({ lines: 100, nonBlank: 90 })
+    );
+    const sub10Room = buildGalleryRoomPlan({
+      visibleRepos: [bigRepo],
+      location: { kind: 'dir', repoFullName: bigRepo.fullName, dirPath: 'dir_10', wing: 0 },
+      metric: 'bytes',
+    });
+    const parentDoor = sub10Room.doors.find((d) => d.role === 'parent')!;
+    expect(parentDoor.destination).toEqual({
+      kind: 'dir',
+      repoFullName: bigRepo.fullName,
+      dirPath: '',
+      wing: 1,
+    });
+
+    const parentWing1 = buildGalleryRoomPlan({
+      visibleRepos: [bigRepo],
+      location: parentDoor.destination,
+      metric: 'bytes',
+    });
+    const dir10Door = parentWing1.doors.find((d) => d.label === 'dir_10')!;
+    expect(dir10Door).toBeDefined();
+    const exitSub10 = computePortalExitSpawn(parentWing1, sub10Room.location);
+    expect(exitSub10.x).toBeCloseTo(dir10Door.x, 1);
+    expect(exitSub10.yaw).toBeCloseTo(Math.PI, 4);
   });
 });

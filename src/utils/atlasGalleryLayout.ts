@@ -501,6 +501,20 @@ export function buildGalleryRoomPlan(params: {
   if (agg.parentPath !== null) {
     const parentAgg = repo.dirs.get(agg.parentPath);
     const parentLabel = agg.parentPath === '' ? repo.name : parentAgg?.name ?? agg.parentPath;
+    // Resolve exact wing inside the parent folder where this subfolder's door is located
+    let parentWing = 0;
+    if (parentAgg && parentAgg.childDirs.length > MAX_DOORS_PER_WING) {
+      const sortedParentDirs = parentAgg.childDirs
+        .map((p) => repo.dirs.get(p))
+        .filter((d): d is AtlasDirAgg => Boolean(d))
+        .sort((a, b) => {
+          const diff = getDirMetricValue(b, metric, true) - getDirMetricValue(a, metric, true);
+          if (diff !== 0) return diff;
+          return b.size - a.size;
+        });
+      const myIdx = sortedParentDirs.findIndex((d) => d.path === dirPath);
+      if (myIdx >= 0) parentWing = Math.floor(myIdx / MAX_DOORS_PER_WING);
+    }
     doors.push({
       id: `door-parent-${agg.parentPath}`,
       role: 'parent',
@@ -515,7 +529,7 @@ export function buildGalleryRoomPlan(params: {
       previewSummary: parentAgg ? buildDoorPreviewSummary(parentAgg) : '',
       accentColor: getDepthPalette(Math.max(0, agg.depth - 1)).color,
       languageStrip: [],
-      destination: { kind: 'dir', repoFullName: repo.fullName, dirPath: agg.parentPath, wing: 0 },
+      destination: { kind: 'dir', repoFullName: repo.fullName, dirPath: agg.parentPath, wing: parentWing },
       matched: true,
       heatCount: 0,
       heatColor: null,
@@ -739,6 +753,76 @@ export function buildGalleryRoomPlan(params: {
     totalDirsInDir: childDirs.length,
     hasActiveFilter,
     heatActive,
+  };
+}
+
+/**
+ * Computes a spatially coherent spawn pose when entering `room` from `fromLocation`:
+ * locates the connecting doorway back to `fromLocation` (or its ancestor corridor when jumping
+ * multiple levels up) and spawns the walker emerging right out of that exact doorway facing
+ * into the room — never teleporting them to the opposite wall.
+ */
+export function computePortalExitSpawn(
+  room: GalleryRoomPlan,
+  fromLocation: GalleryLocation | null | undefined
+): { x: number; z: number; yaw: number; pitch: number } {
+  const defaultPose = { x: room.spawn.x, z: room.spawn.z, yaw: room.spawn.yaw, pitch: -0.04 };
+  if (!fromLocation) return defaultPose;
+
+  let matchingDoor: GalleryDoorPlan | undefined;
+
+  if (fromLocation.kind === 'lobby') {
+    matchingDoor = room.doors.find((d) => d.destination.kind === 'lobby');
+  } else {
+    const fromRepo = fromLocation.repoFullName.toLowerCase();
+    const sameDirWingSwitch =
+      room.location.kind === 'dir' &&
+      room.location.repoFullName.toLowerCase() === fromRepo &&
+      room.location.dirPath === fromLocation.dirPath;
+
+    if (sameDirWingSwitch) {
+      matchingDoor = room.doors.find(
+        (d) =>
+          d.destination.kind === 'dir' &&
+          d.destination.repoFullName.toLowerCase() === fromRepo &&
+          d.destination.dirPath === fromLocation.dirPath &&
+          d.destination.wing === fromLocation.wing
+      );
+    } else {
+      // Exact directory match (e.g. exiting subfolder `X` -> parent, or repo root -> Vestíbulo)
+      matchingDoor = room.doors.find(
+        (d) =>
+          d.destination.kind === 'dir' &&
+          d.destination.repoFullName.toLowerCase() === fromRepo &&
+          d.destination.dirPath === fromLocation.dirPath
+      );
+
+      // Ancestor doorway fallback when jumping 2+ levels up via breadcrumb (e.g. `src/engine/gpu` -> `src` emerges from `engine`)
+      if (!matchingDoor && fromLocation.dirPath) {
+        matchingDoor = room.doors.find(
+          (d) =>
+            d.role === 'child' &&
+            d.destination.kind === 'dir' &&
+            d.destination.repoFullName.toLowerCase() === fromRepo &&
+            d.destination.dirPath.length > 0 &&
+            fromLocation.dirPath.startsWith(`${d.destination.dirPath}/`)
+        );
+      }
+    }
+  }
+
+  if (!matchingDoor) return defaultPose;
+
+  const isNorth = matchingDoor.wall === 'north';
+  const standX = matchingDoor.x;
+  // Step 2.35m into the room (safely past the 1.15m doorway trigger) facing away from the door
+  const standZ = isNorth ? matchingDoor.z + 2.35 : matchingDoor.z - 2.35;
+  const safe = resolveWalkMovement({ x: 0, z: standZ }, { x: standX, z: standZ }, room);
+  return {
+    x: safe.x,
+    z: safe.z,
+    yaw: isNorth ? Math.PI : 0,
+    pitch: -0.04,
   };
 }
 

@@ -40,6 +40,7 @@ import {
   buildWalkSearchCatalog,
   buildWalkTourStops,
   computeApproachSpawn,
+  computePortalExitSpawn,
   resolveWalkMovement,
   type GalleryDoorPlan,
   type GalleryFloorExhibitPlan,
@@ -694,6 +695,7 @@ export default function CodeAtlasWalkCanvas({
   tourPlayingRef.current = tourPlaying;
 
   const pendingFocusTargetIdRef = useRef<string | null>(null);
+  const previousLocationRef = useRef<GalleryLocation | null>(null);
   const lastLocationKeyRef = useRef<string | null>(null);
   const glideTargetRef = useRef<{ x: number; z: number; yaw: number; pitch: number } | null>(null);
   const pulsingHeatRef = useRef<Array<{ material: THREE.MeshStandardMaterial; base: number; phase: number }>>([]);
@@ -1571,14 +1573,16 @@ export default function CodeAtlasWalkCanvas({
     // Preserve standing pose if rebuilding the SAME room (e.g. toggling Light/Dark or Calor 30d)
     const nextLocKey = galleryLocationKey(roomPlan.location);
     const sameRoom = lastLocationKeyRef.current === nextLocKey;
+    const prevLocation = sameRoom ? null : previousLocationRef.current;
     lastLocationKeyRef.current = nextLocKey;
+    previousLocationRef.current = roomPlan.location;
     const pendingFocus = pendingFocusTargetIdRef.current;
     pendingFocusTargetIdRef.current = null;
 
     if (!sameRoom || pendingFocus) {
       const pose = pendingFocus
         ? computeApproachSpawn(roomPlan, pendingFocus)
-        : { x: roomPlan.spawn.x, z: roomPlan.spawn.z, yaw: roomPlan.spawn.yaw, pitch: -0.04 };
+        : computePortalExitSpawn(roomPlan, prevLocation);
       playerRef.current = {
         x: pose.x,
         z: pose.z,
