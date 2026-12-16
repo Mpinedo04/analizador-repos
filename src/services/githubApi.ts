@@ -5382,7 +5382,7 @@ export async function fetchSanitationSubsetBuckets(options: {
 // Mode 5: Tamaño repos — Recursive Git Tree & Exact Blob Line Fetchers
 // ============================================================================
 
-interface GitHubTreeApiResponse {
+export interface GitHubTreeApiResponse {
   sha?: string;
   truncated?: boolean;
   tree?: Array<{
@@ -5394,18 +5394,425 @@ interface GitHubTreeApiResponse {
   }>;
 }
 
+function parseGitTreeEntries(
+  rawTree: GitHubTreeApiResponse['tree'],
+  pathPrefix = ''
+): GitTreeApiEntry[] {
+  if (!Array.isArray(rawTree)) return [];
+  const prefix = pathPrefix ? `${pathPrefix}/` : '';
+  const out: GitTreeApiEntry[] = [];
+  for (const item of rawTree) {
+    if (
+      item.path &&
+      item.sha &&
+      (item.type === 'blob' || item.type === 'tree' || item.type === 'commit')
+    ) {
+      out.push({
+        path: prefix ? `${prefix}${item.path}` : item.path,
+        mode: item.mode ?? (item.type === 'tree' ? '040000' : '100644'),
+        type: item.type,
+        sha: item.sha,
+        size: typeof item.size === 'number' ? item.size : undefined,
+      });
+    }
+  }
+  return out;
+}
+
+interface TruncatedResponseContext {
+  pathIndex: Map<string, number>;
+  lastPath: string | null;
+  spineDescendantCounts: Map<string, number>;
+}
+
+function buildTruncatedContext(
+  entries: GitTreeApiEntry[],
+  baseDirPath = ''
+): TruncatedResponseContext {
+  const pathIndex = new Map<string, number>();
+  for (let i = 0; i < entries.length; i += 1) {
+    pathIndex.set(entries[i].path, i);
+  }
+  const lastPath = entries.length > 0 ? entries[entries.length - 1].path : null;
+  const spineDescendantCounts = new Map<string, number>();
+
+  if (lastPath) {
+    const parts = lastPath.split('/');
+    const baseDepth = baseDirPath ? baseDirPath.split('/').length : 0;
+    const spineDirs: string[] = [];
+    for (let len = baseDepth + 1; len < parts.length; len += 1) {
+      spineDirs.push(parts.slice(0, len).join('/'));
+    }
+    if (spineDirs.length > 0) {
+      const prefixes = spineDirs.map((d) => `${d}/`);
+      for (const e of entries) {
+        for (let i = 0; i < spineDirs.length; i += 1) {
+          if (e.path.startsWith(prefixes[i])) {
+            spineDescendantCounts.set(
+              spineDirs[i],
+              (spineDescendantCounts.get(spineDirs[i]) ?? 0) + 1
+            );
+          }
+        }
+      }
+    }
+  }
+
+  return { pathIndex, lastPath, spineDescendantCounts };
+}
+
+export interface HydrateTruncatedTreeParams {
+  rootTreeSha: string;
+  rootDirPath?: string;
+  initialEntries: GitTreeApiEntry[];
+  maxCalls: number;
+  concurrency?: number;
+  splitDescendantThreshold?: number;
+  signal?: AbortSignal;
+  onProgress?: (info: { callsUsed: number; maxCalls: number; completedDirs: number; pendingDirs: number; currentDir: string }) => void;
+  fetchTree: (sha: string, recursive: boolean) => Promise<GitHubTreeApiResponse>;
+}
+
+export interface HydrateTruncatedTreeResult {
+  entries: GitTreeApiEntry[];
+  truncated: boolean;
+  unexpandedTrees: Record<string, string>;
+  callsUsed: number;
+}
+
+type HydrationTask =
+  | {
+      kind: 'split';
+      dirPath: string;
+      sha: string;
+      depth: number;
+      context: TruncatedResponseContext;
+    }
+  | {
+      kind: 'recursive';
+      dirPath: string;
+      sha: string;
+      depth: number;
+    };
+
+/**
+ * Hydrates a truncated GitHub `/git/trees/:sha?recursive=1` response using BFS + spine splitting:
+ *
+ * 1. Fetches the truncated root (or subtree) **non-recursively** so 100% of direct siblings are
+ *    guaranteed to appear (e.g. `preprints/` and `reasoning_traces/` after a huge `lean/` folder).
+ * 2. Exploits Git's pre-order DFS tree traversal invariant: any earlier sibling tree `c_i` that
+ *    appeared in the truncated response BEFORE a strictly later sibling `c_j` (`j > i`) was
+ *    already 100% traversed and is skipped with 0 extra calls.
+ * 3. Walks down the single active truncation spine with lightweight non-recursive calls when a
+ *    directory already holds many entries (`>= splitDescendantThreshold`), avoiding redundant
+ *    multi-MB `?recursive=1` downloads that would just truncate again.
+ * 4. Fetches all missing / small sibling subtrees with `?recursive=1` breadth-first (shallowest
+ *    first, bounded concurrency, strict `maxCalls` budget). Any directories left unfinished when
+ *    budget or rate-limit is reached are returned in `unexpandedTrees` (`dirPath -> treeSha`)
+ *    for on-demand hydration when the user opens them.
+ */
+export async function hydrateTruncatedGitTree(
+  params: HydrateTruncatedTreeParams
+): Promise<HydrateTruncatedTreeResult> {
+  const {
+    rootTreeSha,
+    rootDirPath = '',
+    initialEntries,
+    maxCalls,
+    concurrency = 3,
+    splitDescendantThreshold = 1000,
+    signal,
+    onProgress,
+    fetchTree,
+  } = params;
+
+  const mergedEntries = new Map<string, GitTreeApiEntry>();
+  for (const entry of initialEntries) {
+    mergedEntries.set(entry.path, entry);
+  }
+
+  const unexpandedTrees: Record<string, string> = {};
+  let sawIrreducibleTruncation = false;
+  let callsUsed = 0;
+  let completedDirs = 0;
+  let stopDueToRateLimit = false;
+
+  const baseDepth = rootDirPath ? rootDirPath.split('/').length : 0;
+  const queue: HydrationTask[] = [
+    {
+      kind: 'split',
+      dirPath: rootDirPath,
+      sha: rootTreeSha,
+      depth: baseDepth,
+      context: buildTruncatedContext(initialEntries, rootDirPath),
+    },
+  ];
+
+  const popNextTask = (): HydrationTask | undefined => {
+    if (queue.length === 0) return undefined;
+    let bestIdx = 0;
+    for (let i = 1; i < queue.length; i += 1) {
+      const a = queue[i];
+      const b = queue[bestIdx];
+      if (a.depth !== b.depth) {
+        if (a.depth < b.depth) bestIdx = i;
+      } else if (a.kind !== b.kind && a.kind === 'recursive') {
+        // Hydrate normal sibling folders at the same depth before splitting deep spines
+        bestIdx = i;
+      }
+    }
+    const [picked] = queue.splice(bestIdx, 1);
+    return picked;
+  };
+
+  const reserveCall = (): boolean => {
+    if (stopDueToRateLimit || callsUsed >= maxCalls) return false;
+    callsUsed += 1;
+    return true;
+  };
+
+  const processSplitChildren = (
+    depth: number,
+    directEntries: GitTreeApiEntry[],
+    context: TruncatedResponseContext
+  ) => {
+    // Precompute the max index in `context.pathIndex` seen strictly AFTER position `i`
+    const maxIndexAfter = new Array<number>(directEntries.length).fill(-1);
+    let runningMax = -1;
+    for (let i = directEntries.length - 1; i >= 0; i -= 1) {
+      maxIndexAfter[i] = runningMax;
+      const idx = context.pathIndex.get(directEntries[i].path);
+      if (idx !== undefined && idx > runningMax) {
+        runningMax = idx;
+      }
+    }
+
+    for (let i = 0; i < directEntries.length; i += 1) {
+      const entry = directEntries[i];
+      if (entry.type !== 'tree') continue;
+
+      const myIdx = context.pathIndex.get(entry.path);
+      // Proven 100% complete by Git's pre-order DFS traversal: a strictly later sibling appeared after it
+      if (myIdx !== undefined && maxIndexAfter[i] > myIdx) {
+        continue;
+      }
+
+      const isOnTruncationSpine =
+        context.lastPath !== null &&
+        context.lastPath.startsWith(`${entry.path}/`) &&
+        (context.spineDescendantCounts.get(entry.path) ?? 0) >= splitDescendantThreshold;
+
+      if (isOnTruncationSpine) {
+        queue.push({
+          kind: 'split',
+          dirPath: entry.path,
+          sha: entry.sha,
+          depth: depth + 1,
+          context,
+        });
+      } else {
+        queue.push({
+          kind: 'recursive',
+          dirPath: entry.path,
+          sha: entry.sha,
+          depth: depth + 1,
+        });
+      }
+    }
+  };
+
+  let inFlight = 0;
+  let fatalAbortError: unknown = null;
+
+  await new Promise<void>((resolve) => {
+    let settled = false;
+    const finishIfDone = () => {
+      if (settled) return;
+      if (inFlight === 0 && (fatalAbortError !== null || stopDueToRateLimit || queue.length === 0 || callsUsed >= maxCalls)) {
+        // Any task remaining in queue becomes an on-demand unexpanded subtree
+        while (queue.length > 0) {
+          const leftover = queue.shift()!;
+          unexpandedTrees[leftover.dirPath] = leftover.sha;
+        }
+        settled = true;
+        resolve();
+      }
+    };
+
+    const schedule = () => {
+      if (settled) return;
+      while (inFlight < Math.max(1, concurrency) && queue.length > 0 && !stopDueToRateLimit && fatalAbortError === null) {
+        if (signal?.aborted) {
+          fatalAbortError = Object.assign(new Error('Aborted'), { name: 'AbortError' });
+          break;
+        }
+        if (!reserveCall()) break;
+
+        const task = popNextTask();
+        if (!task) break;
+
+        inFlight += 1;
+        onProgress?.({
+          callsUsed,
+          maxCalls,
+          completedDirs,
+          pendingDirs: queue.length + inFlight,
+          currentDir: task.dirPath || '/',
+        });
+
+        void (async () => {
+          try {
+            if (task.kind === 'split') {
+              const res = await fetchTree(task.sha, false);
+              const directEntries = parseGitTreeEntries(res.tree, task.dirPath);
+              for (const entry of directEntries) {
+                mergedEntries.set(entry.path, entry);
+              }
+              if (res.truncated) {
+                sawIrreducibleTruncation = true;
+              }
+              processSplitChildren(task.depth, directEntries, task.context);
+              completedDirs += 1;
+            } else {
+              const res = await fetchTree(task.sha, true);
+              const subEntries = parseGitTreeEntries(res.tree, task.dirPath);
+              for (const entry of subEntries) {
+                mergedEntries.set(entry.path, entry);
+              }
+              if (!res.truncated) {
+                completedDirs += 1;
+              } else {
+                // This subtree itself exceeded GitHub's ~7 MB / 100k limit -> split it one level deeper
+                queue.push({
+                  kind: 'split',
+                  dirPath: task.dirPath,
+                  sha: res.sha || task.sha,
+                  depth: task.depth,
+                  context: buildTruncatedContext(subEntries, task.dirPath),
+                });
+              }
+            }
+          } catch (err) {
+            if ((err as Error)?.name === 'AbortError' || signal?.aborted) {
+              fatalAbortError = err;
+            } else if (err instanceof GitHubApiError && err.type === 'rate_limit') {
+              stopDueToRateLimit = true;
+              unexpandedTrees[task.dirPath] = task.sha;
+            } else {
+              // Keep partial progress and leave only this folder unexpanded for retry on demand
+              unexpandedTrees[task.dirPath] = task.sha;
+            }
+          } finally {
+            inFlight -= 1;
+            if (fatalAbortError === null) {
+              schedule();
+            }
+            finishIfDone();
+          }
+        })();
+      }
+      finishIfDone();
+    };
+
+    schedule();
+  });
+
+  if (fatalAbortError !== null) {
+    throw fatalAbortError;
+  }
+
+  return {
+    entries: Array.from(mergedEntries.values()),
+    truncated: sawIrreducibleTruncation || Object.keys(unexpandedTrees).length > 0,
+    unexpandedTrees,
+    callsUsed,
+  };
+}
+
+/**
+ * Fetches a single repository subtree on demand (used when the user opens a folder
+ * left in `unexpandedTrees` on a massive truncated repository).
+ */
+export async function fetchRepoSubtree(
+  owner: string,
+  repo: string,
+  dirPath: string,
+  treeSha: string,
+  options: {
+    signal?: AbortSignal;
+    onProgress?: (label: string) => void;
+  } = {}
+): Promise<HydrateTruncatedTreeResult> {
+  const { signal, onProgress } = options;
+  const fetchTree = (sha: string, recursive: boolean) =>
+    githubFetch<GitHubTreeApiResponse>(
+      `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/git/trees/${encodeURIComponent(sha)}${recursive ? '?recursive=1' : ''}`,
+      'core',
+      signal
+    );
+
+  onProgress?.(`Cargando carpeta ${dirPath || `${owner}/${repo}`}…`);
+  const initialRes = await fetchTree(treeSha, true);
+  const initialEntries = parseGitTreeEntries(initialRes.tree, dirPath);
+
+  if (!initialRes.truncated) {
+    return {
+      entries: initialEntries,
+      truncated: false,
+      unexpandedTrees: {},
+      callsUsed: 1,
+    };
+  }
+
+  const token = getStoredToken();
+  const defaultMaxCalls = token ? 24 : 8;
+  const liveRemaining = currentRateLimit.core.remaining;
+  const maxCalls = Number.isFinite(liveRemaining)
+    ? Math.max(1, Math.min(defaultMaxCalls, Math.max(1, liveRemaining - 4)))
+    : defaultMaxCalls;
+
+  const hydrated = await hydrateTruncatedGitTree({
+    rootTreeSha: initialRes.sha || treeSha,
+    rootDirPath: dirPath,
+    initialEntries,
+    maxCalls,
+    concurrency: 3,
+    signal,
+    onProgress: ({ callsUsed, maxCalls: cap, currentDir }) => {
+      onProgress?.(
+        `Completando ${dirPath || `${owner}/${repo}`} (${callsUsed}/${cap}): ${currentDir}…`
+      );
+    },
+    fetchTree,
+  });
+
+  return {
+    ...hydrated,
+    callsUsed: hydrated.callsUsed + 1,
+  };
+}
+
 /**
  * Fetches the full recursive Git tree for a repository (cached 15 min).
  * Resolves the exact immutable `commitSha` and `isPrivate` flag so public repos can read
  * exact file contents via `raw.githubusercontent.com/{owner}/{repo}/{commitSha}/{path}`
  * with 0 API token quota consumption and 100% bit-for-bit fidelity.
+ *
+ * When GitHub returns `truncated: true` on massive repos, automatically hydrates the root
+ * non-recursively and completes missing subtrees breadth-first so top-level folders after
+ * a huge alphabetical subtree are never lost.
  */
 export async function fetchRepoGitTree(
   owner: string,
   repo: string,
-  options: { ref?: string; forceRefresh?: boolean; signal?: AbortSignal } = {}
+  options: {
+    ref?: string;
+    forceRefresh?: boolean;
+    signal?: AbortSignal;
+    onProgress?: (label: string) => void;
+  } = {}
 ): Promise<CachedGitTree> {
-  const { ref: explicitRef, forceRefresh = false, signal } = options;
+  const { ref: explicitRef, forceRefresh = false, signal, onProgress } = options;
   const requestedFullName = `${owner}/${repo}`;
 
   if (!forceRefresh) {
@@ -5518,25 +5925,53 @@ export async function fetchRepoGitTree(
     }
   }
 
-  const treeTarget = commitSha || resolvedRef;
-  const treeRes = await githubFetch<GitHubTreeApiResponse>(
-    `/repos/${encodeURIComponent(canonicalOwner)}/${encodeURIComponent(canonicalRepo)}/git/trees/${encodeURIComponent(treeTarget)}?recursive=1`,
-    'core',
-    signal
-  );
+  const fetchTree = (sha: string, recursive: boolean) =>
+    githubFetch<GitHubTreeApiResponse>(
+      `/repos/${encodeURIComponent(canonicalOwner)}/${encodeURIComponent(canonicalRepo)}/git/trees/${encodeURIComponent(sha)}${recursive ? '?recursive=1' : ''}`,
+      'core',
+      signal
+    );
 
-  const entries: GitTreeApiEntry[] = (Array.isArray(treeRes.tree) ? treeRes.tree : [])
-    .filter(
-      (item): item is { path: string; mode: string; type: 'blob' | 'tree' | 'commit'; sha: string; size?: number } =>
-        Boolean(item.path && item.sha && (item.type === 'blob' || item.type === 'tree' || item.type === 'commit'))
-    )
-    .map((item) => ({
-      path: item.path,
-      mode: item.mode ?? '100644',
-      type: item.type,
-      sha: item.sha,
-      size: typeof item.size === 'number' ? item.size : undefined,
-    }));
+  const treeTarget = commitSha || resolvedRef;
+  const treeRes = await fetchTree(treeTarget, true);
+
+  let entries = parseGitTreeEntries(treeRes.tree);
+  let truncated = Boolean(treeRes.truncated);
+  let unexpandedTrees: Record<string, string> | undefined;
+
+  if (truncated) {
+    const rootTreeSha = treeRes.sha || treeTarget;
+    const defaultMaxCalls = token ? 40 : 14;
+    const liveRemaining = currentRateLimit.core.remaining;
+    const maxCalls = Number.isFinite(liveRemaining)
+      ? Math.max(1, Math.min(defaultMaxCalls, Math.max(1, liveRemaining - 4)))
+      : defaultMaxCalls;
+
+    onProgress?.(
+      `Árbol truncado por GitHub en ${canonicalFullName}: completando carpetas raíz y subárboles…`
+    );
+
+    const hydrated = await hydrateTruncatedGitTree({
+      rootTreeSha,
+      rootDirPath: '',
+      initialEntries: entries,
+      maxCalls,
+      concurrency: 3,
+      signal,
+      onProgress: ({ callsUsed, maxCalls: cap, currentDir }) => {
+        onProgress?.(
+          `Completando árbol de ${canonicalFullName} (${callsUsed}/${cap}): ${currentDir}…`
+        );
+      },
+      fetchTree,
+    });
+
+    entries = hydrated.entries;
+    truncated = hydrated.truncated;
+    if (Object.keys(hydrated.unexpandedTrees).length > 0) {
+      unexpandedTrees = hydrated.unexpandedTrees;
+    }
+  }
 
   const result: CachedGitTree = {
     fullName: canonicalFullName,
@@ -5546,7 +5981,8 @@ export async function fetchRepoGitTree(
     commitSha,
     isPrivate,
     fetchedAt: Date.now(),
-    truncated: Boolean(treeRes.truncated),
+    truncated,
+    unexpandedTrees,
     entries,
   };
 

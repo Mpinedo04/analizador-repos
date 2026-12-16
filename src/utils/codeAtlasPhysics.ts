@@ -265,7 +265,8 @@ export function buildVisibleAtlasGraph(params: {
       const metricVal = getDirMetricValue(agg, metric, false);
       const sizingVal = getDirMetricValue(agg, metric, true);
       const { stats } = getLanguageBreakdown(agg, metric);
-      const expandable = agg.childDirs.length > 0 || agg.childFiles.length > 0;
+      const hasUnexpandedSubtree = Boolean(repo.unexpandedTrees && agg.path in repo.unexpandedTrees);
+      const expandable = agg.childDirs.length > 0 || agg.childFiles.length > 0 || hasUnexpandedSubtree;
       const ringStats = stats.filter((s) => s.percentage > 0).slice(0, 6);
 
       pushNode({

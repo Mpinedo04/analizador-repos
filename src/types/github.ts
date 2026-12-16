@@ -617,6 +617,8 @@ export interface CachedGitTree {
   isPrivate?: boolean;
   fetchedAt: number;
   truncated: boolean;
+  /** Subtree directories (`dirPath -> treeSha`) that remained truncated after initial BFS hydration and can be loaded on demand */
+  unexpandedTrees?: Record<string, string>;
   entries: GitTreeApiEntry[];
 }
 
@@ -688,6 +690,8 @@ export interface AtlasRepoModel {
   isPrivate?: boolean;
   fetchedAt: number;
   truncated: boolean;
+  /** Remaining truncated subtrees (`dirPath -> treeSha`) eligible for on-demand hydration when opened */
+  unexpandedTrees?: Record<string, string>;
   isDemo: boolean;
   files: Map<string, AtlasFileEntry>;
   dirs: Map<string, AtlasDirAgg>;

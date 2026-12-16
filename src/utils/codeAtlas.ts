@@ -7,6 +7,7 @@ import type {
   AtlasRepoModel,
   AtlasSizeMetric,
   CachedGitTree,
+  GitTreeApiEntry,
 } from '../types/github';
 
 /** Maximum concurrent API requests for blob line counting (matching userscript) */
@@ -717,6 +718,10 @@ export function buildAtlasRepoModel(
     isPrivate: tree.isPrivate,
     fetchedAt: tree.fetchedAt,
     truncated: tree.truncated,
+    unexpandedTrees:
+      tree.unexpandedTrees && Object.keys(tree.unexpandedTrees).length > 0
+        ? { ...tree.unexpandedTrees }
+        : undefined,
     isDemo,
     files: new Map(),
     dirs: new Map([['', createDirAgg('', tree.name)]]),
@@ -828,6 +833,129 @@ export function buildAtlasRepoModel(
   }
 
   return repo;
+}
+
+/**
+ * Merges on-demand fetched subtree entries into an existing `AtlasRepoModel` in place,
+ * deduplicating any directories or files already present so existing line counts & metrics
+ * are never double-counted or lost.
+ */
+export function mergeSubtreeIntoAtlasRepo(
+  repo: AtlasRepoModel,
+  hydratedDirPath: string,
+  entries: GitTreeApiEntry[],
+  childUnexpandedTrees: Record<string, string>,
+  lookupCachedLines: (sha: string) => AtlasLineCountResult | undefined,
+  stillTruncated = false
+): { addedFiles: number; addedDirs: number } {
+  let addedDirs = 0;
+  let addedFiles = 0;
+  const newlyAddedFiles: AtlasFileEntry[] = [];
+
+  const ensureDir = (dirPath: string): AtlasDirAgg => {
+    let existing = repo.dirs.get(dirPath);
+    if (existing) return existing;
+
+    const chain = ancestors(dirPath);
+    for (let i = 1; i < chain.length; i += 1) {
+      ensureDir(chain[i]);
+    }
+    existing = createDirAgg(dirPath, repo.name);
+    repo.dirs.set(dirPath, existing);
+    addedDirs += 1;
+    if (existing.parentPath !== null) {
+      const parentAgg = repo.dirs.get(existing.parentPath);
+      if (parentAgg && !parentAgg.childDirs.includes(dirPath)) {
+        parentAgg.childDirs.push(dirPath);
+      }
+    }
+    return existing;
+  };
+
+  for (const entry of entries) {
+    if (entry.type === 'tree') {
+      ensureDir(entry.path);
+    }
+  }
+
+  for (const entry of entries) {
+    if (entry.type !== 'blob') continue;
+    if (repo.files.has(entry.path)) continue;
+
+    const size = Math.max(0, entry.size ?? 0);
+    const symlink = entry.mode === '120000';
+    const text = !symlink && isTextCandidate(entry.path, size);
+    const lang = detectLanguage(entry.path, { isBinary: !text && !symlink, isSymlink: symlink });
+
+    const parts = entry.path.split('/');
+    const name = parts[parts.length - 1];
+    const dir = parts.length > 1 ? parts.slice(0, -1).join('/') : '';
+    const depth = parts.length;
+
+    const file: AtlasFileEntry = {
+      path: entry.path,
+      name,
+      dir,
+      depth,
+      size,
+      sha: entry.sha,
+      text,
+      symlink,
+      binary: !text && !symlink,
+      done: false,
+      lines: 0,
+      nonBlank: 0,
+      language: lang.name,
+      languageColor: lang.color,
+    };
+
+    repo.files.set(entry.path, file);
+    newlyAddedFiles.push(file);
+    addedFiles += 1;
+
+    const shaList = repo.bySha.get(entry.sha);
+    if (shaList) shaList.push(entry.path);
+    else repo.bySha.set(entry.sha, [entry.path]);
+
+    const parentAgg = ensureDir(dir);
+    parentAgg.childFiles.push(entry.path);
+
+    for (const d of ancestors(entry.path)) {
+      const agg = ensureDir(d);
+      agg.size += size;
+      agg.files += 1;
+      agg.pending += 1;
+      addLanguageRecord(agg.languages, lang.name, lang.color, {
+        bytes: size,
+        files: 1,
+      });
+    }
+  }
+
+  for (const file of newlyAddedFiles) {
+    if (!file.text) {
+      applyLinesToFile(repo, file.path, null);
+      continue;
+    }
+    const cached = lookupCachedLines(file.sha);
+    if (cached !== undefined) {
+      applyLinesToFile(repo, file.path, cached);
+    }
+  }
+
+  // Update remaining unexpanded subtrees cleanly
+  const nextUnexpanded: Record<string, string> = { ...(repo.unexpandedTrees ?? {}) };
+  delete nextUnexpanded[hydratedDirPath];
+  for (const [subPath, subSha] of Object.entries(childUnexpandedTrees)) {
+    nextUnexpanded[subPath] = subSha;
+  }
+
+  const remainingKeys = Object.keys(nextUnexpanded);
+  repo.unexpandedTrees = remainingKeys.length > 0 ? nextUnexpanded : undefined;
+  repo.truncated = stillTruncated || remainingKeys.length > 0;
+  repo.revision += 1;
+
+  return { addedFiles, addedDirs };
 }
 
 /**

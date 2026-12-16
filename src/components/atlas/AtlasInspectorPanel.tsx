@@ -51,6 +51,7 @@ interface AtlasInspectorPanelProps {
   onCountFolderNow: (repoFullName: string, dirPath: string) => void;
   onOpenRadiography: (fullName: string, fromDemo?: boolean) => void;
   onOpenFileCode?: (repo: AtlasRepoModel, file: AtlasFileEntry) => void;
+  onHydrateSubtree?: (repoFullName: string, dirPath: string) => void;
 }
 
 type ChildSortKey = 'metric' | 'bytes' | 'name';
@@ -69,6 +70,7 @@ export function AtlasInspectorPanel({
   onCountFolderNow,
   onOpenRadiography,
   onOpenFileCode,
+  onHydrateSubtree,
 }: AtlasInspectorPanelProps) {
   const [childSort, setChildSort] = useState<ChildSortKey>('metric');
 
@@ -111,19 +113,26 @@ export function AtlasInspectorPanel({
     const dirRows = activeDirAgg.childDirs
       .map((p) => activeRepo.dirs.get(p))
       .filter((d): d is AtlasDirAgg => Boolean(d))
-      .map((d) => ({
-        kind: 'dir' as const,
-        key: makeNodeKey(activeRepo.fullName, 'dir', d.path),
-        path: d.path,
-        name: d.name,
-        depth: d.depth,
-        color: getDepthPalette(d.depth).color,
-        metricVal: getDirMetricValue(d, metric, false),
-        bytes: d.size,
-        label: formatDirLinesLabel(d, metric),
-        sub: `${formatExactInt(d.files)} arch. · ${formatBytes(d.size)}`,
-        pending: d.pending,
-      }));
+      .map((d) => {
+        const isPartialSubtree = Boolean(activeRepo.unexpandedTrees?.[d.path]);
+        return {
+          kind: 'dir' as const,
+          key: makeNodeKey(activeRepo.fullName, 'dir', d.path),
+          path: d.path,
+          name: d.name,
+          depth: d.depth,
+          color: getDepthPalette(d.depth).color,
+          metricVal: getDirMetricValue(d, metric, false),
+          bytes: d.size,
+          label: isPartialSubtree && d.files === 0 ? 'Bajo demanda' : formatDirLinesLabel(d, metric),
+          sub: isPartialSubtree
+            ? d.files > 0
+              ? `${formatExactInt(d.files)} arch. · parcial (clic para completar)`
+              : 'Subárbol pendiente · clic para cargar'
+            : `${formatExactInt(d.files)} arch. · ${formatBytes(d.size)}`,
+          pending: d.pending,
+        };
+      });
 
     const fileRows = activeDirAgg.childFiles
       .map((p) => activeRepo.files.get(p))
@@ -324,7 +333,11 @@ export function AtlasInspectorPanel({
                 )}
 
                 {!historical && !activeFile && activeDirAgg && (
-                  activeDirAgg.pending === 0 ? (
+                  activeRepo.unexpandedTrees?.[activeDirAgg.path] ? (
+                    <span className="inline-flex items-center gap-1 rounded-full border border-amber-500/40 bg-amber-500/15 px-2 py-0.5 text-[10px] text-amber-200">
+                      Subárbol parcial
+                    </span>
+                  ) : activeDirAgg.pending === 0 ? (
                     <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[10px] text-emerald-300">
                       <CheckCircle2 className="h-3 w-3" />
                       100% exacto
@@ -371,13 +384,31 @@ export function AtlasInspectorPanel({
                   Centrar
                 </button>
               )}
-              {!activeFile && activeDirAgg && (activeDirAgg.childDirs.length > 0 || activeDirAgg.childFiles.length > 0) && (
+              {!activeFile &&
+                activeDirAgg &&
+                (activeDirAgg.childDirs.length > 0 ||
+                  activeDirAgg.childFiles.length > 0 ||
+                  Boolean(activeRepo.unexpandedTrees?.[activeDirAgg.path])) && (
                 <button
                   type="button"
                   onClick={() => onToggleExpandDir(activeRepo.fullName, activeDirAgg.path)}
                   className="inline-flex items-center gap-1 rounded-lg border border-indigo-500/40 bg-indigo-500/15 px-2.5 py-1 text-[11px] font-medium text-indigo-200 hover:bg-indigo-500/25"
                 >
                   {selectedNode?.expanded ? 'Colapsar' : 'Desplegar'}
+                </button>
+              )}
+              {!activeFile &&
+                activeDirAgg &&
+                activeRepo.unexpandedTrees?.[activeDirAgg.path] &&
+                onHydrateSubtree &&
+                !activeRepo.isDemo &&
+                !historical && (
+                <button
+                  type="button"
+                  onClick={() => onHydrateSubtree(activeRepo.fullName, activeDirAgg.path)}
+                  className="inline-flex items-center gap-1 rounded-lg border border-sky-500/40 bg-sky-500/15 px-2.5 py-1 text-[11px] font-medium text-sky-200 hover:bg-sky-500/25"
+                >
+                  Completar carpeta
                 </button>
               )}
               {!activeFile && activeDirAgg && activeDirAgg.pending > 0 && !activeRepo.isDemo && !historical && (

@@ -20,7 +20,9 @@ import {
   isSvgPath,
   isTextCandidate,
   mergeRepoLanguages,
+  mergeSubtreeIntoAtlasRepo,
 } from './codeAtlas';
+import { buildVisibleAtlasGraph } from './codeAtlasPhysics';
 
 describe('codeAtlas domain engine (userscript exact parity)', () => {
   it('counts lines and nonBlank lines identically to the userscript across LF, CRLF, empty, and NUL binaries', () => {
@@ -202,5 +204,78 @@ describe('codeAtlas domain engine (userscript exact parity)', () => {
     const rendersBreakdown = getLanguageBreakdown(repo.dirs.get('renders')!, 'lines');
     expect(rendersBreakdown.basis).toBe('bytes_no_text');
     expect(rendersBreakdown.stats[0]).toMatchObject({ language: 'Imágenes', percentage: 100 });
+  });
+
+  it('merges on-demand hydrated subtrees without double-counting existing files and marks unexpanded folders expandable', () => {
+    const tree: CachedGitTree = {
+      fullName: 'openai/math-sample',
+      owner: 'openai',
+      name: 'math-sample',
+      ref: 'main',
+      fetchedAt: Date.now(),
+      truncated: true,
+      unexpandedTrees: {
+        'lean/OAI': 'sha-oai',
+        preprints: 'sha-preprints',
+      },
+      entries: [
+        { path: 'lean', mode: '040000', type: 'tree', sha: 'sha-lean' },
+        { path: 'lean/OAI', mode: '040000', type: 'tree', sha: 'sha-oai' },
+        { path: 'lean/OAI/Analysis.lean', mode: '100644', type: 'blob', sha: 's-ana', size: 1000 },
+        { path: 'preprints', mode: '040000', type: 'tree', sha: 'sha-preprints' },
+      ],
+    };
+
+    const cached = new Map<string, AtlasLineCountResult>([
+      ['s-ana', { lines: 50, nonBlank: 40 }],
+      ['s-comb', { lines: 120, nonBlank: 95 }],
+    ]);
+    const repo = buildAtlasRepoModel(tree, (sha) => cached.get(sha));
+
+    // Even though `preprints` has 0 loaded files yet, it is in unexpandedTrees -> must be expandable!
+    const rootKey = 'openai/math-sample::dir::';
+    const graphBefore = buildVisibleAtlasGraph({
+      repos: [repo],
+      visibleRepoKeys: new Set(['openai/math-sample']),
+      expandedKeys: new Set([rootKey]),
+      expandedClusterKeys: new Set(),
+      metric: 'lines',
+    });
+    const preprintsNode = graphBefore.nodeByKey.get('openai/math-sample::dir::preprints');
+    expect(preprintsNode?.expandable).toBe(true);
+
+    // Hydrate lean/OAI with both an existing duplicate file and a newly discovered file
+    const firstMerge = mergeSubtreeIntoAtlasRepo(
+      repo,
+      'lean/OAI',
+      [
+        { path: 'lean/OAI/Analysis.lean', mode: '100644', type: 'blob', sha: 's-ana', size: 1000 },
+        { path: 'lean/OAI/Combinatorics', mode: '040000', type: 'tree', sha: 'sha-comb' },
+        { path: 'lean/OAI/Combinatorics/Graph.lean', mode: '100644', type: 'blob', sha: 's-comb', size: 2400 },
+      ],
+      {},
+      (sha) => cached.get(sha)
+    );
+
+    expect(firstMerge).toEqual({ addedFiles: 1, addedDirs: 1 });
+    expect(repo.dirs.get('')!.files).toBe(2); // No duplicate counting!
+    expect(repo.dirs.get('')!.lines).toBe(170); // 50 + 120
+    expect(repo.dirs.get('lean/OAI')!.size).toBe(3400);
+    expect(repo.truncated).toBe(true); // preprints still pending
+    expect(repo.unexpandedTrees).toEqual({ preprints: 'sha-preprints' });
+
+    // Hydrate final remaining folder `preprints` -> truncated flips cleanly to false!
+    const secondMerge = mergeSubtreeIntoAtlasRepo(
+      repo,
+      'preprints',
+      [{ path: 'preprints/paper.pdf', mode: '100644', type: 'blob', sha: 's-pdf', size: 50_000 }],
+      {},
+      (sha) => cached.get(sha)
+    );
+    expect(secondMerge).toEqual({ addedFiles: 1, addedDirs: 0 });
+    expect(repo.truncated).toBe(false);
+    expect(repo.unexpandedTrees).toBeUndefined();
+    expect(repo.dirs.get('preprints')!.files).toBe(1);
+    expect(repo.dirs.get('')!.files).toBe(3);
   });
 });

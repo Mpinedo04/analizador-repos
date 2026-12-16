@@ -48,6 +48,7 @@ import {
   GitHubApiError,
   fetchGitHubProfileAndRepos,
   fetchRepoGitTree,
+  fetchRepoSubtree,
 } from '../../services/githubApi';
 import {
   clearLocCache,
@@ -75,6 +76,7 @@ import {
   formatExactInt,
   makeNodeKey,
   mergeRepoLanguages,
+  mergeSubtreeIntoAtlasRepo,
 } from '../../utils/codeAtlas';
 import { buildAtlasTourStops, type AtlasTourStop } from '../../utils/atlasTour';
 import { type AtlasGraphNode, buildVisibleAtlasGraph } from '../../utils/codeAtlasPhysics';
@@ -277,6 +279,9 @@ export function CodeAtlasView({
   const [orgInput, setOrgInput] = useState('');
   const [loadingRepo, setLoadingRepo] = useState(false);
   const [loadingLabel, setLoadingLabel] = useState<string | null>(null);
+  const [hydratingSubtreeLabel, setHydratingSubtreeLabel] = useState<string | null>(null);
+  const [topologyVersion, setTopologyVersion] = useState(0);
+  const hydratingSubtreesRef = useRef<Set<string>>(new Set());
   const [formError, setFormError] = useState<string | null>(null);
   const [apiError, setApiError] = useState<{
     message: string;
@@ -350,26 +355,32 @@ export function CodeAtlasView({
   const globalProgress = useMemo(() => {
     let totalFiles = 0;
     let pendingFiles = 0;
-    const truncatedRepos: string[] = [];
+    const truncatedRepos: Array<{ fullName: string; unexpandedCount: number }> = [];
     for (const r of repos) {
       const root = r.dirs.get('');
       if (!root) continue;
       totalFiles += root.files;
       pendingFiles += root.pending;
-      if (r.truncated) truncatedRepos.push(r.fullName);
+      if (r.truncated) {
+        truncatedRepos.push({
+          fullName: r.fullName,
+          unexpandedCount: r.unexpandedTrees ? Object.keys(r.unexpandedTrees).length : 0,
+        });
+      }
     }
     const doneFiles = Math.max(0, totalFiles - pendingFiles);
     const pct = totalFiles > 0 ? Math.round((doneFiles / totalFiles) * 100) : 100;
     return { totalFiles, pendingFiles, doneFiles, pct, truncatedRepos };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [repos, repos.map((r) => r.revision).join(',')]);
+  }, [repos, repos.map((r) => r.revision).join(','), topologyVersion]);
 
   // Decouple high-frequency line-count ticks from heavy 5k-node graph rebuilds while
   // keeping the header counter and Inspector 100% live:
   // - In `bytes` or historical mode, line counting never affects graph geometry at all.
   // - In `lines`/`nonBlank` mode on large expanded graphs (>300 nodes) with active streaming,
   //   coalesce visual graph refreshes to 1200ms and flush immediately on finish, pause, or expand.
-  const rawGraphRevisions = historical || metric === 'bytes' ? '' : revisions;
+  const rawGraphRevisions =
+    historical ? '' : metric === 'bytes' ? `t:${topologyVersion}` : `${revisions}|t:${topologyVersion}`;
   const [graphRevisions, setGraphRevisions] = useState(rawGraphRevisions);
   const lastGraphSyncAtRef = useRef(0);
   const lastGraphNodeCountRef = useRef(0);
@@ -418,6 +429,7 @@ export function CodeAtlasView({
   }, [
     visibleRepos,
     graphRevisions,
+    topologyVersion,
     visibleRepoKeys,
     expandedKeys,
     expandedClusterKeys,
@@ -487,7 +499,9 @@ export function CodeAtlasView({
             : `Cargando árbol de ${t.fullName}…`
         );
         try {
-          const tree = await fetchRepoGitTree(t.owner, t.repo);
+          const tree = await fetchRepoGitTree(t.owner, t.repo, {
+            onProgress: (msg) => setLoadingLabel(msg),
+          });
           const model = buildAtlasRepoModel(tree, getCachedBlobLines, false);
           loadedBatch.push(model);
           loaderRef.current?.registerRepo(model);
@@ -647,6 +661,55 @@ export function CodeAtlasView({
     void loadRepositories(chosen, { replace: false });
   };
 
+  const hydrateSubtreeOnDemand = useCallback(
+    async (repoFullName: string, dirPath: string) => {
+      const model = reposByFullName.get(repoFullName.toLowerCase());
+      if (!model || model.isDemo || model.snapshotAt != null) return;
+      const treeSha = model.unexpandedTrees?.[dirPath];
+      if (!treeSha) return;
+
+      const dedupeKey = `${model.fullName.toLowerCase()}::${dirPath}`;
+      if (hydratingSubtreesRef.current.has(dedupeKey)) return;
+      hydratingSubtreesRef.current.add(dedupeKey);
+      setHydratingSubtreeLabel(`Cargando subárbol ${dirPath || model.fullName}…`);
+
+      try {
+        const res = await fetchRepoSubtree(model.owner, model.name, dirPath, treeSha, {
+          onProgress: (msg) => setHydratingSubtreeLabel(msg),
+        });
+        const stillIrreducible = res.truncated && Object.keys(res.unexpandedTrees).length === 0;
+        mergeSubtreeIntoAtlasRepo(
+          model,
+          dirPath,
+          res.entries,
+          res.unexpandedTrees,
+          getCachedBlobLines,
+          stillIrreducible
+        );
+        loaderRef.current?.enqueue(model, dirPath, true);
+        setTopologyVersion((v) => v + 1);
+        setRevisionTick((n) => n + 1);
+      } catch (err) {
+        if ((err as Error)?.name !== 'AbortError') {
+          setApiError({
+            message:
+              err instanceof GitHubApiError
+                ? err.message
+                : `No se pudo completar la carpeta "${dirPath || model.fullName}".`,
+            isRateLimit: err instanceof GitHubApiError && err.type === 'rate_limit',
+            resetAt: err instanceof GitHubApiError ? err.resetAt : null,
+          });
+        }
+      } finally {
+        hydratingSubtreesRef.current.delete(dedupeKey);
+        if (hydratingSubtreesRef.current.size === 0) {
+          setHydratingSubtreeLabel(null);
+        }
+      }
+    },
+    [reposByFullName]
+  );
+
   const toggleExpandDir = useCallback(
     (repoFullName: string, dirPath: string) => {
       const key = makeNodeKey(repoFullName, 'dir', dirPath);
@@ -661,13 +724,17 @@ export function CodeAtlasView({
       } else {
         next.add(key);
         const model = reposByFullName.get(repoFullName.toLowerCase());
-        if (model && !model.isDemo && model.snapshotAt == null && model.dirs.get(dirPath)?.pending) {
-          loaderRef.current?.enqueue(model, dirPath, true);
+        if (model && !model.isDemo && model.snapshotAt == null) {
+          if (model.unexpandedTrees?.[dirPath]) {
+            void hydrateSubtreeOnDemand(repoFullName, dirPath);
+          } else if (model.dirs.get(dirPath)?.pending) {
+            loaderRef.current?.enqueue(model, dirPath, true);
+          }
         }
       }
       setExpandedKeys(next);
     },
-    [expandedKeys, reposByFullName]
+    [expandedKeys, reposByFullName, hydrateSubtreeOnDemand]
   );
 
   const handleNodeClick = useCallback(
@@ -710,6 +777,9 @@ export function CodeAtlasView({
             return next;
           });
         }
+        if (kind === 'dir' && repoModel.unexpandedTrees?.[path]) {
+          void hydrateSubtreeOnDemand(repoFullName, path);
+        }
       }
       setSelectedKey(nodeKey);
       setFocusRequest((prev) => ({ key: nodeKey, seq: (prev?.seq ?? 0) + 1 }));
@@ -721,7 +791,7 @@ export function CodeAtlasView({
             : '';
       setWalkLocation({ kind: 'dir', repoFullName, dirPath: targetDir, wing: 0 });
     },
-    [reposByFullName]
+    [reposByFullName, hydrateSubtreeOnDemand]
   );
 
   const handleNavigateWalkLocation = useCallback(
@@ -753,12 +823,16 @@ export function CodeAtlasView({
         }
         setSelectedKey(key);
         const model = reposByFullName.get(next.repoFullName.toLowerCase());
-        if (model && !model.isDemo && model.snapshotAt == null && model.dirs.get(next.dirPath)?.pending) {
-          loaderRef.current?.enqueue(model, next.dirPath, true);
+        if (model && !model.isDemo && model.snapshotAt == null) {
+          if (model.unexpandedTrees?.[next.dirPath]) {
+            void hydrateSubtreeOnDemand(next.repoFullName, next.dirPath);
+          } else if (model.dirs.get(next.dirPath)?.pending) {
+            loaderRef.current?.enqueue(model, next.dirPath, true);
+          }
         }
       }
     },
-    [reposByFullName]
+    [reposByFullName, hydrateSubtreeOnDemand]
   );
 
   const handleEnterWalkMode = useCallback(() => {
@@ -792,19 +866,29 @@ export function CodeAtlasView({
   const handleExpandOneLevel = () => {
     const next = new Set(expandedKeys);
     const priorities = new Map<AtlasRepoModel, Set<string>>();
+    const unexpandedCandidates: Array<{ repoFullName: string; dirPath: string }> = [];
     for (const node of graph.nodes) {
       if ((node.kind !== 'repo' && node.kind !== 'dir') || !node.expandable || node.expanded) continue;
       next.add(node.key);
       const model = reposByFullName.get(node.repoFullName.toLowerCase());
-      if (model && !model.isDemo && model.snapshotAt == null && model.dirs.get(node.path)?.pending) {
-        const paths = priorities.get(model) ?? new Set<string>();
-        paths.add(node.path);
-        priorities.set(model, paths);
+      if (model && !model.isDemo && model.snapshotAt == null) {
+        if (model.unexpandedTrees?.[node.path]) {
+          unexpandedCandidates.push({ repoFullName: node.repoFullName, dirPath: node.path });
+        } else if (model.dirs.get(node.path)?.pending) {
+          const paths = priorities.get(model) ?? new Set<string>();
+          paths.add(node.path);
+          priorities.set(model, paths);
+        }
       }
     }
     if (next.size === expandedKeys.size) return;
     setExpandedKeys(next);
     for (const [repo, paths] of priorities) loaderRef.current?.enqueue(repo, paths, true);
+    if (unexpandedCandidates.length > 0 && unexpandedCandidates.length <= 2) {
+      for (const c of unexpandedCandidates) {
+        void hydrateSubtreeOnDemand(c.repoFullName, c.dirPath);
+      }
+    }
   };
 
   const handleCollapseAll = () => {
@@ -2155,13 +2239,19 @@ export function CodeAtlasView({
 
         <AtlasHistoryBar state={history} />
 
-        {/* Inline notices (loading, rate-limit, truncated, cache cleared) */}
-        {(loadingRepo || apiError || cacheNotice || loaderStatus.rateLimited || globalProgress.truncatedRepos.length > 0) && (
+        {/* Inline notices (loading, subtree hydration, rate-limit, truncated, cache cleared) */}
+        {(loadingRepo || hydratingSubtreeLabel || apiError || cacheNotice || loaderStatus.rateLimited || globalProgress.truncatedRepos.length > 0) && (
           <div className="space-y-1.5 border-t border-zinc-800/70 bg-[#0d0d14] px-3 py-2 text-[11px]">
             {loadingRepo && loadingLabel && (
               <div className="flex items-center gap-2 text-indigo-200">
                 <Loader2 className="h-3.5 w-3.5 animate-spin text-indigo-400" />
                 <span>{loadingLabel}</span>
+              </div>
+            )}
+            {!loadingRepo && hydratingSubtreeLabel && (
+              <div className="flex items-center gap-2 text-sky-200">
+                <Loader2 className="h-3.5 w-3.5 animate-spin text-sky-400" />
+                <span>{hydratingSubtreeLabel}</span>
               </div>
             )}
             {apiError && (
@@ -2192,8 +2282,20 @@ export function CodeAtlasView({
             )}
             {globalProgress.truncatedRepos.length > 0 && (
               <p className="text-amber-200">
-                ⚠ Repositorio muy grande (árbol truncado por GitHub):{' '}
-                <span className="font-mono">{globalProgress.truncatedRepos.join(', ')}</span>.
+                ⚠ Repositorio enorme (raíz completa, algunas subcarpetas profundas bajo demanda):{' '}
+                {globalProgress.truncatedRepos.map((r, idx) => (
+                  <span key={r.fullName}>
+                    {idx > 0 && ', '}
+                    <span className="font-mono">{r.fullName}</span>
+                    {r.unexpandedCount > 0 && (
+                      <span className="text-amber-300/90">
+                        {' '}
+                        ({r.unexpandedCount} {r.unexpandedCount === 1 ? 'carpeta' : 'carpetas'} al hacer clic)
+                      </span>
+                    )}
+                  </span>
+                ))}
+                .
               </p>
             )}
           </div>
@@ -2658,6 +2760,9 @@ export function CodeAtlasView({
                   }
                 }}
                 onOpenRadiography={onOpenRadiography}
+                onHydrateSubtree={(repoFullName, dirPath) => {
+                  void hydrateSubtreeOnDemand(repoFullName, dirPath);
+                }}
                 onOpenFileCode={handleOpenFileCode}
               />
             </div>

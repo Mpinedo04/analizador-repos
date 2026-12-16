@@ -30,12 +30,14 @@ const DEV_RANGE_CACHE_PREFIX = 'repopulse_devs_v1:';
 const BOT_MONITOR_CACHE_PREFIX = 'repopulse_bot_v2:';
 const SANITATION_CACHE_PREFIX = 'repopulse_sanitation_v1:';
 const SANITATION_SUBSET_CACHE_PREFIX = 'repopulse_sanitation_sub_v1:';
-const TREE_CACHE_PREFIX = 'repopulse_tree_v1:';
+const TREE_CACHE_PREFIX = 'repopulse_tree_v2:';
 const LOC_SHA_CACHE_KEY = 'repopulse_loc_sha_v1';
 const WATCHLISTS_KEY = 'repopulse_watchlists_v1';
 const RECENT_REPOS_KEY = 'repopulse_recent_repos_v1';
 
 const MAX_LOC_SHA_ENTRIES = 6000;
+const MAX_LOCALSTORAGE_TREE_ENTRIES = 12000;
+const MAX_MEM_GIT_TREES = 6;
 
 const ALL_CACHE_PREFIXES = [
   CACHE_PREFIX,
@@ -50,6 +52,7 @@ const ALL_CACHE_PREFIXES = [
   SANITATION_CACHE_PREFIX,
   SANITATION_SUBSET_CACHE_PREFIX,
   TREE_CACHE_PREFIX,
+  'repopulse_tree_v1:',
 ];
 
 export const CACHE_TTL_MS = 15 * 60 * 1000; // 15 minutes
@@ -91,6 +94,7 @@ export function setStoredToken(token: string): void {
       atlasPages.clear();
       atlasWeight = 0;
       atlasIdentity = '';
+      memGitTreeCache.clear();
     }
     if (!trimmed) {
       localStorage.removeItem(TOKEN_KEY);
@@ -584,10 +588,31 @@ export function addRecentRepo(fullName: string): string[] {
 // Git Tree Cache (15-min TTL) & Immutable Blob SHA Line-Count Cache
 // ============================================================================
 
+const memGitTreeCache = new Map<string, CachedGitTree>();
+
+function setMemGitTree(key: string, tree: CachedGitTree): void {
+  memGitTreeCache.delete(key);
+  memGitTreeCache.set(key, tree);
+  while (memGitTreeCache.size > MAX_MEM_GIT_TREES) {
+    const oldestKey = memGitTreeCache.keys().next().value;
+    if (oldestKey === undefined) break;
+    memGitTreeCache.delete(oldestKey);
+  }
+}
+
 export function getCachedGitTree(fullName: string, ref?: string): CachedGitTree | null {
+  const suffix = ref ? `${fullName.toLowerCase()}@${ref}` : `${fullName.toLowerCase()}@default`;
+  const key = `${TREE_CACHE_PREFIX}${suffix}`;
+
+  const memHit = memGitTreeCache.get(key);
+  if (memHit) {
+    if (Date.now() - memHit.fetchedAt <= CACHE_TTL_MS) {
+      return memHit;
+    }
+    memGitTreeCache.delete(key);
+  }
+
   try {
-    const suffix = ref ? `${fullName.toLowerCase()}@${ref}` : `${fullName.toLowerCase()}@default`;
-    const key = `${TREE_CACHE_PREFIX}${suffix}`;
     const raw = localStorage.getItem(key);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as CachedGitTree;
@@ -599,6 +624,7 @@ export function getCachedGitTree(fullName: string, ref?: string): CachedGitTree 
       localStorage.removeItem(key);
       return null;
     }
+    setMemGitTree(key, parsed);
     return parsed;
   } catch {
     return null;
@@ -606,9 +632,21 @@ export function getCachedGitTree(fullName: string, ref?: string): CachedGitTree 
 }
 
 export function setCachedGitTree(tree: CachedGitTree, asDefault = true): void {
-  safeSetCacheItem(`${TREE_CACHE_PREFIX}${tree.fullName.toLowerCase()}@${tree.ref}`, tree);
+  const refKey = `${TREE_CACHE_PREFIX}${tree.fullName.toLowerCase()}@${tree.ref}`;
+  const defaultKey = `${TREE_CACHE_PREFIX}${tree.fullName.toLowerCase()}@default`;
+
+  // Always cache in memory for fast tab-session reuse (supports 100k+ entry repos safely)
+  setMemGitTree(refKey, tree);
   if (asDefault) {
-    safeSetCacheItem(`${TREE_CACHE_PREFIX}${tree.fullName.toLowerCase()}@default`, tree);
+    setMemGitTree(defaultKey, tree);
+  }
+
+  // Only persist compact trees to localStorage so giant repos never trigger QuotaExceededError evictions
+  if (tree.entries.length <= MAX_LOCALSTORAGE_TREE_ENTRIES) {
+    safeSetCacheItem(refKey, tree);
+    if (asDefault) {
+      safeSetCacheItem(defaultKey, tree);
+    }
   }
 }
 
