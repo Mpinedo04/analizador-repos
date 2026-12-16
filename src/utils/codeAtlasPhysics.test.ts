@@ -8,6 +8,7 @@ import {
   buildVisibleAtlasGraph,
   computeAdaptive3DFogDensity,
   countPinnedBodies,
+  nodeMatchesAtlasFilters,
   stepAtlasPhysics,
   syncPhysicsBodies,
   translateSubtree,
@@ -178,5 +179,41 @@ describe('codeAtlasPhysics', () => {
     expect(mid).toBeLessThan(near);
     expect(far).toBe(0);
     expect(computeAdaptive3DFogDensity(450, true)).toBe(0);
+  });
+
+  it('filters repo and folder spheres cleanly by depth level (Repo, N1..N5, N6+) and composes with language filter', () => {
+    const repos = buildDemoAtlasFamily();
+    const repo = repos[0]; // storytold/photocraft
+    const expanded = new Set<string>();
+    for (const dir of repo.dirs.values()) {
+      expanded.add(makeNodeKey(repo.fullName, 'dir', dir.path));
+    }
+    const graph = buildVisibleAtlasGraph({
+      repos: [repo],
+      visibleRepoKeys: new Set([repo.fullName.toLowerCase()]),
+      expandedKeys: expanded,
+      expandedClusterKeys: new Set(),
+      metric: 'lines',
+    });
+
+    const repoNode = graph.nodes.find((n) => n.kind === 'repo')!;
+    const n1Src = graph.nodes.find((n) => n.kind === 'dir' && n.depth === 1 && n.name === 'src')!;
+    const n2Dir = graph.nodes.find((n) => n.kind === 'dir' && n.depth === 2)!;
+    const rootFile = graph.nodes.find((n) => n.kind === 'file' && n.name === 'package.json')!;
+
+    // Depth 1 (N1) matches ONLY depth-1 folder spheres, NOT Repo, NOT N2, and NOT depth-1 root files
+    expect(nodeMatchesAtlasFilters(n1Src, null, 1, '')).toBe(true);
+    expect(nodeMatchesAtlasFilters(repoNode, null, 1, '')).toBe(false);
+    expect(nodeMatchesAtlasFilters(n2Dir, null, 1, '')).toBe(false);
+    expect(nodeMatchesAtlasFilters(rootFile, null, 1, '')).toBe(false);
+
+    // Depth 0 (Repo) matches ONLY root repo sphere
+    expect(nodeMatchesAtlasFilters(repoNode, null, 0, '')).toBe(true);
+    expect(nodeMatchesAtlasFilters(n1Src, null, 0, '')).toBe(false);
+
+    // Composes with languageFilter (AND): src has TypeScript, assets does not
+    const n1Assets = graph.nodes.find((n) => n.kind === 'dir' && n.depth === 1 && n.name === 'assets')!;
+    expect(nodeMatchesAtlasFilters(n1Src, 'TypeScript', 1, '')).toBe(true);
+    expect(nodeMatchesAtlasFilters(n1Assets, 'TypeScript', 1, '')).toBe(false);
   });
 });

@@ -13,6 +13,7 @@ import type { AtlasGraphNode, AtlasVisibleGraph, PhysicsBody } from '../../utils
 import {
   countPinnedBodies,
   displayRadius,
+  nodeMatchesAtlasFilters,
   syncPhysicsBodies,
   translateSubtree,
   unpinAllBodies,
@@ -30,6 +31,7 @@ interface CodeAtlas2DWebGLCanvasProps {
   metric: AtlasSizeMetric;
   selectedKey: string | null;
   languageFilter: string | null;
+  depthFilter?: number | null;
   searchQuery: string;
   showLabels: boolean;
   focusRequest: { key: string; seq: number } | null;
@@ -62,30 +64,6 @@ interface LabelPoolSlot {
 
 const MAX_LABELS = 96;
 
-function nodeMatchesFilters(
-  node: AtlasGraphNode,
-  languageFilter: string | null,
-  searchQuery: string
-): boolean {
-  const q = searchQuery.trim().toLowerCase();
-  const matchesSearch =
-    !q ||
-    node.name.toLowerCase().includes(q) ||
-    node.path.toLowerCase().includes(q) ||
-    node.repoFullName.toLowerCase().includes(q);
-
-  if (!matchesSearch) return false;
-  if (!languageFilter) return true;
-
-  if (node.kind === 'file' && node.fileEntry) {
-    return node.fileEntry.language === languageFilter;
-  }
-  if ((node.kind === 'repo' || node.kind === 'dir') && node.dirAgg) {
-    return Boolean(node.dirAgg.languages[languageFilter]?.files);
-  }
-  return false;
-}
-
 function shortNodeMetric(node: AtlasGraphNode, metric: AtlasSizeMetric): string {
   if (node.touches !== undefined) {
     return node.touches === 0 && node.partialHeat
@@ -111,6 +89,7 @@ export default function CodeAtlas2DWebGLCanvas({
   metric,
   selectedKey,
   languageFilter,
+  depthFilter = null,
   searchQuery,
   showLabels,
   focusRequest,
@@ -192,6 +171,7 @@ export default function CodeAtlas2DWebGLCanvas({
     metric,
     selectedKey,
     languageFilter,
+    depthFilter,
     searchQuery,
     showLabels,
     layoutMode,
@@ -207,6 +187,7 @@ export default function CodeAtlas2DWebGLCanvas({
     metric,
     selectedKey,
     languageFilter,
+    depthFilter,
     searchQuery,
     showLabels,
     layoutMode,
@@ -556,7 +537,8 @@ export default function CodeAtlas2DWebGLCanvas({
     graphRef.current = graph;
     const spawned = syncPhysicsBodies(graph, bodiesRef.current, false);
     if (layoutMode === 'grid') {
-      gridLayoutRef.current = computeAtlasGridLayout(graph, false, languageFilter);
+      const gridLang = depthFilter === null ? languageFilter : null;
+      gridLayoutRef.current = computeAtlasGridLayout(graph, false, gridLang);
       if (spawned > 0) {
         // Place newly revealed nodes near their grid target so expansion feels immediate
         for (const [k, pt] of gridLayoutRef.current.positions) {
@@ -594,12 +576,13 @@ export default function CodeAtlas2DWebGLCanvas({
       setHoveredNode(graph.nodeByKey.get(hoveredKeyRef.current) ?? null);
     }
     propsRef.current.onPinnedCountChange(countPinnedBodies(bodiesRef.current));
-  }, [graph, layoutMode, languageFilter, syncInstances, simulation]);
+  }, [graph, layoutMode, languageFilter, depthFilter, gravityEnabled, syncInstances, simulation]);
 
   // Reframe smoothly whenever switching between Graph and Grid layout or toggling language filter in Grid
   useEffect(() => {
     if (layoutMode === 'grid') {
-      gridLayoutRef.current = computeAtlasGridLayout(graphRef.current, false, languageFilter);
+      const gridLang = depthFilter === null ? languageFilter : null;
+      gridLayoutRef.current = computeAtlasGridLayout(graphRef.current, false, gridLang);
       if (
         hoveredKeyRef.current &&
         gridLayoutRef.current.filteredLanguage &&
@@ -615,7 +598,7 @@ export default function CodeAtlas2DWebGLCanvas({
       const timer = setTimeout(fitView, 160);
       return () => clearTimeout(timer);
     }
-  }, [layoutMode, languageFilter, fitView, simulation]);
+  }, [layoutMode, languageFilter, depthFilter, fitView, simulation]);
 
   useEffect(() => {
     if (unpinSignal > 0) {
@@ -687,6 +670,7 @@ export default function CodeAtlas2DWebGLCanvas({
         metric: activeMetric,
         selectedKey: activeSelected,
         languageFilter: activeLang,
+        depthFilter: activeDepth,
         searchQuery: activeSearch,
         showLabels: activeLabels,
         layoutMode: activeLayout,
@@ -743,7 +727,7 @@ export default function CodeAtlas2DWebGLCanvas({
         reducedMotion ? 0 : frameTime
       );
 
-      const hasFilter = Boolean(activeLang || activeSearch.trim());
+      const hasFilter = Boolean(activeLang || activeDepth !== null || activeSearch.trim());
       const hoveredKey = hoveredKeyRef.current;
       const draggingKey = draggingNodeKeyRef.current;
 
@@ -778,11 +762,12 @@ export default function CodeAtlas2DWebGLCanvas({
         const px = b.x + (fixed ? 0 : Math.cos(frameTime * 0.85 + b.phase) * 1.8);
         const py = b.y + (fixed ? 0 : Math.sin(frameTime * 1.15 + b.phase * 1.3) * 2.1);
 
-        const matches = !hasFilter || nodeMatchesFilters(node, activeLang, activeSearch);
+        const matches = !hasFilter || nodeMatchesAtlasFilters(node, activeLang, activeDepth, activeSearch);
         const radius = displayRadius(node, ts);
         const fade = node.transition?.exiting ? radius / node.transition.from : 1;
         const dimAlpha = activeXray ? 0.06 : 0.16;
-        const alpha = (hasFilter && !matches && !isHovered && !isSelected ? dimAlpha : 1) * fade;
+        const dimmed = hasFilter && !matches && !isHovered && (activeDepth !== null || !isSelected);
+        const alpha = (dimmed ? dimAlpha : 1) * fade;
 
         instances.updateNode(
           rec,
@@ -792,7 +777,7 @@ export default function CodeAtlas2DWebGLCanvas({
           radius,
           alpha,
           isHovered,
-          isSelected,
+          isSelected && !dimmed,
           !isGrid && Boolean(b.pinned),
           cam.zoom
         );
@@ -801,7 +786,7 @@ export default function CodeAtlas2DWebGLCanvas({
       instances.flush(
         focusPathSet,
         hasFilter,
-        (node) => !hasFilter || nodeMatchesFilters(node, activeLang, activeSearch),
+        (node) => !hasFilter || nodeMatchesAtlasFilters(node, activeLang, activeDepth, activeSearch),
         isGrid
       );
       renderer.render(scene, camera);
@@ -863,7 +848,7 @@ export default function CodeAtlas2DWebGLCanvas({
           const isShape = node.kind === 'file' || node.kind === 'cluster';
 
           let matches = true;
-          if (hasFilter) matches = nodeMatchesFilters(node, activeLang, activeSearch);
+          if (hasFilter) matches = nodeMatchesAtlasFilters(node, activeLang, activeDepth, activeSearch);
 
           const wantsLabel = isShape
             ? node.kind === 'cluster' ||
@@ -915,6 +900,7 @@ export default function CodeAtlas2DWebGLCanvas({
 
         candidates.sort((a, b) => {
           if (a.isHovered !== b.isHovered) return a.isHovered ? -1 : 1;
+          if (hasFilter && a.matches !== b.matches) return a.matches ? -1 : 1;
           if (a.isSelected !== b.isSelected) return a.isSelected ? -1 : 1;
           const aKind = a.node.kind === 'repo' ? 0 : a.node.kind === 'dir' ? 1 : 2;
           const bKind = b.node.kind === 'repo' ? 0 : b.node.kind === 'dir' ? 1 : 2;
@@ -928,14 +914,15 @@ export default function CodeAtlas2DWebGLCanvas({
 
         for (let i = 0; i < candidates.length; i += 1) {
           const c = candidates[i];
-          if (used >= MAX_LABELS && !c.isHovered && !c.isSelected) break;
+          const isActiveSelected = c.isSelected && !(hasFilter && !c.matches && activeDepth !== null);
+          if (used >= MAX_LABELS && !c.isHovered && !isActiveSelected) break;
 
           const x1 = c.sx - c.estW / 2 - 5;
           const x2 = c.sx + c.estW / 2 + 5;
           const y1 = c.sy - 4;
           const y2 = c.sy + c.estH + 4;
 
-          if (!c.isHovered && !c.isSelected) {
+          if (!c.isHovered && !isActiveSelected) {
             let overlaps = false;
             for (let j = 0; j < placed.length; j += 1) {
               const box = placed[j];
@@ -972,19 +959,19 @@ export default function CodeAtlas2DWebGLCanvas({
           const { el } = slot;
           const isRepo = c.node.kind === 'repo';
           const isShape = c.node.kind === 'file' || c.node.kind === 'cluster';
-          const dimmed = hasFilter && !c.matches && !c.isHovered && !c.isSelected;
-          const zIndex = c.isHovered ? '20' : c.isSelected ? '15' : isRepo ? '10' : '5';
+          const dimmed = hasFilter && !c.matches && !c.isHovered && (activeDepth !== null || !c.isSelected);
+          const zIndex = c.isHovered ? '20' : c.isSelected && !dimmed ? '15' : c.matches && hasFilter ? '12' : isRepo ? '10' : '5';
           const opacity = dimmed ? '0.2' : '1';
           const fontSize = isRepo ? '11.5px' : isShape ? '10px' : '10.5px';
           const fontWeight = isRepo || c.isHovered ? '700' : '500';
           const color = c.isHovered || isRepo ? '#f4f4f5' : '#d4d4d8';
           const bg = c.isHovered
             ? 'rgba(18, 18, 28, 0.94)'
-            : c.isSelected
+            : c.isSelected && !dimmed
               ? 'rgba(30, 27, 75, 0.9)'
               : 'rgba(10, 10, 16, 0.78)';
           const border =
-            c.isHovered || c.isSelected
+            c.isHovered || (c.isSelected && !dimmed)
               ? `1px solid ${c.node.color}`
               : '1px solid rgba(63, 63, 70, 0.5)';
 
@@ -1076,6 +1063,7 @@ export default function CodeAtlas2DWebGLCanvas({
 
       {layoutMode === 'grid' &&
         languageFilter &&
+        depthFilter === null &&
         !graph.nodes.some((n) => n.kind === 'file' && n.fileEntry?.language === languageFilter) && (
           <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center p-6">
             <div className="rounded-xl border border-zinc-800/90 bg-[#101019]/92 px-4 py-3 text-center text-xs text-zinc-300 shadow-xl backdrop-blur-md">

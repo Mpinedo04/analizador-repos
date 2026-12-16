@@ -1113,6 +1113,45 @@ export function computeAdaptive3DFogDensity(camDist: number, isGrid = false): nu
   return (0.21 * fade * fade) / clamped;
 }
 
+/**
+ * Shared Atlas filter matcher used across 2D WebGL, 2D Canvas and 3D WebGL.
+ * - `depthFilter`: matches repo/folder spheres at the chosen depth (`0` = Repo, `1..5` = N1..N5, `6` = N6+).
+ * - `languageFilter`: matches files of that language or repo/folder spheres containing it.
+ * - `searchQuery`: case-insensitive match on name, path or repo full name.
+ */
+export function nodeMatchesAtlasFilters(
+  node: AtlasGraphNode,
+  languageFilter: string | null,
+  depthFilter: number | null,
+  searchQuery: string
+): boolean {
+  const q = searchQuery.trim().toLowerCase();
+  if (
+    q &&
+    !node.name.toLowerCase().includes(q) &&
+    !node.path.toLowerCase().includes(q) &&
+    !node.repoFullName.toLowerCase().includes(q)
+  ) {
+    return false;
+  }
+
+  if (depthFilter !== null) {
+    if (node.kind !== 'repo' && node.kind !== 'dir') return false;
+    const matchesDepth = depthFilter >= 6 ? node.depth >= 6 : node.depth === depthFilter;
+    if (!matchesDepth) return false;
+  }
+
+  if (!languageFilter) return true;
+
+  if (node.kind === 'file' && node.fileEntry) {
+    return node.fileEntry.language === languageFilter;
+  }
+  if ((node.kind === 'repo' || node.kind === 'dir') && node.dirAgg) {
+    return Boolean(node.dirAgg.languages[languageFilter]?.files);
+  }
+  return false;
+}
+
 export const FRAME_FADE_MS = 420;
 
 // Only the rendering radius changes between snapshots. The metrics, picking

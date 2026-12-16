@@ -159,6 +159,7 @@ export function CodeAtlasView({
   const [showLabels, setShowLabels] = useState(true);
   const [autoRotate3D, setAutoRotate3D] = useState(true);
   const [languageFilter, setLanguageFilter] = useState<string | null>(null);
+  const [depthFilter, setDepthFilter] = useState<number | null>(null);
   const [xrayMode, setXrayMode] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [focusRequest, setFocusRequest] = useState<{ key: string; seq: number } | null>(null);
@@ -424,6 +425,7 @@ export function CodeAtlasView({
         setExpandedClusterKeys(new Set());
         setSelectedKey(null);
         setLanguageFilter(null);
+        setDepthFilter(null);
       }
 
       const loadedBatch: AtlasRepoModel[] = [];
@@ -511,6 +513,7 @@ export function CodeAtlasView({
     setExpandedKeys(new Set());
     setExpandedClusterKeys(new Set());
     setLanguageFilter(null);
+    setDepthFilter(null);
     setSearchQuery('');
     setSelectedKey(makeNodeKey(demoRepos[0].fullName, 'dir', ''));
     setFitSignal((n) => n + 1);
@@ -739,6 +742,7 @@ export function CodeAtlasView({
     setExpandedClusterKeys(new Set());
     setSelectedKey(null);
     setLanguageFilter(null);
+    setDepthFilter(null);
     setSearchQuery('');
     setApiError(null);
   };
@@ -861,7 +865,7 @@ export function CodeAtlasView({
     return () => window.removeEventListener('keydown', onEsc);
   }, [tourIndex, stopTour]);
 
-  // Toggle Rayos X language isolation cleanly
+  // Toggle Rayos X isolation cleanly (intensifies dimming for language or level filter)
   const handleToggleXray = useCallback(() => {
     if (xrayMode) {
       setXrayMode(false);
@@ -869,10 +873,10 @@ export function CodeAtlasView({
       return;
     }
     setXrayMode(true);
-    if (!languageFilter && portfolioMerged.stats.length > 0) {
+    if (!languageFilter && depthFilter === null && portfolioMerged.stats.length > 0) {
       setLanguageFilter(portfolioMerged.stats[0].language);
     }
-  }, [xrayMode, languageFilter, portfolioMerged.stats]);
+  }, [xrayMode, languageFilter, depthFilter, portfolioMerged.stats]);
 
   // Toggle size-sorted 2-section Grid layout (Folders + Files largest -> smallest)
   const handleToggleLayoutMode = useCallback(() => {
@@ -1950,6 +1954,7 @@ export function CodeAtlasView({
                 metric={metric}
                 selectedKey={selectedKey}
                 languageFilter={languageFilter}
+                depthFilter={history.heat ? null : depthFilter}
                 searchQuery={searchQuery}
                 showLabels={showLabels}
                 focusRequest={focusRequest}
@@ -1974,6 +1979,7 @@ export function CodeAtlasView({
                     metric={metric}
                     selectedKey={selectedKey}
                     languageFilter={languageFilter}
+                    depthFilter={history.heat ? null : depthFilter}
                     searchQuery={searchQuery}
                     showLabels={showLabels}
                     focusRequest={focusRequest}
@@ -1997,6 +2003,7 @@ export function CodeAtlasView({
                   metric={metric}
                   selectedKey={selectedKey}
                   languageFilter={languageFilter}
+                  depthFilter={history.heat ? null : depthFilter}
                   searchQuery={searchQuery}
                   showLabels={showLabels}
                   focusRequest={focusRequest}
@@ -2030,6 +2037,7 @@ export function CodeAtlasView({
                 metric={metric}
                 selectedKey={selectedKey}
                 languageFilter={languageFilter}
+                depthFilter={history.heat ? null : depthFilter}
                 searchQuery={searchQuery}
                 showLabels={showLabels}
                 autoRotate={autoRotate3D}
@@ -2112,21 +2120,48 @@ export function CodeAtlasView({
             {legendOpen ? (
               <div className="pointer-events-auto flex max-h-[105px] max-w-full flex-wrap overflow-y-auto items-center gap-x-3 gap-y-1.5 rounded-xl border border-zinc-800/90 bg-[#0c0c13]/88 px-3 py-1.5 text-[10px] shadow-xl backdrop-blur-md">
                 {!history.heat && (
-                <div className="hidden flex-wrap items-center gap-1.5 sm:flex">
-                  <span className="font-semibold text-zinc-400">Bolas (niveles):</span>
-                  {DEPTH_LEVEL_PALETTE.slice(0, 6).map((lvl) => (
-                    <span
-                      key={lvl.depth}
-                      className="inline-flex items-center gap-1 text-zinc-300"
-                      title={lvl.label}
+                <div className="flex flex-wrap items-center gap-1">
+                  <span className="mr-0.5 font-semibold text-zinc-400">Bolas (niveles):</span>
+                  {DEPTH_LEVEL_PALETTE.slice(
+                    0,
+                    graph.nodes.some((n) => (n.kind === 'dir' || n.kind === 'repo') && n.depth >= 6) ? 7 : 6
+                  ).map((lvl) => {
+                    const isActive = depthFilter === lvl.depth;
+                    return (
+                      <button
+                        key={lvl.depth}
+                        type="button"
+                        onClick={() => setDepthFilter(isActive ? null : lvl.depth)}
+                        aria-pressed={isActive}
+                        style={{
+                          borderColor: isActive ? lvl.color : undefined,
+                        }}
+                        title={`Filtrar solo ${lvl.label}`}
+                        className={`inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 transition-colors ${
+                          isActive
+                            ? 'bg-zinc-800 text-white'
+                            : 'border-zinc-800/90 bg-zinc-950/70 text-zinc-300 hover:border-zinc-700'
+                        }`}
+                      >
+                        <span
+                          className="h-2 w-2 rounded-full"
+                          style={{ backgroundColor: lvl.color }}
+                        />
+                        {lvl.short}
+                      </button>
+                    );
+                  })}
+                  {depthFilter !== null && (
+                    <button
+                      type="button"
+                      onClick={() => setDepthFilter(null)}
+                      title="Quitar filtro de nivel"
+                      className="inline-flex items-center gap-0.5 rounded-md border border-indigo-500/40 bg-indigo-500/15 px-1.5 py-0.5 text-indigo-200 hover:bg-indigo-500/25"
                     >
-                      <span
-                        className="h-2 w-2 rounded-full"
-                        style={{ backgroundColor: lvl.color }}
-                      />
-                      {lvl.short}
-                    </span>
-                  ))}
+                      <X className="h-2.5 w-2.5" />
+                      Quitar nivel
+                    </button>
+                  )}
                 </div>
 
                 )}
