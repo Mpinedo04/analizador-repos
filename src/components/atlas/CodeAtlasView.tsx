@@ -182,12 +182,12 @@ export function CodeAtlasView({
   const [tourIndex, setTourIndex] = useState<number>(-1);
   const [tourPlaying, setTourPlaying] = useState(false);
 
-  const dimSlider = useSlidingIndicator<HTMLDivElement>(dimension, [repos.length]);
-  const metricSlider = useSlidingIndicator<HTMLDivElement>(baseMetric, [repos.length]);
-
   // Full-viewport studio chrome state (real fullscreen, collapsible inspector, bottom legend, inline add drawer)
   const atlasStageRef = useRef<HTMLDivElement | null>(null);
   const [isFullscreen, setIsFullscreen] = useState(false);
+
+  const dimSlider = useSlidingIndicator<HTMLDivElement>(dimension, [repos.length, isFullscreen]);
+  const metricSlider = useSlidingIndicator<HTMLDivElement>(baseMetric, [repos.length, isFullscreen]);
   const [inspectorOpen, setInspectorOpen] = useState(() =>
     typeof window !== 'undefined' ? window.innerWidth >= 1024 : true
   );
@@ -205,14 +205,33 @@ export function CodeAtlasView({
             // Fixed-viewport fallback stays active automatically
           });
         }
-      } else if (document.fullscreenElement) {
-        void document.exitFullscreen().catch(() => {
-          // Ignore
-        });
+      } else {
+        if (document.pointerLockElement) {
+          document.exitPointerLock?.();
+        }
+        if (document.fullscreenElement) {
+          void document.exitFullscreen().catch(() => {
+            // Ignore
+          });
+        }
       }
       return next;
     });
   }, []);
+
+  const enterWalkFpsFullscreen = useCallback(() => {
+    setInspectorOpen(false);
+    setIsFullscreen(true);
+    const el = atlasStageRef.current;
+    if (el && typeof el.requestFullscreen === 'function' && !document.fullscreenElement) {
+      void el.requestFullscreen().catch(() => {
+        // Fixed-viewport fallback stays active automatically
+      });
+    }
+  }, []);
+
+  const wasPointerLockedRef = useRef(false);
+  const lastPointerUnlockAtRef = useRef(0);
 
   useEffect(() => {
     const onFsChange = () => {
@@ -220,8 +239,18 @@ export function CodeAtlasView({
         setIsFullscreen(false);
       }
     };
+    const onPointerLockChange = () => {
+      const locked = Boolean(document.pointerLockElement);
+      if (wasPointerLockedRef.current && !locked) {
+        lastPointerUnlockAtRef.current = performance.now();
+      }
+      wasPointerLockedRef.current = locked;
+    };
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && isFullscreen && !codeViewerTarget) {
+        if (document.pointerLockElement || performance.now() - lastPointerUnlockAtRef.current < 260) {
+          return;
+        }
         setIsFullscreen(false);
         if (document.fullscreenElement) {
           void document.exitFullscreen().catch(() => {});
@@ -229,9 +258,11 @@ export function CodeAtlasView({
       }
     };
     document.addEventListener('fullscreenchange', onFsChange);
+    document.addEventListener('pointerlockchange', onPointerLockChange);
     window.addEventListener('keydown', onKeyDown);
     return () => {
       document.removeEventListener('fullscreenchange', onFsChange);
+      document.removeEventListener('pointerlockchange', onPointerLockChange);
       window.removeEventListener('keydown', onKeyDown);
     };
   }, [isFullscreen, codeViewerTarget]);
@@ -693,6 +724,28 @@ export function CodeAtlasView({
       setWalkLocation(next);
       if (next.kind === 'dir') {
         const key = makeNodeKey(next.repoFullName, 'dir', next.dirPath);
+        if (next.dirPath) {
+          const parts = next.dirPath.split('/');
+          const parentsToOpen = [''];
+          for (let i = 1; i < parts.length; i += 1) {
+            parentsToOpen.push(parts.slice(0, i).join('/'));
+          }
+          setExpandedKeys((prev) => {
+            let changed = false;
+            for (const p of parentsToOpen) {
+              if (!prev.has(makeNodeKey(next.repoFullName, 'dir', p))) {
+                changed = true;
+                break;
+              }
+            }
+            if (!changed) return prev;
+            const updated = new Set(prev);
+            for (const p of parentsToOpen) {
+              updated.add(makeNodeKey(next.repoFullName, 'dir', p));
+            }
+            return updated;
+          });
+        }
         setSelectedKey(key);
         const model = reposByFullName.get(next.repoFullName.toLowerCase());
         if (model && !model.isDemo && model.snapshotAt == null && model.dirs.get(next.dirPath)?.pending) {
@@ -1031,9 +1084,25 @@ export function CodeAtlasView({
     });
   }, [fileNodeCount, visibleRepos, expandedKeys]);
 
-  const handleOpenFileCode = useCallback((repo: AtlasRepoModel, file: AtlasFileEntry) => {
-    setCodeViewerTarget({ repo, file });
-  }, []);
+  const walkResumeFpsRef = useRef<(() => void) | null>(null);
+  const resumeFpsAfterViewerRef = useRef(false);
+
+  const handleOpenFileCode = useCallback(
+    (repo: AtlasRepoModel, file: AtlasFileEntry, options?: { wasFpsLocked?: boolean }) => {
+      resumeFpsAfterViewerRef.current = Boolean(options?.wasFpsLocked);
+      setCodeViewerTarget({ repo, file });
+    },
+    []
+  );
+
+  const handleCloseCodeViewer = useCallback(() => {
+    const shouldResumeFps = resumeFpsAfterViewerRef.current;
+    resumeFpsAfterViewerRef.current = false;
+    setCodeViewerTarget(null);
+    if (shouldResumeFps && dimension === 'walk') {
+      walkResumeFpsRef.current?.();
+    }
+  }, [dimension]);
 
   const handleFileDoubleClick = useCallback(
     (node: AtlasGraphNode) => {
@@ -1494,6 +1563,8 @@ export function CodeAtlasView({
     );
   }
 
+  const walkImmersive = dimension === 'walk' && isFullscreen;
+
   // Active Edge-to-Edge Studio Cockpit (uses nearly 100% of screen width & height + real Fullscreen!)
   return (
     <div
@@ -1504,7 +1575,8 @@ export function CodeAtlasView({
           : 'flex h-[calc(100dvh-100px)] max-sm:h-[calc(100dvh-148px)] min-h-[620px] w-full flex-col overflow-hidden rounded-2xl border border-zinc-800/90 bg-[#0b0b10] shadow-2xl'
       }
     >
-      {/* Unified Compact Top Studio Header (1 cohesive bar instead of scattered boxes) */}
+      {/* Unified Compact Top Studio Header (hidden completely in immersive Walk fullscreen) */}
+      {!walkImmersive && (
       <div className="max-h-[55%] shrink-0 overflow-y-auto border-b border-zinc-800/80 bg-[#101016]">
         {/* Row 1: Loaded Repo Chips + Exact Counting Status + Add/Clear */}
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-800/60 px-3 py-1.5">
@@ -2123,6 +2195,7 @@ export function CodeAtlasView({
           <div className="max-h-[48vh] overflow-y-auto">{multiRepoLoaderSection}</div>
         )}
       </div>
+      )}
 
       {/* Main Edge-to-Edge Split Stage: Full-Height 2D/3D Canvas + Collapsible Docked Inspector */}
       <div className="relative flex min-h-0 flex-1 overflow-hidden">
@@ -2224,11 +2297,15 @@ export function CodeAtlasView({
                 languageFilter={languageFilter}
                 searchQuery={searchQuery}
                 isFullscreen={isFullscreen}
+                inspectorOpen={inspectorOpen}
                 onNavigateLocation={handleNavigateWalkLocation}
                 onSelectFile={(repoFullName, file) =>
                   setSelectedKey(makeNodeKey(repoFullName, 'file', file.path))
                 }
                 onOpenFile={handleOpenFileCode}
+                resumeFpsRef={walkResumeFpsRef}
+                onToggleInspector={() => setInspectorOpen((v) => !v)}
+                onEnterFpsFullscreen={enterWalkFpsFullscreen}
                 onToggleFullscreen={toggleFullscreen}
                 onFallbackTo2D={() => setDimension('2d')}
               />
@@ -2327,7 +2404,8 @@ export function CodeAtlasView({
             </div>
           )}
 
-          {/* Integrated Translucent Bottom Visual Legend HUD (zero loose boxes!) */}
+          {/* Integrated Translucent Bottom Visual Legend HUD (hidden in immersive Walk fullscreen) */}
+          {!walkImmersive && (
           <div className="pointer-events-none absolute bottom-2.5 left-3 right-3 z-20 flex items-end justify-between gap-2">
             {legendOpen ? (
               <div className="pointer-events-auto flex max-h-[105px] max-w-full flex-wrap overflow-y-auto items-center gap-x-3 gap-y-1.5 rounded-xl border border-zinc-800/90 bg-[#0c0c13]/88 px-3 py-1.5 text-[10px] shadow-xl backdrop-blur-md">
@@ -2501,6 +2579,7 @@ export function CodeAtlasView({
               </button>
             )}
           </div>
+          )}
         </div>
 
         {/* Collapsible Right Docked Inspector Rail (scrollable flush within viewport height) */}
@@ -2509,11 +2588,24 @@ export function CodeAtlasView({
             aria-label="Inspector de repositorios y carpetas"
             className="absolute inset-y-0 right-0 z-30 flex w-[min(350px,92vw)] shrink-0 flex-col border-l border-zinc-800/90 bg-[#0f0f15]/98 shadow-2xl backdrop-blur-md lg:static lg:z-auto lg:w-[330px] lg:shadow-none xl:w-[360px]"
           >
-            <div className="flex shrink-0 items-center justify-between border-b border-zinc-800/80 px-3.5 py-2 lg:hidden">
-              <span className="text-xs font-semibold text-zinc-200">Inspector</span>
+            <div
+              className={`flex shrink-0 items-center justify-between border-b border-zinc-800/80 px-3.5 py-2 ${
+                walkImmersive ? '' : 'lg:hidden'
+              }`}
+            >
+              <span className="inline-flex items-center gap-2 text-xs font-semibold text-zinc-200">
+                Inspector
+                {walkImmersive && (
+                  <kbd className="rounded border border-zinc-700/80 bg-zinc-900 px-1.5 py-0.5 font-mono text-[10px] font-normal text-zinc-400">
+                    I
+                  </kbd>
+                )}
+              </span>
               <button
                 type="button"
                 onClick={() => setInspectorOpen(false)}
+                aria-label="Ocultar inspector"
+                title="Ocultar inspector (tecla I)"
                 className="rounded-md p-1 text-zinc-400 hover:bg-zinc-800 hover:text-white"
               >
                 <X className="h-4 w-4" />
@@ -2563,7 +2655,8 @@ export function CodeAtlasView({
         <AtlasCodeModal
           repo={codeViewerTarget.repo}
           file={codeViewerTarget.file}
-          onClose={() => setCodeViewerTarget(null)}
+          closeOnKeyE={dimension === 'walk'}
+          onClose={handleCloseCodeViewer}
         />
       )}
     </div>

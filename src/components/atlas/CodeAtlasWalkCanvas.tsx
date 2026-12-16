@@ -10,8 +10,10 @@ import {
   Maximize2,
   Minimize2,
   MousePointerClick,
+  PanelRightClose,
+  PanelRightOpen,
 } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { type MutableRefObject, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import type { AtlasFileEntry, AtlasRepoModel, AtlasSizeMetric } from '../../types/github';
 import { fetchAtlasFileCode, fetchAtlasFileImage } from '../../services/atlasCodeFetcher';
@@ -36,9 +38,17 @@ interface CodeAtlasWalkCanvasProps {
   languageFilter: string | null;
   searchQuery: string;
   isFullscreen: boolean;
+  inspectorOpen: boolean;
   onNavigateLocation: (next: GalleryLocation) => void;
   onSelectFile?: (repoFullName: string, file: AtlasFileEntry) => void;
-  onOpenFile: (repo: AtlasRepoModel, file: AtlasFileEntry) => void;
+  onOpenFile: (
+    repo: AtlasRepoModel,
+    file: AtlasFileEntry,
+    options?: { wasFpsLocked?: boolean }
+  ) => void;
+  resumeFpsRef?: MutableRefObject<(() => void) | null>;
+  onToggleInspector: () => void;
+  onEnterFpsFullscreen: () => void;
   onToggleFullscreen: () => void;
   onFallbackTo2D: () => void;
 }
@@ -532,9 +542,13 @@ export default function CodeAtlasWalkCanvas({
   languageFilter,
   searchQuery,
   isFullscreen,
+  inspectorOpen,
   onNavigateLocation,
   onSelectFile,
   onOpenFile,
+  resumeFpsRef,
+  onToggleInspector,
+  onEnterFpsFullscreen,
   onToggleFullscreen,
   onFallbackTo2D,
 }: CodeAtlasWalkCanvasProps) {
@@ -548,6 +562,8 @@ export default function CodeAtlasWalkCanvas({
 
   const [webglError, setWebglError] = useState<string | null>(null);
   const [pointerLocked, setPointerLocked] = useState(false);
+  const [pendingFpsResume, setPendingFpsResume] = useState(false);
+  const pendingFpsResumeRef = useRef(false);
   const [aimedTarget, setAimedTarget] = useState<WalkTarget | null>(null);
   const [fading, setFading] = useState(false);
 
@@ -571,13 +587,75 @@ export default function CodeAtlasWalkCanvas({
     onNavigateLocation,
     onSelectFile,
     onOpenFile,
+    onToggleInspector,
+    onEnterFpsFullscreen,
   });
   propsRef.current = {
     reposByFullName,
     onNavigateLocation,
     onSelectFile,
     onOpenFile,
+    onToggleInspector,
+    onEnterFpsFullscreen,
   };
+
+  const clearPendingFpsResume = useCallback(() => {
+    pendingFpsResumeRef.current = false;
+    setPendingFpsResume(false);
+  }, []);
+
+  const attemptPointerLock = useCallback((markPendingOnFail: boolean) => {
+    const el = rendererRef.current?.domElement;
+    if (!el || !panelVisibleRef.current) return;
+    if (document.pointerLockElement === el) {
+      pendingFpsResumeRef.current = false;
+      setPendingFpsResume(false);
+      return;
+    }
+    const markPending = () => {
+      if (!markPendingOnFail) return;
+      pendingFpsResumeRef.current = true;
+      setPendingFpsResume(true);
+    };
+    try {
+      const res = el.requestPointerLock?.() as unknown as Promise<void> | undefined;
+      if (res && typeof res.then === 'function') {
+        void res
+          .then(() => {
+            pendingFpsResumeRef.current = false;
+            setPendingFpsResume(false);
+          })
+          .catch(() => {
+            markPending();
+          });
+      } else if (markPendingOnFail) {
+        window.setTimeout(() => {
+          if (document.pointerLockElement !== el && !document.querySelector('dialog[open]')) {
+            markPending();
+          }
+        }, 90);
+      }
+    } catch {
+      markPending();
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!resumeFpsRef) return;
+    resumeFpsRef.current = () => attemptPointerLock(true);
+    return () => {
+      resumeFpsRef.current = null;
+    };
+  }, [resumeFpsRef, attemptPointerLock]);
+
+  useEffect(() => {
+    if (!isFullscreen) {
+      clearPendingFpsResume();
+      if (document.pointerLockElement && document.pointerLockElement === rendererRef.current?.domElement) {
+        document.exitPointerLock?.();
+      }
+    }
+  }, [isFullscreen, clearPendingFpsResume]);
 
   // Player kinematic state (mutated inside rAF at 60 fps, zero React churn)
   const playerRef = useRef({
@@ -634,11 +712,13 @@ export default function CodeAtlasWalkCanvas({
       const file = target.kind === 'frame' ? target.frame.file : target.exhibit.file;
       const repo = propsRef.current.reposByFullName.get(repoFullName.toLowerCase());
       if (!repo) return;
-      if (document.pointerLockElement) {
+      keysRef.current.clear();
+      const wasFpsLocked = document.pointerLockElement === rendererRef.current?.domElement;
+      if (wasFpsLocked) {
         document.exitPointerLock?.();
       }
       propsRef.current.onSelectFile?.(repo.fullName, file);
-      propsRef.current.onOpenFile(repo, file);
+      propsRef.current.onOpenFile(repo, file, { wasFpsLocked });
     },
     [triggerRoomTransition]
   );
@@ -728,6 +808,10 @@ export default function CodeAtlasWalkCanvas({
       if (document.pointerLockElement === renderer.domElement) {
         const hit = pickTargetAt(0, 0);
         if (hit) activateTarget(hit.target);
+        return;
+      }
+      if (pendingFpsResumeRef.current) {
+        attemptPointerLock(false);
         return;
       }
       dragLookRef.current = {
@@ -824,7 +908,7 @@ export default function CodeAtlasWalkCanvas({
         return;
       }
 
-      if (code === 'KeyE' || code === 'Enter') {
+      if ((code === 'KeyE' || code === 'Enter') && !e.repeat) {
         const activeId = aimedIdRef.current;
         if (activeId) {
           const entry = interactiveMapRef.current.get(activeId);
@@ -833,6 +917,16 @@ export default function CodeAtlasWalkCanvas({
             activateTarget(entry.target);
           }
         }
+        return;
+      }
+
+      if (code === 'KeyI' && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault();
+        clearPendingFpsResume();
+        if (document.pointerLockElement) {
+          document.exitPointerLock?.();
+        }
+        propsRef.current.onToggleInspector();
         return;
       }
 
@@ -857,7 +951,12 @@ export default function CodeAtlasWalkCanvas({
     };
 
     const onPointerLockChange = () => {
-      setPointerLocked(document.pointerLockElement === renderer.domElement);
+      const locked = document.pointerLockElement === renderer.domElement;
+      setPointerLocked(locked);
+      if (locked) {
+        pendingFpsResumeRef.current = false;
+        setPendingFpsResume(false);
+      }
     };
 
     const onContextLost = (e: Event) => {
@@ -1024,7 +1123,7 @@ export default function CodeAtlasWalkCanvas({
       cameraRef.current = null;
       roomGroupRef.current = null;
     };
-  }, [activateTarget, triggerRoomTransition]);
+  }, [activateTarget, triggerRoomTransition, attemptPointerLock, clearPendingFpsResume]);
 
   // Rebuild 3D architectural room whenever roomPlan changes (disposing previous room cleanly!)
   useEffect(() => {
@@ -1585,11 +1684,21 @@ export default function CodeAtlasWalkCanvas({
   const requestFpsLock = () => {
     const el = rendererRef.current?.domElement;
     if (!el) return;
+    clearPendingFpsResume();
     if (document.pointerLockElement === el) {
       document.exitPointerLock?.();
     } else {
-      el.requestPointerLock?.();
+      propsRef.current.onEnterFpsFullscreen();
+      attemptPointerLock(false);
     }
+  };
+
+  const handleToggleInspectorClick = () => {
+    clearPendingFpsResume();
+    if (document.pointerLockElement) {
+      document.exitPointerLock?.();
+    }
+    onToggleInspector();
   };
 
   if (webglError) {
@@ -1638,8 +1747,20 @@ export default function CodeAtlasWalkCanvas({
         </div>
       )}
 
+      {/* Subtle one-click fallback if the browser blocked instant Pointer Lock resume (e.g. after Esc or <1.2s cooldown) */}
+      {pendingFpsResume && !pointerLocked && (
+        <button
+          type="button"
+          onClick={() => attemptPointerLock(false)}
+          className="pointer-events-auto absolute left-1/2 top-14 z-20 inline-flex -translate-x-1/2 items-center gap-1.5 rounded-full border border-indigo-400/50 bg-[#0d0d17]/92 px-3 py-1.5 text-[11px] font-medium text-indigo-100 shadow-xl backdrop-blur-md transition-colors hover:bg-indigo-500/25"
+        >
+          <Crosshair className="h-3.5 w-3.5 text-indigo-300" />
+          Haz clic en la escena para retomar cámara FPS
+        </button>
+      )}
+
       {/* Top-Left: Interactive Breadcrumb Navigation & Wing Switcher */}
-      <div className="pointer-events-auto absolute left-3 top-3 z-20 flex max-w-[calc(100%-190px)] flex-wrap items-center gap-1.5">
+      <div className="pointer-events-auto absolute left-3 top-3 z-20 flex max-w-[calc(100%-290px)] flex-wrap items-center gap-1.5">
         {parentDoor && (
           <button
             type="button"
@@ -1716,7 +1837,7 @@ export default function CodeAtlasWalkCanvas({
         )}
       </div>
 
-      {/* Top-Right: Live Overhead Room Minimap + FPS Lock + Fullscreen */}
+      {/* Top-Right: Live Overhead Room Minimap + FPS Lock + Inspector + Fullscreen */}
       <div className="pointer-events-auto absolute right-3 top-3 z-20 flex flex-col items-end gap-2">
         <div className="flex items-center gap-1 rounded-xl border border-zinc-800/90 bg-zinc-950/88 p-1 backdrop-blur-md">
           <button
@@ -1725,8 +1846,8 @@ export default function CodeAtlasWalkCanvas({
             aria-pressed={pointerLocked}
             title={
               pointerLocked
-                ? 'Salir de cámara libre FPS (Esc)'
-                : 'Activar cámara libre FPS con el ratón (Esc para soltar)'
+                ? 'Soltar ratón de cámara FPS (Esc)'
+                : 'Activar cámara libre FPS a pantalla completa (Esc para soltar)'
             }
             className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium transition-colors ${
               pointerLocked
@@ -1739,12 +1860,45 @@ export default function CodeAtlasWalkCanvas({
           </button>
           <button
             type="button"
-            onClick={onToggleFullscreen}
-            title={isFullscreen ? 'Salir de pantalla completa' : 'Pantalla completa'}
-            aria-label={isFullscreen ? 'Salir de pantalla completa' : 'Abrir pantalla completa'}
-            className="rounded-lg p-1.5 text-zinc-300 transition-colors hover:bg-zinc-800 hover:text-white"
+            onClick={handleToggleInspectorClick}
+            aria-pressed={inspectorOpen}
+            title={
+              inspectorOpen
+                ? 'Ocultar panel Inspector (tecla I)'
+                : 'Mostrar panel Inspector (tecla I)'
+            }
+            className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium transition-colors ${
+              inspectorOpen
+                ? 'bg-indigo-500/25 text-indigo-100'
+                : 'text-zinc-300 hover:bg-zinc-800 hover:text-white'
+            }`}
           >
-            {isFullscreen ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
+            {inspectorOpen ? (
+              <PanelRightClose className="h-3.5 w-3.5" />
+            ) : (
+              <PanelRightOpen className="h-3.5 w-3.5" />
+            )}
+            <span>Inspector</span>
+          </button>
+          <button
+            type="button"
+            onClick={onToggleFullscreen}
+            title={isFullscreen ? 'Salir de pantalla completa (Esc)' : 'Pantalla completa'}
+            aria-label={isFullscreen ? 'Salir de pantalla completa' : 'Abrir pantalla completa'}
+            className={`inline-flex items-center gap-1 rounded-lg transition-colors ${
+              isFullscreen
+                ? 'bg-zinc-800/90 px-2 py-1 text-[11px] font-medium text-zinc-100 hover:bg-zinc-700 hover:text-white'
+                : 'p-1.5 text-zinc-300 hover:bg-zinc-800 hover:text-white'
+            }`}
+          >
+            {isFullscreen ? (
+              <>
+                <Minimize2 className="h-3.5 w-3.5" />
+                <span>Salir</span>
+              </>
+            ) : (
+              <Maximize2 className="h-3.5 w-3.5" />
+            )}
           </button>
         </div>
 
@@ -1848,7 +2002,11 @@ export default function CodeAtlasWalkCanvas({
 
       {/* Center-Bottom: Dynamic Aimed Object Inspection Prompt */}
       {aimedTarget && (
-        <div className="pointer-events-none absolute bottom-14 left-1/2 z-20 flex -translate-x-1/2 items-center gap-2.5 rounded-xl border border-indigo-400/45 bg-[#0e0e18]/94 px-3.5 py-2 text-xs shadow-2xl backdrop-blur-md">
+        <div
+          className={`pointer-events-none absolute left-1/2 z-20 flex -translate-x-1/2 items-center gap-2.5 rounded-xl border border-indigo-400/45 bg-[#0e0e18]/94 px-3.5 py-2 text-xs shadow-2xl backdrop-blur-md ${
+            isFullscreen ? 'bottom-5' : 'bottom-14'
+          }`}
+        >
           {aimedTarget.kind === 'door' ? (
             <>
               <DoorOpen className="h-4 w-4 shrink-0" style={{ color: aimedTarget.door.accentColor }} />
@@ -1894,10 +2052,14 @@ export default function CodeAtlasWalkCanvas({
       )}
 
       {/* Bottom-Left: Subtle Controls Legend */}
-      <div className="pointer-events-none absolute bottom-14 left-3 z-10 hidden items-center gap-1.5 rounded-lg border border-zinc-800/80 bg-[#0b0b12]/80 px-2.5 py-1 font-mono text-[10px] text-zinc-400 backdrop-blur-sm md:inline-flex">
+      <div
+        className={`pointer-events-none absolute left-3 z-10 hidden items-center gap-1.5 rounded-lg border border-zinc-800/80 bg-[#0b0b12]/80 px-2.5 py-1 font-mono text-[10px] text-zinc-400 backdrop-blur-sm md:inline-flex ${
+          isFullscreen ? 'bottom-3' : 'bottom-14'
+        }`}
+      >
         <MousePointerClick className="h-3 w-3 text-indigo-400" />
         <span>
-          WASD / Flechas: caminar · Shift: correr · Arrastrar: mirar · Clic / E: abrir · B: subir
+          WASD / Flechas: caminar · Shift: correr · Arrastrar: mirar · Clic / E: abrir · B: subir · I: inspector
         </span>
       </div>
 

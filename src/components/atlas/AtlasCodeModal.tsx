@@ -41,6 +41,7 @@ import { TOKEN_COLOR_CLASS, tokenizeCodeLine } from '../../utils/codeHighlight';
 interface AtlasCodeModalProps {
   repo: AtlasRepoModel;
   file: AtlasFileEntry;
+  closeOnKeyE?: boolean;
   onClose: () => void;
 }
 
@@ -60,10 +61,19 @@ const CHECKER_STYLE = {
   backgroundColor: '#12121a',
 } as const;
 
-export function AtlasCodeModal({ repo, file, onClose }: AtlasCodeModalProps) {
+export function AtlasCodeModal({ repo, file, closeOnKeyE = false, onClose }: AtlasCodeModalProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const codeScrollRef = useRef<HTMLDivElement>(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+
+  const closeSynchronously = () => {
+    if (dialogRef.current?.open) {
+      dialogRef.current.close();
+    }
+    onCloseRef.current();
+  };
 
   const isRaster = isRasterImagePath(file.path) && !file.symlink;
   const isSvg = isSvgPath(file.path) && !file.symlink;
@@ -120,6 +130,28 @@ export function AtlasCodeModal({ repo, file, onClose }: AtlasCodeModalProps) {
       if (modal.open) modal.close();
     };
   }, []);
+
+  // Allow closing the viewer with E in Walk Mode (when not typing inside search/inputs)
+  useEffect(() => {
+    if (!closeOnKeyE) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.code !== 'KeyE' || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName?.toLowerCase();
+      if (tag === 'input' || tag === 'textarea' || tag === 'select' || target?.isContentEditable) {
+        return;
+      }
+      e.preventDefault();
+      e.stopPropagation();
+      e.stopImmediatePropagation();
+      if (dialogRef.current?.open) {
+        dialogRef.current.close();
+      }
+      onCloseRef.current();
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [closeOnKeyE]);
 
   // Load image preview for raster images & SVGs
   useEffect(() => {
@@ -319,10 +351,10 @@ export function AtlasCodeModal({ repo, file, onClose }: AtlasCodeModalProps) {
       aria-label={isImageCapable ? `Visor de ${file.name}` : `Código fuente de ${file.name}`}
       onCancel={(e) => {
         e.preventDefault();
-        onClose();
+        closeSynchronously();
       }}
       onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
+        if (e.target === e.currentTarget) closeSynchronously();
       }}
       className="rp-modal-anim m-auto flex h-[min(86dvh,840px)] w-[calc(100%-1.5rem)] max-w-5xl flex-col overflow-hidden rounded-2xl border border-indigo-400/30 bg-[#0d0d14] p-0 text-zinc-100 shadow-2xl backdrop:bg-black/75 backdrop:backdrop-blur-sm"
     >
@@ -425,10 +457,16 @@ export function AtlasCodeModal({ repo, file, onClose }: AtlasCodeModalProps) {
           )}
           <button
             type="button"
-            onClick={onClose}
+            onClick={closeSynchronously}
             aria-label="Cerrar visor"
-            className="rounded-lg border border-zinc-800 bg-zinc-900/70 p-1.5 text-zinc-400 transition-colors hover:border-zinc-700 hover:text-white"
+            title={closeOnKeyE ? 'Cerrar visor (E o Esc)' : 'Cerrar visor (Esc)'}
+            className="inline-flex items-center gap-1 rounded-lg border border-zinc-800 bg-zinc-900/70 p-1.5 text-zinc-400 transition-colors hover:border-zinc-700 hover:text-white"
           >
+            {closeOnKeyE && (
+              <kbd className="rounded border border-zinc-700/80 bg-zinc-950 px-1 py-0.5 font-mono text-[9px] text-zinc-400">
+                E
+              </kbd>
+            )}
             <X className="h-4 w-4" />
           </button>
         </div>
