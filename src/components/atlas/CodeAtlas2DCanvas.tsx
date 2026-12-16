@@ -31,6 +31,7 @@ interface CodeAtlas2DCanvasProps {
   selectedKey: string | null;
   languageFilter: string | null;
   depthFilter?: number | null;
+  clustersOnlyFilter?: boolean;
   searchQuery: string;
   showLabels: boolean;
   focusRequest: { key: string; seq: number } | null;
@@ -55,9 +56,13 @@ function shortNodeMetric(node: AtlasGraphNode, metric: AtlasSizeMetric): string 
     const b = node.dirAgg?.size ?? node.fileEntry?.size ?? 0;
     return formatBytes(b);
   }
+  if (metric === 'files') {
+    if (node.dirAgg) return `${formatCompactNumber(node.dirAgg.files)} arch.`;
+    if (node.fileEntry) return formatBytes(node.fileEntry.size);
+  }
   if (node.kind === 'file' && node.fileEntry) {
-    if (node.fileEntry.binary) return 'bin';
     if (node.fileEntry.symlink) return 'link';
+    if (node.fileEntry.binary) return formatBytes(node.fileEntry.size);
     if (!node.fileEntry.done) return '…';
   }
   const suffix = node.dirAgg && node.dirAgg.pending > 0 ? '+' : '';
@@ -71,6 +76,7 @@ export function CodeAtlas2DCanvas({
   selectedKey,
   languageFilter,
   depthFilter = null,
+  clustersOnlyFilter = false,
   searchQuery,
   showLabels,
   focusRequest,
@@ -141,6 +147,7 @@ export function CodeAtlas2DCanvas({
     selectedKey,
     languageFilter,
     depthFilter,
+    clustersOnlyFilter,
     searchQuery,
     showLabels,
     layoutMode,
@@ -156,6 +163,7 @@ export function CodeAtlas2DCanvas({
     selectedKey,
     languageFilter,
     depthFilter,
+    clustersOnlyFilter,
     searchQuery,
     showLabels,
     layoutMode,
@@ -172,8 +180,8 @@ export function CodeAtlas2DCanvas({
     graphRef.current = graph;
     const spawned = syncPhysicsBodies(graph, bodiesRef.current, false);
     if (layoutMode === 'grid') {
-      const gridLang = depthFilter === null ? languageFilter : null;
-      gridLayoutRef.current = computeAtlasGridLayout(graph, false, gridLang);
+      const gridLang = !clustersOnlyFilter && depthFilter === null ? languageFilter : null;
+      gridLayoutRef.current = computeAtlasGridLayout(graph, false, gridLang, clustersOnlyFilter);
     } else {
       gridLayoutRef.current = null;
       if (spawned > 0 && graph.nodes.length < WORKER_THRESHOLD) {
@@ -190,7 +198,7 @@ export function CodeAtlas2DCanvas({
       hoveredKeyRef.current &&
       (!graph.nodeByKey.has(hoveredKeyRef.current) ||
         (layoutMode === 'grid' &&
-          gridLayoutRef.current?.filteredLanguage &&
+          (gridLayoutRef.current?.filteredLanguage || gridLayoutRef.current?.clustersOnly) &&
           !gridLayoutRef.current.positions.has(hoveredKeyRef.current)))
     ) {
       hoveredKeyRef.current = null;
@@ -199,7 +207,7 @@ export function CodeAtlas2DCanvas({
       setHoveredNode(graph.nodeByKey.get(hoveredKeyRef.current) ?? null);
     }
     propsRef.current.onPinnedCountChange(countPinnedBodies(bodiesRef.current));
-  }, [graph, layoutMode, languageFilter, depthFilter, gravityEnabled, simulation]);
+  }, [graph, layoutMode, languageFilter, depthFilter, clustersOnlyFilter, gravityEnabled, simulation]);
 
   // Attach native non-passive wheel listener to avoid browser passive-event console errors
   useEffect(() => {
@@ -271,8 +279,8 @@ export function CodeAtlas2DCanvas({
 
   useEffect(() => {
     if (layoutMode === 'grid') {
-      const gridLang = depthFilter === null ? languageFilter : null;
-      gridLayoutRef.current = computeAtlasGridLayout(graphRef.current, false, gridLang);
+      const gridLang = !clustersOnlyFilter && depthFilter === null ? languageFilter : null;
+      gridLayoutRef.current = computeAtlasGridLayout(graphRef.current, false, gridLang, clustersOnlyFilter);
       fitView();
     } else {
       gridLayoutRef.current = null;
@@ -280,7 +288,7 @@ export function CodeAtlas2DCanvas({
       const timer = setTimeout(fitView, 160);
       return () => clearTimeout(timer);
     }
-  }, [layoutMode, languageFilter, depthFilter, fitView, simulation]);
+  }, [layoutMode, languageFilter, depthFilter, clustersOnlyFilter, fitView, simulation]);
 
   // A metric or color change should not cancel the initial fit.
   const hasNodes = graph.nodes.length > 0;
@@ -314,7 +322,8 @@ export function CodeAtlas2DCanvas({
     const nodes = graphRef.current.nodes;
     const bodies = bodiesRef.current;
     const visibleKeys =
-      propsRef.current.layoutMode === 'grid' && gridLayoutRef.current?.filteredLanguage
+      propsRef.current.layoutMode === 'grid' &&
+      (gridLayoutRef.current?.filteredLanguage || gridLayoutRef.current?.clustersOnly)
         ? gridLayoutRef.current.positions
         : null;
     for (let i = nodes.length - 1; i >= 0; i -= 1) {
@@ -397,6 +406,7 @@ export function CodeAtlas2DCanvas({
         selectedKey: activeSelected,
         languageFilter: activeLang,
         depthFilter: activeDepth,
+        clustersOnlyFilter: activeClustersOnly,
         searchQuery: activeSearch,
         showLabels: activeLabels,
         layoutMode: activeLayout,
@@ -468,7 +478,9 @@ export function CodeAtlas2DCanvas({
       ctx.scale(cam.zoom, cam.zoom);
       ctx.translate(-cam.x, -cam.y);
 
-      const hasFilter = Boolean(activeLang || activeDepth !== null || activeSearch.trim());
+      const hasFilter = Boolean(
+        activeLang || activeDepth !== null || activeClustersOnly || activeSearch.trim()
+      );
 
       // Collect ancestor highlight set for selected or hovered node
       const focusPathSet = new Set<string>();
@@ -526,7 +538,10 @@ export function CodeAtlas2DCanvas({
           continue;
         }
         const dstNode = currentGraph.nodeByKey.get(edge.targetKey);
-        const matches = hasFilter && dstNode ? nodeMatchesAtlasFilters(dstNode, activeLang, activeDepth, activeSearch) : true;
+        const matches =
+          hasFilter && dstNode
+            ? nodeMatchesAtlasFilters(dstNode, activeLang, activeDepth, activeSearch, activeClustersOnly)
+            : true;
         if (hasFilter && !matches) {
           dimEdges.push(pSrc.x, pSrc.y, pDst.x, pDst.y);
           continue;
@@ -593,7 +608,7 @@ export function CodeAtlas2DCanvas({
       }
 
       const gl2d = gridLayoutRef.current;
-      const isFilteredGrid = Boolean(isGrid && gl2d?.filteredLanguage);
+      const isFilteredGrid = Boolean(isGrid && (gl2d?.filteredLanguage || gl2d?.clustersOnly));
 
       for (const node of ordered) {
         if (isFilteredGrid && !gl2d!.positions.has(node.key)) continue;
@@ -602,8 +617,11 @@ export function CodeAtlas2DCanvas({
         const pos = positions.get(b)!;
         const isHovered = hoveredKeyRef.current === node.key;
         const isSelected = activeSelected === node.key;
-        const matches = !hasFilter || nodeMatchesAtlasFilters(node, activeLang, activeDepth, activeSearch);
-        const dimmed = hasFilter && !matches && !isHovered && (activeDepth !== null || !isSelected);
+        const matches =
+          !hasFilter ||
+          nodeMatchesAtlasFilters(node, activeLang, activeDepth, activeSearch, activeClustersOnly);
+        const dimmed =
+          hasFilter && !matches && !isHovered && (activeDepth !== null || activeClustersOnly || !isSelected);
         const alpha =
           dimmed
             ? propsRef.current.xrayActive
@@ -770,7 +788,9 @@ export function CodeAtlas2DCanvas({
         const pos = positions.get(b)!;
         const isHovered = hoveredKeyRef.current === node.key;
         const isSelected = activeSelected === node.key;
-        const matches = !hasFilter || nodeMatchesAtlasFilters(node, activeLang, activeDepth, activeSearch);
+        const matches =
+          !hasFilter ||
+          nodeMatchesAtlasFilters(node, activeLang, activeDepth, activeSearch, activeClustersOnly);
 
         const isShape = node.kind === 'file' || node.kind === 'cluster';
         const wantsLabel = isShape
@@ -795,6 +815,10 @@ export function CodeAtlas2DCanvas({
           continue;
         }
 
+        const clusterFolder =
+          node.kind === 'cluster' && activeClustersOnly
+            ? node.clusterFolderPath?.split('/').pop() || node.repoFullName.split('/').pop()
+            : null;
         labelCandidates.push({
           node,
           sx,
@@ -802,7 +826,7 @@ export function CodeAtlas2DCanvas({
           isHovered,
           isSelected,
           matches,
-          primary: node.name,
+          primary: clusterFolder ? `${node.name} · ${clusterFolder}` : node.name,
           secondary: isShape ? null : shortNodeMetric(node, activeMetric),
         });
       }
@@ -824,7 +848,8 @@ export function CodeAtlas2DCanvas({
       ctx.textBaseline = 'top';
 
       for (const c of labelCandidates) {
-        const isActiveSelected = c.isSelected && !(hasFilter && !c.matches && activeDepth !== null);
+        const isActiveSelected =
+          c.isSelected && !(hasFilter && !c.matches && (activeDepth !== null || activeClustersOnly));
         if (placedBoxes.length >= 96 && !c.isHovered && !isActiveSelected) break;
         const isRepo = c.node.kind === 'repo';
         const isShape = c.node.kind === 'file' || c.node.kind === 'cluster';
@@ -862,7 +887,8 @@ export function CodeAtlas2DCanvas({
         }
         placedBoxes.push({ x1, y1, x2, y2 });
 
-        const dimmed = hasFilter && !c.matches && !c.isHovered && (activeDepth !== null || !c.isSelected);
+        const dimmed =
+          hasFilter && !c.matches && !c.isHovered && (activeDepth !== null || activeClustersOnly || !c.isSelected);
         ctx.globalAlpha = dimmed ? 0.18 : 1;
 
         ctx.beginPath();

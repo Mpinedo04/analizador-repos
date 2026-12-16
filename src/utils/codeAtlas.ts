@@ -15,18 +15,73 @@ export const MAX_CONCURRENT_BLOBS = 6;
 /** Files larger than 1 MiB are skipped for line counting (matching userscript) */
 export const MAX_TEXT_BYTES = 1024 * 1024;
 
-/** Exact binary extensions skipped from line counting (matching userscript) */
+/** Binary extensions skipped from text line counting (still classified semantically by type!) */
 export const BINARY_EXT = new Set(
   (
-    'png jpg jpeg gif webp avif bmp ico icns tif tiff psd ai heic ' +
-    'mp3 wav ogg flac m4a aac mp4 mov avi mkv webm ' +
+    'png jpg jpeg jfif gif webp avif bmp ico icns tif tiff psd ai heic heif jxl raw cr2 nef dng ' +
+    'hdr exr dds ktx ktx2 tga pvr astc basis ' +
+    'glb fbx blend blend1 3ds max mb c4d skp usdz usdc abc vrm b3d lwo 3dm ztl zpr spp sbsar drc dwg ' +
+    'uasset umap ubulk uexp uptnl pak ucas utoc upk udk umod ' +
+    'unitypackage unity3d assetbundle cubemap ' +
+    'pck ' +
+    'mp3 wav ogg flac m4a aac aiff opus wma mid midi ' +
+    'mp4 mov avi mkv webm flv wmv m4v ' +
     'woff woff2 ttf otf eot ' +
     'zip gz tgz bz2 xz 7z rar tar jar war apk ipa dmg iso ' +
-    'pdf doc docx xls xlsx ppt pptx odt ' +
-    'exe dll so dylib bin o a lib class pyc wasm ' +
+    'pdf doc docx xls xlsx ppt pptx odt rtf epub ' +
+    'exe dll so dylib bin o a lib class pyc wasm parquet ' +
     'sqlite db lockb'
   ).split(' ')
 );
+
+/** Raster image extensions renderable directly in an HTML <img> element */
+export const RASTER_IMAGE_EXT = new Set([
+  'png',
+  'jpg',
+  'jpeg',
+  'jfif',
+  'gif',
+  'webp',
+  'avif',
+  'bmp',
+  'ico',
+]);
+
+const IMAGE_MIME_BY_EXT: Record<string, string> = {
+  png: 'image/png',
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  jfif: 'image/jpeg',
+  gif: 'image/gif',
+  webp: 'image/webp',
+  avif: 'image/avif',
+  bmp: 'image/bmp',
+  ico: 'image/x-icon',
+  svg: 'image/svg+xml',
+};
+
+export function getFileExtension(path: string): string {
+  const name = (path.split('/').pop() ?? '').toLowerCase();
+  const dot = name.lastIndexOf('.');
+  return dot > 0 ? name.slice(dot + 1) : '';
+}
+
+export function isRasterImagePath(path: string): boolean {
+  return RASTER_IMAGE_EXT.has(getFileExtension(path));
+}
+
+export function isSvgPath(path: string): boolean {
+  return getFileExtension(path) === 'svg';
+}
+
+export function isPreviewableImagePath(path: string): boolean {
+  const ext = getFileExtension(path);
+  return ext === 'svg' || RASTER_IMAGE_EXT.has(ext);
+}
+
+export function getImageMimeType(path: string): string {
+  return IMAGE_MIME_BY_EXT[getFileExtension(path)] ?? 'application/octet-stream';
+}
 
 /** Distinct semantic palette for folder/repo spheres by depth level */
 export const DEPTH_LEVEL_PALETTE = [
@@ -66,6 +121,11 @@ const LANG_BY_EXT: Record<string, LanguageDefinition> = {
   cxx: { name: 'C++', color: '#f34b7d' },
   hpp: { name: 'C++', color: '#f34b7d' },
   hh: { name: 'C++', color: '#f34b7d' },
+  inl: { name: 'C++', color: '#f34b7d' },
+  ipp: { name: 'C++', color: '#f34b7d' },
+  ixx: { name: 'C++', color: '#f34b7d' },
+  cu: { name: 'CUDA', color: '#76b900' },
+  cuh: { name: 'CUDA', color: '#76b900' },
   c: { name: 'C', color: '#78909c' },
   h: { name: 'C / C++', color: '#78909c' },
   go: { name: 'Go', color: '#00add8' },
@@ -100,14 +160,225 @@ const LANG_BY_EXT: Record<string, LanguageDefinition> = {
   wgsl: { name: 'WGSL / Shader', color: '#22d3ee' },
   vert: { name: 'GLSL / Shader', color: '#5686a5' },
   frag: { name: 'GLSL / Shader', color: '#5686a5' },
+  geom: { name: 'GLSL / Shader', color: '#5686a5' },
+  tesc: { name: 'GLSL / Shader', color: '#5686a5' },
+  tese: { name: 'GLSL / Shader', color: '#5686a5' },
+  comp: { name: 'GLSL / Shader', color: '#5686a5' },
   hlsl: { name: 'HLSL / Shader', color: '#5686a5' },
+  fx: { name: 'HLSL / Shader', color: '#5686a5' },
+  fxh: { name: 'HLSL / Shader', color: '#5686a5' },
+  metal: { name: 'Metal / Shader', color: '#8f9ba8' },
+  slang: { name: 'Shader', color: '#5686a5' },
+  // Unreal Engine (projects, plugins, shaders & binary cooked/content assets)
+  uproject: { name: 'Unreal Engine', color: '#3b82f6' },
+  uplugin: { name: 'Unreal Engine', color: '#3b82f6' },
+  upluginmanifest: { name: 'Unreal Engine', color: '#3b82f6' },
+  uhtmanifest: { name: 'Unreal Engine', color: '#3b82f6' },
+  usf: { name: 'Unreal Engine', color: '#3b82f6' },
+  ush: { name: 'Unreal Engine', color: '#3b82f6' },
+  uasset: { name: 'Unreal Engine', color: '#3b82f6' },
+  umap: { name: 'Unreal Engine', color: '#3b82f6' },
+  ubulk: { name: 'Unreal Engine', color: '#3b82f6' },
+  uexp: { name: 'Unreal Engine', color: '#3b82f6' },
+  uptnl: { name: 'Unreal Engine', color: '#3b82f6' },
+  pak: { name: 'Unreal Engine', color: '#3b82f6' },
+  ucas: { name: 'Unreal Engine', color: '#3b82f6' },
+  utoc: { name: 'Unreal Engine', color: '#3b82f6' },
+  upk: { name: 'Unreal Engine', color: '#3b82f6' },
+  udk: { name: 'Unreal Engine', color: '#3b82f6' },
+  umod: { name: 'Unreal Engine', color: '#3b82f6' },
+  // Unity (scenes, prefabs, materials, shaders, assets & packages)
+  unity: { name: 'Unity', color: '#cbd5e1' },
+  prefab: { name: 'Unity', color: '#cbd5e1' },
+  mat: { name: 'Unity', color: '#cbd5e1' },
+  asset: { name: 'Unity', color: '#cbd5e1' },
+  meta: { name: 'Unity', color: '#cbd5e1' },
+  anim: { name: 'Unity', color: '#cbd5e1' },
+  controller: { name: 'Unity', color: '#cbd5e1' },
+  overridecontroller: { name: 'Unity', color: '#cbd5e1' },
+  mask: { name: 'Unity', color: '#cbd5e1' },
+  physicmaterial: { name: 'Unity', color: '#cbd5e1' },
+  physicsmaterial2d: { name: 'Unity', color: '#cbd5e1' },
+  rendertexture: { name: 'Unity', color: '#cbd5e1' },
+  guiskin: { name: 'Unity', color: '#cbd5e1' },
+  fontsettings: { name: 'Unity', color: '#cbd5e1' },
+  lighting: { name: 'Unity', color: '#cbd5e1' },
+  mixer: { name: 'Unity', color: '#cbd5e1' },
+  playable: { name: 'Unity', color: '#cbd5e1' },
+  signal: { name: 'Unity', color: '#cbd5e1' },
+  terrainlayer: { name: 'Unity', color: '#cbd5e1' },
+  spriteatlas: { name: 'Unity', color: '#cbd5e1' },
+  spriteatlasv2: { name: 'Unity', color: '#cbd5e1' },
+  brush: { name: 'Unity', color: '#cbd5e1' },
+  shadergraph: { name: 'Unity', color: '#cbd5e1' },
+  shadersubgraph: { name: 'Unity', color: '#cbd5e1' },
+  vfx: { name: 'Unity', color: '#cbd5e1' },
+  vfxoperator: { name: 'Unity', color: '#cbd5e1' },
+  vfxblock: { name: 'Unity', color: '#cbd5e1' },
+  asmdef: { name: 'Unity', color: '#cbd5e1' },
+  asmref: { name: 'Unity', color: '#cbd5e1' },
+  shader: { name: 'Unity', color: '#cbd5e1' },
+  cginc: { name: 'Unity', color: '#cbd5e1' },
+  cg: { name: 'Unity', color: '#cbd5e1' },
+  compute: { name: 'Unity', color: '#cbd5e1' },
+  hlslinc: { name: 'Unity', color: '#cbd5e1' },
+  uxml: { name: 'Unity', color: '#cbd5e1' },
+  uss: { name: 'Unity', color: '#cbd5e1' },
+  unitypackage: { name: 'Unity', color: '#cbd5e1' },
+  unity3d: { name: 'Unity', color: '#cbd5e1' },
+  assetbundle: { name: 'Unity', color: '#cbd5e1' },
+  cubemap: { name: 'Unity', color: '#cbd5e1' },
+  // Godot Engine
+  gd: { name: 'Godot', color: '#60a5fa' },
+  tscn: { name: 'Godot', color: '#60a5fa' },
+  tres: { name: 'Godot', color: '#60a5fa' },
+  godot: { name: 'Godot', color: '#60a5fa' },
+  gdshader: { name: 'Godot', color: '#60a5fa' },
+  gdshaderinc: { name: 'Godot', color: '#60a5fa' },
+  gdextension: { name: 'Godot', color: '#60a5fa' },
+  escn: { name: 'Godot', color: '#60a5fa' },
+  pck: { name: 'Godot', color: '#60a5fa' },
+  // 3D Models, Scenes & CAD
+  glb: { name: 'Modelos 3D', color: '#f472b6' },
+  gltf: { name: 'Modelos 3D', color: '#f472b6' },
+  fbx: { name: 'Modelos 3D', color: '#f472b6' },
+  obj: { name: 'Modelos 3D', color: '#f472b6' },
+  mtl: { name: 'Modelos 3D', color: '#f472b6' },
+  blend: { name: 'Modelos 3D', color: '#f472b6' },
+  blend1: { name: 'Modelos 3D', color: '#f472b6' },
+  stl: { name: 'Modelos 3D', color: '#f472b6' },
+  dae: { name: 'Modelos 3D', color: '#f472b6' },
+  '3ds': { name: 'Modelos 3D', color: '#f472b6' },
+  ply: { name: 'Modelos 3D', color: '#f472b6' },
+  usd: { name: 'Modelos 3D', color: '#f472b6' },
+  usda: { name: 'Modelos 3D', color: '#f472b6' },
+  usdc: { name: 'Modelos 3D', color: '#f472b6' },
+  usdz: { name: 'Modelos 3D', color: '#f472b6' },
+  abc: { name: 'Modelos 3D', color: '#f472b6' },
+  skp: { name: 'Modelos 3D', color: '#f472b6' },
+  max: { name: 'Modelos 3D', color: '#f472b6' },
+  ma: { name: 'Modelos 3D', color: '#f472b6' },
+  mb: { name: 'Modelos 3D', color: '#f472b6' },
+  c4d: { name: 'Modelos 3D', color: '#f472b6' },
+  vrm: { name: 'Modelos 3D', color: '#f472b6' },
+  b3d: { name: 'Modelos 3D', color: '#f472b6' },
+  x3d: { name: 'Modelos 3D', color: '#f472b6' },
+  x3dv: { name: 'Modelos 3D', color: '#f472b6' },
+  wrl: { name: 'Modelos 3D', color: '#f472b6' },
+  vrml: { name: 'Modelos 3D', color: '#f472b6' },
+  lwo: { name: 'Modelos 3D', color: '#f472b6' },
+  '3dm': { name: 'Modelos 3D', color: '#f472b6' },
+  ztl: { name: 'Modelos 3D', color: '#f472b6' },
+  zpr: { name: 'Modelos 3D', color: '#f472b6' },
+  spp: { name: 'Modelos 3D', color: '#f472b6' },
+  sbs: { name: 'Modelos 3D', color: '#f472b6' },
+  sbsar: { name: 'Modelos 3D', color: '#f472b6' },
+  drc: { name: 'Modelos 3D', color: '#f472b6' },
+  off: { name: 'Modelos 3D', color: '#f472b6' },
+  step: { name: 'Modelos 3D', color: '#f472b6' },
+  stp: { name: 'Modelos 3D', color: '#f472b6' },
+  iges: { name: 'Modelos 3D', color: '#f472b6' },
+  igs: { name: 'Modelos 3D', color: '#f472b6' },
+  dxf: { name: 'Modelos 3D', color: '#f472b6' },
+  dwg: { name: 'Modelos 3D', color: '#f472b6' },
+  scad: { name: 'Modelos 3D', color: '#f472b6' },
+  // HDRI, Environment Maps, GPU Textures & Photometric Lighting
+  hdr: { name: 'HDRI / Texturas', color: '#fb923c' },
+  exr: { name: 'HDRI / Texturas', color: '#fb923c' },
+  dds: { name: 'HDRI / Texturas', color: '#fb923c' },
+  ktx: { name: 'HDRI / Texturas', color: '#fb923c' },
+  ktx2: { name: 'HDRI / Texturas', color: '#fb923c' },
+  tga: { name: 'HDRI / Texturas', color: '#fb923c' },
+  pvr: { name: 'HDRI / Texturas', color: '#fb923c' },
+  astc: { name: 'HDRI / Texturas', color: '#fb923c' },
+  basis: { name: 'HDRI / Texturas', color: '#fb923c' },
+  ies: { name: 'HDRI / Texturas', color: '#fb923c' },
+  cube: { name: 'HDRI / Texturas', color: '#fb923c' },
+  '3dl': { name: 'HDRI / Texturas', color: '#fb923c' },
+  // Raster Images & Design Sources
+  jpg: { name: 'Imágenes', color: '#2dd4bf' },
+  jpeg: { name: 'Imágenes', color: '#2dd4bf' },
+  jfif: { name: 'Imágenes', color: '#2dd4bf' },
+  png: { name: 'Imágenes', color: '#2dd4bf' },
+  webp: { name: 'Imágenes', color: '#2dd4bf' },
+  gif: { name: 'Imágenes', color: '#2dd4bf' },
+  avif: { name: 'Imágenes', color: '#2dd4bf' },
+  bmp: { name: 'Imágenes', color: '#2dd4bf' },
+  ico: { name: 'Imágenes', color: '#2dd4bf' },
+  icns: { name: 'Imágenes', color: '#2dd4bf' },
+  tif: { name: 'Imágenes', color: '#2dd4bf' },
+  tiff: { name: 'Imágenes', color: '#2dd4bf' },
+  heic: { name: 'Imágenes', color: '#2dd4bf' },
+  heif: { name: 'Imágenes', color: '#2dd4bf' },
+  jxl: { name: 'Imágenes', color: '#2dd4bf' },
+  psd: { name: 'Imágenes', color: '#2dd4bf' },
+  ai: { name: 'Imágenes', color: '#2dd4bf' },
+  raw: { name: 'Imágenes', color: '#2dd4bf' },
+  cr2: { name: 'Imágenes', color: '#2dd4bf' },
+  nef: { name: 'Imágenes', color: '#2dd4bf' },
+  dng: { name: 'Imágenes', color: '#2dd4bf' },
+  // Audio, Video, Fonts, Documents, Data & Archives
+  mp3: { name: 'Audio', color: '#a78bfa' },
+  wav: { name: 'Audio', color: '#a78bfa' },
+  ogg: { name: 'Audio', color: '#a78bfa' },
+  flac: { name: 'Audio', color: '#a78bfa' },
+  m4a: { name: 'Audio', color: '#a78bfa' },
+  aac: { name: 'Audio', color: '#a78bfa' },
+  aiff: { name: 'Audio', color: '#a78bfa' },
+  opus: { name: 'Audio', color: '#a78bfa' },
+  wma: { name: 'Audio', color: '#a78bfa' },
+  mid: { name: 'Audio', color: '#a78bfa' },
+  midi: { name: 'Audio', color: '#a78bfa' },
+  mp4: { name: 'Video', color: '#ef4444' },
+  mov: { name: 'Video', color: '#ef4444' },
+  webm: { name: 'Video', color: '#ef4444' },
+  mkv: { name: 'Video', color: '#ef4444' },
+  avi: { name: 'Video', color: '#ef4444' },
+  flv: { name: 'Video', color: '#ef4444' },
+  wmv: { name: 'Video', color: '#ef4444' },
+  m4v: { name: 'Video', color: '#ef4444' },
+  woff: { name: 'Tipografías', color: '#d97706' },
+  woff2: { name: 'Tipografías', color: '#d97706' },
+  ttf: { name: 'Tipografías', color: '#d97706' },
+  otf: { name: 'Tipografías', color: '#d97706' },
+  eot: { name: 'Tipografías', color: '#d97706' },
+  pdf: { name: 'PDF / Documentos', color: '#f87171' },
+  doc: { name: 'PDF / Documentos', color: '#f87171' },
+  docx: { name: 'PDF / Documentos', color: '#f87171' },
+  xls: { name: 'PDF / Documentos', color: '#f87171' },
+  xlsx: { name: 'PDF / Documentos', color: '#f87171' },
+  ppt: { name: 'PDF / Documentos', color: '#f87171' },
+  pptx: { name: 'PDF / Documentos', color: '#f87171' },
+  odt: { name: 'PDF / Documentos', color: '#f87171' },
+  rtf: { name: 'PDF / Documentos', color: '#f87171' },
+  epub: { name: 'PDF / Documentos', color: '#f87171' },
+  csv: { name: 'CSV / Datos', color: '#84cc16' },
+  tsv: { name: 'CSV / Datos', color: '#84cc16' },
+  ndjson: { name: 'CSV / Datos', color: '#84cc16' },
+  jsonl: { name: 'CSV / Datos', color: '#84cc16' },
+  parquet: { name: 'CSV / Datos', color: '#84cc16' },
+  zip: { name: 'Comprimidos', color: '#78716c' },
+  gz: { name: 'Comprimidos', color: '#78716c' },
+  tgz: { name: 'Comprimidos', color: '#78716c' },
+  bz2: { name: 'Comprimidos', color: '#78716c' },
+  xz: { name: 'Comprimidos', color: '#78716c' },
+  '7z': { name: 'Comprimidos', color: '#78716c' },
+  rar: { name: 'Comprimidos', color: '#78716c' },
+  tar: { name: 'Comprimidos', color: '#78716c' },
+  wasm: { name: 'WebAssembly', color: '#654ff0' },
+  wat: { name: 'WebAssembly', color: '#654ff0' },
   sql: { name: 'SQL', color: '#e38c00' },
+  sqlite: { name: 'SQL', color: '#e38c00' },
+  db: { name: 'SQL', color: '#e38c00' },
   graphql: { name: 'GraphQL', color: '#e10098' },
   gql: { name: 'GraphQL', color: '#e10098' },
   proto: { name: 'Protobuf', color: '#64b5f6' },
   sh: { name: 'Shell', color: '#89e051' },
   bash: { name: 'Shell', color: '#89e051' },
   zsh: { name: 'Shell', color: '#89e051' },
+  fish: { name: 'Shell', color: '#89e051' },
+  bat: { name: 'Shell', color: '#89e051' },
+  cmd: { name: 'Shell', color: '#89e051' },
   ps1: { name: 'PowerShell', color: '#0178d4' },
   json: { name: 'JSON', color: '#fbbf24' },
   jsonc: { name: 'JSON', color: '#fbbf24' },
@@ -119,7 +390,11 @@ const LANG_BY_EXT: Record<string, LanguageDefinition> = {
   mdx: { name: 'Markdown', color: '#38bdf8' },
   txt: { name: 'Texto', color: '#94a3b8' },
   ini: { name: 'Config', color: '#9ca3af' },
+  cfg: { name: 'Config', color: '#9ca3af' },
+  conf: { name: 'Config', color: '#9ca3af' },
+  properties: { name: 'Config', color: '#9ca3af' },
   env: { name: 'Config', color: '#9ca3af' },
+  lock: { name: 'Config', color: '#9ca3af' },
   cmake: { name: 'CMake', color: '#da3434' },
   nix: { name: 'Nix', color: '#7e7eff' },
   tf: { name: 'Terraform', color: '#844fba' },
@@ -135,8 +410,16 @@ const LANG_BY_BASENAME: Record<string, LanguageDefinition> = {
   justfile: { name: 'Makefile', color: '#427819' },
   license: { name: 'Texto', color: '#94a3b8' },
   '.gitignore': { name: 'Config', color: '#9ca3af' },
+  '.gitattributes': { name: 'Config', color: '#9ca3af' },
+  '.dockerignore': { name: 'Config', color: '#9ca3af' },
   '.editorconfig': { name: 'Config', color: '#9ca3af' },
   '.npmrc': { name: 'Config', color: '#9ca3af' },
+  '.prettierrc': { name: 'Config', color: '#9ca3af' },
+  '.eslintrc': { name: 'Config', color: '#9ca3af' },
+  '.browserslistrc': { name: 'Config', color: '#9ca3af' },
+  '.env': { name: 'Config', color: '#9ca3af' },
+  '.env.example': { name: 'Config', color: '#9ca3af' },
+  '.env.local': { name: 'Config', color: '#9ca3af' },
 };
 
 export const BINARY_LANGUAGE: LanguageDefinition = {
@@ -155,25 +438,28 @@ export const OTHER_TEXT_LANGUAGE: LanguageDefinition = {
 };
 
 /**
- * Detects programming language & GitHub Linguist color from a repository path.
+ * Detects programming language, game-engine asset, 3D model, HDRI, image or media format
+ * from a repository path. Known extensions ALWAYS keep their semantic type even when binary
+ * or > 1 MiB (so `.jpg`, `.glb`, `.hdr`, `.uasset`, or large `.html` never collapse into "Binario").
  */
 export function detectLanguage(
   path: string,
   options: { isBinary?: boolean; isSymlink?: boolean } = {}
 ): LanguageDefinition {
   if (options.isSymlink) return SYMLINK_LANGUAGE;
-  if (options.isBinary) return BINARY_LANGUAGE;
 
   const base = (path.split('/').pop() ?? '').toLowerCase();
   if (LANG_BY_BASENAME[base]) return LANG_BY_BASENAME[base];
   if (base.startsWith('dockerfile.')) return LANG_BY_BASENAME.dockerfile;
+  if (base.startsWith('.env.')) return { name: 'Config', color: '#9ca3af' };
 
   const dot = base.lastIndexOf('.');
   if (dot > 0) {
     const ext = base.slice(dot + 1);
-    if (BINARY_EXT.has(ext)) return BINARY_LANGUAGE;
     if (LANG_BY_EXT[ext]) return LANG_BY_EXT[ext];
+    if (BINARY_EXT.has(ext)) return BINARY_LANGUAGE;
   }
+  if (options.isBinary) return BINARY_LANGUAGE;
   return OTHER_TEXT_LANGUAGE;
 }
 
@@ -295,7 +581,9 @@ export function applyLinesToFile(
     f.binary = !f.symlink;
     f.lines = 0;
     f.nonBlank = 0;
-    if (!f.symlink && prevLang !== BINARY_LANGUAGE.name) {
+    // Preserve semantic asset categories (Imágenes, Modelos 3D, HDRI, Unreal, Unity, HTML >1MB...)
+    // Only demote unclassified "Otro texto" files to generic "Binario" when NUL bytes are detected.
+    if (!f.symlink && prevLang === OTHER_TEXT_LANGUAGE.name) {
       f.language = BINARY_LANGUAGE.name;
       f.languageColor = BINARY_LANGUAGE.color;
     }
@@ -499,6 +787,7 @@ export function buildAtlasRepoModel(
  * - `'lines'`: exact counted lines (falls back to bytes ONLY when `lines === 0 && pending > 0` for visual radius)
  * - `'nonBlank'`: exact non-blank lines
  * - `'bytes'`: exact Git byte size
+ * - `'files'`: exact total number of files (includes images, 3D models, HDRI, code, etc.)
  */
 export function getDirMetricValue(
   agg: AtlasDirAgg,
@@ -506,6 +795,7 @@ export function getDirMetricValue(
   allowVisualByteFallback = false
 ): number {
   if (metric === 'bytes') return agg.size;
+  if (metric === 'files') return agg.files;
   const val = metric === 'nonBlank' ? agg.nonBlank : agg.lines;
   if (val > 0 || !allowVisualByteFallback) return val;
   // Temporary sizing placeholder ONLY while pending > 0 and 0 lines have arrived yet (never shown as exact LOC!)
@@ -521,6 +811,7 @@ export function getFileMetricValue(
   allowVisualByteFallback = false
 ): number {
   if (metric === 'bytes') return file.size;
+  if (metric === 'files') return 1;
   const val = metric === 'nonBlank' ? file.nonBlank : file.lines;
   if (file.done || !allowVisualByteFallback) return val;
   if (file.text && file.size > 0) {
@@ -529,30 +820,44 @@ export function getFileMetricValue(
   return 0;
 }
 
+export type AtlasBreakdownBasis =
+  | 'lines'
+  | 'nonBlank'
+  | 'bytes'
+  | 'files'
+  | 'bytes_while_counting'
+  | 'bytes_no_text';
+
 /**
- * Computes sorted language percentage breakdown for a directory/repo aggregate.
+ * Computes sorted language & asset type percentage breakdown for a directory/repo aggregate.
  * Strict precision rule:
- * - For `'lines'` / `'nonBlank'`: uses exact counted lines when available (`totalCounted > 0`).
- *   If no text blobs have finished yet (`totalCounted === 0` & `pending > 0`), falls back to bytes
- *   and sets `basis: 'bytes_while_counting'` so the UI explicitly labels it!
+ * - Always computes `filePercentage` (exact share of total files in the folder/repo) for every entry.
+ * - For `'files'`: ranks & weights all types strictly by file count (`basis: 'files'`).
  * - For `'bytes'`: always uses 100% exact Git byte sizes (`basis: 'bytes'`).
+ * - For `'lines'` / `'nonBlank'`: uses exact counted lines when available (`totalCounted > 0`).
+ *   If no text blobs have finished yet (`total === 0 && pending > 0`), uses bytes (`'bytes_while_counting'`).
+ *   If the folder has only non-text assets (`total === 0 && pending === 0`), uses bytes (`'bytes_no_text'`)
+ *   so image/3D/Unreal folders still render rich colored rings instead of empty 0% breakdowns.
  */
 export function getLanguageBreakdown(
   agg: AtlasDirAgg,
   metric: AtlasSizeMetric
 ): {
   stats: AtlasLanguageStat[];
-  basis: 'lines' | 'nonBlank' | 'bytes' | 'bytes_while_counting';
+  basis: AtlasBreakdownBasis;
 } {
   const entries = Object.values(agg.languages).filter((l) => l.files > 0);
   if (entries.length === 0) {
     return { stats: [], basis: metric };
   }
 
-  let effectiveBasis: 'lines' | 'nonBlank' | 'bytes' | 'bytes_while_counting' = metric;
+  const totalFiles = entries.reduce((sum, e) => sum + e.files, 0);
+  let effectiveBasis: AtlasBreakdownBasis = metric;
   let total = 0;
 
-  if (metric === 'bytes') {
+  if (metric === 'files') {
+    total = totalFiles;
+  } else if (metric === 'bytes') {
     total = entries.reduce((sum, e) => sum + e.bytes, 0);
   } else {
     const field = metric === 'nonBlank' ? 'nonBlank' : 'lines';
@@ -563,26 +868,39 @@ export function getLanguageBreakdown(
     if (total === 0 && agg.pending > 0) {
       effectiveBasis = 'bytes_while_counting';
       total = entries.reduce((sum, e) => sum + e.bytes, 0);
+    } else if (total === 0) {
+      const byteSum = entries.reduce((sum, e) => sum + e.bytes, 0);
+      if (byteSum > 0) {
+        effectiveBasis = 'bytes_no_text';
+        total = byteSum;
+      }
     }
   }
 
   const stats: AtlasLanguageStat[] = entries
     .map((e) => {
       const value =
-        effectiveBasis === 'bytes' || effectiveBasis === 'bytes_while_counting'
-          ? e.bytes
-          : effectiveBasis === 'nonBlank'
-            ? e.nonBlank
-            : e.lines;
+        effectiveBasis === 'files'
+          ? e.files
+          : effectiveBasis === 'bytes' ||
+              effectiveBasis === 'bytes_while_counting' ||
+              effectiveBasis === 'bytes_no_text'
+            ? e.bytes
+            : effectiveBasis === 'nonBlank'
+              ? e.nonBlank
+              : e.lines;
       const pct = total > 0 ? Math.round((value / total) * 1000) / 10 : 0;
+      const filePercentage = totalFiles > 0 ? Math.round((e.files / totalFiles) * 1000) / 10 : 0;
       return {
         ...e,
         percentage: pct,
+        filePercentage,
       };
     })
     .filter((s) => s.percentage > 0 || s.files > 0)
     .sort((a, b) => {
       if (b.percentage !== a.percentage) return b.percentage - a.percentage;
+      if (b.files !== a.files) return b.files - a.files;
       return b.bytes - a.bytes;
     });
 
@@ -681,6 +999,9 @@ export function formatBytes(bytes: number): string {
 
 export function formatDirLinesLabel(agg: AtlasDirAgg, metric: AtlasSizeMetric): string {
   if (metric === 'bytes') return formatBytes(agg.size);
+  if (metric === 'files') {
+    return `${formatExactInt(agg.files)} ${agg.files === 1 ? 'archivo' : 'archivos'}`;
+  }
   const value = metric === 'nonBlank' ? agg.nonBlank : agg.lines;
   const suffix = metric === 'nonBlank' ? ' sin vacías' : ' líneas';
   if (agg.pending > 0) {
@@ -691,8 +1012,14 @@ export function formatDirLinesLabel(agg: AtlasDirAgg, metric: AtlasSizeMetric): 
 
 export function formatFileLinesLabel(file: AtlasFileEntry, metric: AtlasSizeMetric): string {
   if (metric === 'bytes') return formatBytes(file.size);
+  if (metric === 'files') return formatBytes(file.size);
   if (file.symlink) return 'enlace';
-  if (file.binary || !file.text) return 'binario';
+  if (file.binary || !file.text) {
+    if (file.size > MAX_TEXT_BYTES && !BINARY_EXT.has(getFileExtension(file.path))) {
+      return `>1 MB · ${formatBytes(file.size)}`;
+    }
+    return file.language !== BINARY_LANGUAGE.name ? formatBytes(file.size) : 'binario';
+  }
   if (!file.done) return '… contando';
   const value = metric === 'nonBlank' ? file.nonBlank : file.lines;
   if (metric === 'nonBlank') return `${formatExactInt(value)} sin vacías`;

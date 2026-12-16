@@ -10,6 +10,9 @@ import {
   countLines,
   detectLanguage,
   getLanguageBreakdown,
+  isPreviewableImagePath,
+  isRasterImagePath,
+  isSvgPath,
   isTextCandidate,
   mergeRepoLanguages,
 } from './codeAtlas';
@@ -110,5 +113,73 @@ describe('codeAtlas domain engine (userscript exact parity)', () => {
     expect(computeSphereRadius(photoLines, photoLines, 0)).toBeGreaterThan(
       computeSphereRadius(tokensLines, photoLines, 0)
     );
+  });
+
+  it('classifies Unreal, Unity, Godot, 3D models, HDRI, images, SVG and large HTML without collapsing into Binario, and computes file percentages', () => {
+    expect(detectLanguage('Game.uproject').name).toBe('Unreal Engine');
+    expect(detectLanguage('Content/Maps/Main.umap', { isBinary: true }).name).toBe('Unreal Engine');
+    expect(detectLanguage('Content/BP_Hero.uasset', { isBinary: true }).name).toBe('Unreal Engine');
+    expect(detectLanguage('Assets/Scenes/Main.unity').name).toBe('Unity');
+    expect(detectLanguage('Assets/Prefabs/Player.prefab').name).toBe('Unity');
+    expect(detectLanguage('scenes/world.tscn').name).toBe('Godot');
+    expect(detectLanguage('dist/collection/SheenChair.glb', { isBinary: true }).name).toBe('Modelos 3D');
+    expect(detectLanguage('dist/assets/dikhololo_night.hdr', { isBinary: true }).name).toBe('HDRI / Texturas');
+    expect(detectLanguage('renders/02_piscina.jpg', { isBinary: true }).name).toBe('Imágenes');
+    expect(detectLanguage('Alzado sur.svg').name).toBe('SVG');
+    expect(detectLanguage('Planos.pdf', { isBinary: true }).name).toBe('PDF / Documentos');
+    expect(detectLanguage('Abrir.bat').name).toBe('Shell');
+    // Large >1 MiB HTML keeps HTML format instead of collapsing to Binario
+    expect(detectLanguage('Revisión del modelo 3D.html', { isBinary: true }).name).toBe('HTML');
+
+    // Binary game/3D/HDRI formats skip text counting
+    expect(isTextCandidate('dist/Chair.glb', 50_000)).toBe(false);
+    expect(isTextCandidate('dist/sky.hdr', 50_000)).toBe(false);
+    expect(isTextCandidate('Content/Hero.uasset', 50_000)).toBe(false);
+    expect(isTextCandidate('Assets/Main.unity', 50_000)).toBe(true);
+
+    // Previewable image helpers
+    expect(isRasterImagePath('renders/foto.JPG')).toBe(true);
+    expect(isRasterImagePath('Alzado.svg')).toBe(false);
+    expect(isSvgPath('Alzado.svg')).toBe(true);
+    expect(isPreviewableImagePath('Alzado.svg')).toBe(true);
+    expect(isPreviewableImagePath('dist/Chair.glb')).toBe(false);
+
+    // Mixed render + 3D + code repository: verify 'files' metric (% of total elements) and asset-only folder fallback
+    const tree: CachedGitTree = {
+      fullName: 'studio/chalet-3d',
+      owner: 'studio',
+      name: 'chalet-3d',
+      ref: 'main',
+      fetchedAt: Date.now(),
+      truncated: false,
+      entries: [
+        { path: 'renders/r1.jpg', mode: '100644', type: 'blob', sha: 's1', size: 2_000_000 },
+        { path: 'renders/r2.png', mode: '100644', type: 'blob', sha: 's2', size: 3_000_000 },
+        { path: 'models/chair.glb', mode: '100644', type: 'blob', sha: 's3', size: 4_000_000 },
+        { path: 'env/night.hdr', mode: '100644', type: 'blob', sha: 's4', size: 1_000_000 },
+        { path: 'src/app.js', mode: '100644', type: 'blob', sha: 's5', size: 500 },
+      ],
+    };
+
+    const repo = buildAtlasRepoModel(tree, (sha) => (sha === 's5' ? { lines: 20, nonBlank: 16 } : undefined));
+    const root = repo.dirs.get('')!;
+    expect(root.pending).toBe(0);
+
+    // 'files' metric gives exact % of elements out of 5 total files
+    const byFiles = getLanguageBreakdown(root, 'files');
+    expect(byFiles.basis).toBe('files');
+    expect(byFiles.stats.find((s) => s.language === 'Imágenes')?.percentage).toBeCloseTo(40, 1);
+    expect(byFiles.stats.find((s) => s.language === 'Modelos 3D')?.percentage).toBeCloseTo(20, 1);
+    expect(byFiles.stats.find((s) => s.language === 'HDRI / Texturas')?.percentage).toBeCloseTo(20, 1);
+    expect(byFiles.stats.find((s) => s.language === 'JavaScript')?.percentage).toBeCloseTo(20, 1);
+
+    // In 'lines' mode, Imágenes still exposes filePercentage = 40%
+    const byLines = getLanguageBreakdown(root, 'lines');
+    expect(byLines.stats.find((s) => s.language === 'Imágenes')?.filePercentage).toBeCloseTo(40, 1);
+
+    // Asset-only folder ('renders') falls back cleanly to bytes_no_text with 100% Imágenes
+    const rendersBreakdown = getLanguageBreakdown(repo.dirs.get('renders')!, 'lines');
+    expect(rendersBreakdown.basis).toBe('bytes_no_text');
+    expect(rendersBreakdown.stats[0]).toMatchObject({ language: 'Imágenes', percentage: 100 });
   });
 });

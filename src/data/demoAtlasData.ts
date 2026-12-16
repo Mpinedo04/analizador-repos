@@ -51,6 +51,7 @@ const DEMO_BLUEPRINTS: DemoRepoBlueprint[] = [
       { path: 'tests/io/psdParser.test.ts', lines: 1320, nonBlank: 1140, size: 44700 },
       { path: 'docs/architecture.md', lines: 680, nonBlank: 540, size: 28400 },
       { path: 'docs/gpu-filters.md', lines: 540, nonBlank: 430, size: 22100 },
+      { path: 'assets/brand-mark.svg', lines: 42, nonBlank: 38, size: 4280 },
       { path: 'assets/splash-preview.png', lines: 0, nonBlank: 0, size: 412000, binary: true },
       { path: 'assets/raw-lut.wasm', lines: 0, nonBlank: 0, size: 268000, binary: true },
     ],

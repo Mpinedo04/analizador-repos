@@ -34,6 +34,7 @@ interface CodeAtlas3DCanvasProps {
   selectedKey: string | null;
   languageFilter: string | null;
   depthFilter?: number | null;
+  clustersOnlyFilter?: boolean;
   searchQuery: string;
   showLabels: boolean;
   autoRotate: boolean;
@@ -60,9 +61,13 @@ function shortNodeMetric(node: AtlasGraphNode, metric: AtlasSizeMetric): string 
     const b = node.dirAgg?.size ?? node.fileEntry?.size ?? 0;
     return formatBytes(b);
   }
+  if (metric === 'files') {
+    if (node.dirAgg) return `${formatCompactNumber(node.dirAgg.files)} arch.`;
+    if (node.fileEntry) return formatBytes(node.fileEntry.size);
+  }
   if (node.kind === 'file' && node.fileEntry) {
-    if (node.fileEntry.binary) return 'bin';
     if (node.fileEntry.symlink) return 'link';
+    if (node.fileEntry.binary) return formatBytes(node.fileEntry.size);
     if (!node.fileEntry.done) return '…';
   }
   const suffix = node.dirAgg && node.dirAgg.pending > 0 ? '+' : '';
@@ -89,6 +94,7 @@ export default function CodeAtlas3DCanvas({
   selectedKey,
   languageFilter,
   depthFilter = null,
+  clustersOnlyFilter = false,
   searchQuery,
   showLabels,
   autoRotate,
@@ -150,6 +156,7 @@ export default function CodeAtlas3DCanvas({
     selectedKey,
     languageFilter,
     depthFilter,
+    clustersOnlyFilter,
     searchQuery,
     showLabels,
     autoRotate,
@@ -166,6 +173,7 @@ export default function CodeAtlas3DCanvas({
     selectedKey,
     languageFilter,
     depthFilter,
+    clustersOnlyFilter,
     searchQuery,
     showLabels,
     autoRotate,
@@ -575,8 +583,8 @@ export default function CodeAtlas3DCanvas({
     graphRef.current = graph;
     const spawned = syncPhysicsBodies(graph, bodiesRef.current, true);
     if (layoutMode === 'grid') {
-      const gridLang = depthFilter === null ? languageFilter : null;
-      gridLayoutRef.current = computeAtlasGridLayout(graph, true, gridLang);
+      const gridLang = !clustersOnlyFilter && depthFilter === null ? languageFilter : null;
+      gridLayoutRef.current = computeAtlasGridLayout(graph, true, gridLang, clustersOnlyFilter);
       if (spawned > 0) {
         for (const [k, pt] of gridLayoutRef.current.positions) {
           const b = bodiesRef.current.get(k);
@@ -605,7 +613,7 @@ export default function CodeAtlas3DCanvas({
       hoveredKeyRef.current &&
       (!graph.nodeByKey.has(hoveredKeyRef.current) ||
         (layoutMode === 'grid' &&
-          gridLayoutRef.current?.filteredLanguage &&
+          (gridLayoutRef.current?.filteredLanguage || gridLayoutRef.current?.clustersOnly) &&
           !gridLayoutRef.current.positions.has(hoveredKeyRef.current)))
     ) {
       hoveredKeyRef.current = null;
@@ -614,16 +622,16 @@ export default function CodeAtlas3DCanvas({
       setHoveredNode(graph.nodeByKey.get(hoveredKeyRef.current) ?? null);
     }
     propsRef.current.onPinnedCountChange(countPinnedBodies(bodiesRef.current));
-  }, [graph, layoutMode, languageFilter, depthFilter, gravityEnabled, syncSceneMeshes, simulation]);
+  }, [graph, layoutMode, languageFilter, depthFilter, clustersOnlyFilter, gravityEnabled, syncSceneMeshes, simulation]);
 
-  // Smoothly frame frontal 3D gallery wall when entering Grid mode or filtering by language in Grid
+  // Smoothly frame frontal 3D gallery wall when entering Grid mode or toggling filters in Grid
   useEffect(() => {
     if (layoutMode === 'grid') {
-      const gridLang = depthFilter === null ? languageFilter : null;
-      gridLayoutRef.current = computeAtlasGridLayout(graphRef.current, true, gridLang);
+      const gridLang = !clustersOnlyFilter && depthFilter === null ? languageFilter : null;
+      gridLayoutRef.current = computeAtlasGridLayout(graphRef.current, true, gridLang, clustersOnlyFilter);
       if (
         hoveredKeyRef.current &&
-        gridLayoutRef.current.filteredLanguage &&
+        (gridLayoutRef.current.filteredLanguage || gridLayoutRef.current.clustersOnly) &&
         !gridLayoutRef.current.positions.has(hoveredKeyRef.current)
       ) {
         hoveredKeyRef.current = null;
@@ -637,7 +645,7 @@ export default function CodeAtlas3DCanvas({
       const timer = setTimeout(() => fitCamera3D(false), 180);
       return () => clearTimeout(timer);
     }
-  }, [layoutMode, languageFilter, depthFilter, fitCamera3D, simulation]);
+  }, [layoutMode, languageFilter, depthFilter, clustersOnlyFilter, fitCamera3D, simulation]);
 
   useEffect(() => {
     if (fitSignal > 0) fitCamera3D(false);
@@ -709,6 +717,7 @@ export default function CodeAtlas3DCanvas({
         selectedKey: activeSelected,
         languageFilter: activeLang,
         depthFilter: activeDepth,
+        clustersOnlyFilter: activeClustersOnly,
         searchQuery: activeSearch,
         showLabels: activeLabels,
         autoRotate: activeAutoRotate,
@@ -769,11 +778,13 @@ export default function CodeAtlas3DCanvas({
         scene.fog.density = computeAdaptive3DFogDensity(camDist, isGrid);
       }
 
-      const hasFilter = Boolean(activeLang || activeDepth !== null || activeSearch.trim());
+      const hasFilter = Boolean(
+        activeLang || activeDepth !== null || activeClustersOnly || activeSearch.trim()
+      );
       const hoveredKey = hoveredKeyRef.current;
 
       const gl3d = gridLayoutRef.current;
-      const isFilteredGrid = Boolean(isGrid && gl3d?.filteredLanguage);
+      const isFilteredGrid = Boolean(isGrid && (gl3d?.filteredLanguage || gl3d?.clustersOnly));
 
       // Update mesh transforms, subtle floating bob, cube rotation & filter dimming
       for (const node of currentGraph.nodes) {
@@ -788,8 +799,11 @@ export default function CodeAtlas3DCanvas({
 
         const isHovered = hoveredKey === node.key;
         const isSelected = activeSelected === node.key;
-        const matches = !hasFilter || nodeMatchesAtlasFilters(node, activeLang, activeDepth, activeSearch);
-        const dimmed = hasFilter && !matches && !isHovered && (activeDepth !== null || !isSelected);
+        const matches =
+          !hasFilter ||
+          nodeMatchesAtlasFilters(node, activeLang, activeDepth, activeSearch, activeClustersOnly);
+        const dimmed =
+          hasFilter && !matches && !isHovered && (activeDepth !== null || activeClustersOnly || !isSelected);
 
         const isStatic = isGrid || reducedMotion || isHovered || Boolean(b.pinned) || draggingNodeKeyRef.current === node.key;
         const bobY = isStatic ? 0 : Math.sin(t * 1.15 + b.phase) * 2.4;
@@ -816,7 +830,9 @@ export default function CodeAtlas3DCanvas({
         instances.update(rec, baseScale * boost, spin, tilt, light, opacity, outline * fade, !dimmed);
       }
       instances.flush(
-        (node) => !hasFilter || nodeMatchesAtlasFilters(node, activeLang, activeDepth, activeSearch),
+        (node) =>
+          !hasFilter ||
+          nodeMatchesAtlasFilters(node, activeLang, activeDepth, activeSearch, activeClustersOnly),
         isGrid
       );
       renderer.render(scene, camera);
@@ -854,7 +870,11 @@ export default function CodeAtlas3DCanvas({
       updateSection3D(
         filesHeaderRef.current,
         gl3d?.files ?? null,
-        gl3d?.filteredLanguage ? `■ ARCHIVOS · ${gl3d.filteredLanguage}` : '■ ARCHIVOS'
+        gl3d?.clustersOnly
+          ? '■ PACKS SIN DESPLEGAR (+N)'
+          : gl3d?.filteredLanguage
+            ? `■ ARCHIVOS · ${gl3d.filteredLanguage}`
+            : '■ ARCHIVOS'
       );
 
       // Update crisp non-overlapping HTML projected labels overlay (zero React state churn per frame!)
@@ -884,7 +904,9 @@ export default function CodeAtlas3DCanvas({
           if (isFilteredGrid && !gl3d!.positions.has(node.key)) continue;
           const isHovered = hoveredKey === node.key;
           const isSelected = activeSelected === node.key;
-          const matches = !hasFilter || nodeMatchesAtlasFilters(node, activeLang, activeDepth, activeSearch);
+          const matches =
+            !hasFilter ||
+            nodeMatchesAtlasFilters(node, activeLang, activeDepth, activeSearch, activeClustersOnly);
 
           const shouldLabel =
             isHovered ||
@@ -910,8 +932,13 @@ export default function CodeAtlas3DCanvas({
             continue;
           }
 
-          const text =
-            node.kind === 'repo' || node.kind === 'dir'
+          const clusterFolder =
+            node.kind === 'cluster' && activeClustersOnly
+              ? node.clusterFolderPath?.split('/').pop() || node.repoFullName.split('/').pop()
+              : null;
+          const text = clusterFolder
+            ? `${node.name} · ${clusterFolder}`
+            : node.kind === 'repo' || node.kind === 'dir'
               ? `${node.name} · ${shortNodeMetric(node, activeMetric)}`
               : node.name;
           const isRepo = node.kind === 'repo';
@@ -949,7 +976,8 @@ export default function CodeAtlas3DCanvas({
         let used = 0;
 
         for (const c of candidates) {
-          const isActiveSelected = c.isSelected && !(hasFilter && !c.matches && activeDepth !== null);
+          const isActiveSelected =
+            c.isSelected && !(hasFilter && !c.matches && (activeDepth !== null || activeClustersOnly));
           if (used >= 96 && !c.isHovered && !isActiveSelected) break;
           const padX = 6;
           const padY = 4;
@@ -992,7 +1020,8 @@ export default function CodeAtlas3DCanvas({
           }
 
           const { el } = slot;
-          const dimmed = hasFilter && !c.matches && !c.isHovered && (activeDepth !== null || !c.isSelected);
+          const dimmed =
+            hasFilter && !c.matches && !c.isHovered && (activeDepth !== null || activeClustersOnly || !c.isSelected);
           const nextZ = c.isHovered ? '30' : c.isSelected && !dimmed ? '20' : c.matches && hasFilter ? '12' : c.node.kind === 'repo' ? '10' : '1';
           const nextOpacity = dimmed ? '0.18' : c.isHovered || c.isSelected ? '1' : '0.92';
           const nextFontSize = c.node.kind === 'repo' ? '11.5px' : '10px';
@@ -1130,8 +1159,8 @@ export default function CodeAtlas3DCanvas({
       {/* Top-left 3D interaction hint */}
       <div className="rp-atlas-hint pointer-events-none absolute left-3 top-3 z-20 max-w-[calc(100%-175px)] truncate rounded-lg border border-zinc-800/80 bg-zinc-950/75 px-2.5 py-1 text-[10px] text-zinc-400 backdrop-blur-sm">
         {layoutMode === 'grid'
-          ? '3D WebGL · Cuadrícula mayor → menor · Hover archivo: código · Doble clic: abrir · Arrastrar: orbitar 3D'
-          : '3D WebGL · Clic bola: desplegar · Doble clic archivo: código · Arrastrar fondo: orbitar 360° · Rueda: zoom'}
+          ? '3D WebGL · Cuadrícula mayor → menor · Hover archivo: vista previa · Doble clic: abrir · Arrastrar: orbitar 3D'
+          : '3D WebGL · Clic bola: desplegar · Doble clic archivo: código / imagen · Arrastrar fondo: orbitar 360° · Rueda: zoom'}
       </div>
 
       {/* Top-right 3D zoom, frame & real fullscreen controls */}

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { buildDemoAtlasFamily } from '../data/demoAtlasData';
-import { makeNodeKey } from './codeAtlas';
+import { buildAtlasRepoModel, makeNodeKey } from './codeAtlas';
 import { buildVisibleAtlasGraph } from './codeAtlasPhysics';
 import { chooseGridColumns, computeAtlasGridLayout } from './atlasGridLayout';
 
@@ -125,5 +125,62 @@ describe('atlasGridLayout', () => {
     expect(restored.filteredLanguage).toBeNull();
     expect(restored.folders).not.toBeNull();
     expect(restored.positions.size).toBe(graph.nodes.length);
+  });
+
+  it('compacts exclusively to collapsed (+N files) cluster packs when clustersOnly is enabled', () => {
+    const entries = [
+      ...Array.from({ length: 120 }, (_, i) => ({
+        path: `renders/img_${i}.jpg`,
+        mode: '100644',
+        type: 'blob' as const,
+        sha: `r${i}`,
+        size: 100_000,
+      })),
+      ...Array.from({ length: 95 }, (_, i) => ({
+        path: `models/item_${i}.glb`,
+        mode: '100644',
+        type: 'blob' as const,
+        sha: `m${i}`,
+        size: 200_000,
+      })),
+    ];
+    const repo = buildAtlasRepoModel(
+      {
+        fullName: 'studio/packs',
+        owner: 'studio',
+        name: 'packs',
+        ref: 'main',
+        fetchedAt: Date.now(),
+        truncated: false,
+        entries,
+      },
+      () => undefined
+    );
+    const expandedKeys = new Set([
+      makeNodeKey(repo.fullName, 'dir', ''),
+      makeNodeKey(repo.fullName, 'dir', 'renders'),
+      makeNodeKey(repo.fullName, 'dir', 'models'),
+    ]);
+    const graph = buildVisibleAtlasGraph({
+      repos: [repo],
+      visibleRepoKeys: new Set([repo.fullName.toLowerCase()]),
+      expandedKeys,
+      expandedClusterKeys: new Set(),
+      metric: 'bytes',
+    });
+
+    const clusters = graph.nodes.filter((n) => n.kind === 'cluster');
+    expect(clusters).toHaveLength(2);
+
+    const grid = computeAtlasGridLayout(graph, false, null, true);
+    expect(grid.clustersOnly).toBe(true);
+    expect(grid.folders).toBeNull();
+    expect(grid.files?.count).toBe(2);
+    expect(grid.positions.size).toBe(2);
+
+    // Largest pack (+40 renders) appears to the left of smaller pack (+15 models)
+    const rendersPack = clusters.find((c) => c.clusterFolderPath === 'renders')!;
+    const modelsPack = clusters.find((c) => c.clusterFolderPath === 'models')!;
+    expect(grid.positions.get(rendersPack.key)!.x).toBeLessThan(grid.positions.get(modelsPack.key)!.x);
   });
 });

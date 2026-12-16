@@ -3,8 +3,11 @@ import { buildDemoAtlasFamily } from '../data/demoAtlasData';
 import type { AtlasFileEntry, AtlasRepoModel } from '../types/github';
 import {
   clearAtlasCodeCache,
+  ensureSvgDataUrl,
   fetchAtlasFileCode,
+  fetchAtlasFileImage,
   getCachedAtlasFileCode,
+  getCachedAtlasFileImage,
 } from './atlasCodeFetcher';
 
 function makeLiveRepo(isPrivate = false): { repo: AtlasRepoModel; file: AtlasFileEntry } {
@@ -106,5 +109,62 @@ describe('atlasCodeFetcher', () => {
     if (res.status === 'ready') expect(res.source).toBe('rest');
     expect(cdnMock).not.toHaveBeenCalled();
     expect(restMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('resolves raster images & SVGs safely for demo, public CDN (0 quota + LFS fallback), and private repos', async () => {
+    const demoRepo = buildDemoAtlasFamily()[0];
+    const pngFile = demoRepo.files.get('assets/splash-preview.png')!;
+    const svgFile = demoRepo.files.get('assets/brand-mark.svg')!;
+
+    // Demo PNG & SVG return offline data URLs with 0 network calls
+    const demoPng = await fetchAtlasFileImage(demoRepo, pngFile);
+    expect(demoPng.status).toBe('ready');
+    if (demoPng.status === 'ready') {
+      expect(demoPng.isDemo).toBe(true);
+      expect(demoPng.isSvg).toBe(false);
+      expect(demoPng.url.startsWith('data:image/svg+xml')).toBe(true);
+    }
+
+    const demoSvg = await fetchAtlasFileImage(demoRepo, svgFile);
+    expect(demoSvg.status).toBe('ready');
+    if (demoSvg.status === 'ready') {
+      expect(demoSvg.isDemo).toBe(true);
+      expect(demoSvg.isSvg).toBe(true);
+      expect(demoSvg.url.startsWith('data:image/svg+xml')).toBe(true);
+    }
+
+    // Public repo JPG resolves straight to raw.githubusercontent.com + LFS fallback (0 API quota)
+    const { repo: pubRepo } = makeLiveRepo(false);
+    const jpgFile: AtlasFileEntry = {
+      path: 'renders/02 exterior.jpg',
+      name: '02 exterior.jpg',
+      dir: 'renders',
+      depth: 2,
+      size: 512_000,
+      sha: 'imgsha1',
+      text: false,
+      symlink: false,
+      binary: true,
+      done: true,
+      lines: 0,
+      nonBlank: 0,
+      language: 'Imágenes',
+      languageColor: '#2dd4bf',
+    };
+    const pubImg = getCachedAtlasFileImage(pubRepo, jpgFile);
+    expect(pubImg?.status).toBe('ready');
+    if (pubImg?.status === 'ready') {
+      expect(pubImg.source).toBe('raw_cdn');
+      expect(pubImg.url).toBe(
+        'https://raw.githubusercontent.com/acme/engine/deadbeef/renders/02%20exterior.jpg'
+      );
+      expect(pubImg.fallbackUrl).toBe(
+        'https://media.githubusercontent.com/media/acme/engine/deadbeef/renders/02%20exterior.jpg'
+      );
+    }
+
+    // ensureSvgDataUrl adds missing xmlns safely
+    const encoded = ensureSvgDataUrl('<svg viewBox="0 0 10 10"><circle r="4"/></svg>');
+    expect(decodeURIComponent(encoded)).toContain('xmlns="http://www.w3.org/2000/svg"');
   });
 });

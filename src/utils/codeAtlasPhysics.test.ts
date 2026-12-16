@@ -216,4 +216,50 @@ describe('codeAtlasPhysics', () => {
     expect(nodeMatchesAtlasFilters(n1Src, 'TypeScript', 1, '')).toBe(true);
     expect(nodeMatchesAtlasFilters(n1Assets, 'TypeScript', 1, '')).toBe(false);
   });
+
+  it('isolates exclusively collapsed (+N files) cluster boxes when onlyClusters is active', () => {
+    const entries = Array.from({ length: 105 }, (_, i) => ({
+      path: `renders/frame_${i}.jpg`,
+      mode: '100644',
+      type: 'blob' as const,
+      sha: `f${i}`,
+      size: 64_000,
+    }));
+    const repo = buildAtlasRepoModel(
+      {
+        fullName: 'studio/renders',
+        owner: 'studio',
+        name: 'renders',
+        ref: 'main',
+        fetchedAt: Date.now(),
+        truncated: false,
+        entries,
+      },
+      () => undefined
+    );
+    const graph = buildVisibleAtlasGraph({
+      repos: [repo],
+      visibleRepoKeys: new Set([repo.fullName.toLowerCase()]),
+      expandedKeys: new Set([
+        makeNodeKey(repo.fullName, 'dir', ''),
+        makeNodeKey(repo.fullName, 'dir', 'renders'),
+      ]),
+      expandedClusterKeys: new Set(),
+      metric: 'bytes',
+    });
+
+    const repoNode = graph.nodes.find((n) => n.kind === 'repo')!;
+    const dirNode = graph.nodes.find((n) => n.kind === 'dir')!;
+    const fileNode = graph.nodes.find((n) => n.kind === 'file')!;
+    const clusterNode = graph.nodes.find((n) => n.kind === 'cluster')!;
+    expect(clusterNode.name).toBe('+25 archivos');
+
+    expect(nodeMatchesAtlasFilters(clusterNode, null, null, '', true)).toBe(true);
+    expect(nodeMatchesAtlasFilters(repoNode, null, null, '', true)).toBe(false);
+    expect(nodeMatchesAtlasFilters(dirNode, null, null, '', true)).toBe(false);
+    expect(nodeMatchesAtlasFilters(fileNode, null, null, '', true)).toBe(false);
+    // Respects search query too
+    expect(nodeMatchesAtlasFilters(clusterNode, null, null, 'renders', true)).toBe(true);
+    expect(nodeMatchesAtlasFilters(clusterNode, null, null, 'other', true)).toBe(false);
+  });
 });

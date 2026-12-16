@@ -266,6 +266,7 @@ export function buildVisibleAtlasGraph(params: {
       const sizingVal = getDirMetricValue(agg, metric, true);
       const { stats } = getLanguageBreakdown(agg, metric);
       const expandable = agg.childDirs.length > 0 || agg.childFiles.length > 0;
+      const ringStats = stats.filter((s) => s.percentage > 0).slice(0, 6);
 
       pushNode({
         key: nodeKey,
@@ -279,7 +280,7 @@ export function buildVisibleAtlasGraph(params: {
         radius: computeSphereRadius(sizingVal, globalMaxRepoValue, agg.depth),
         color: palette.color,
         glowColor: palette.glow,
-        languageRing: stats.slice(0, 6),
+        languageRing: ringStats.length > 0 ? ringStats : stats.slice(0, 6),
         expanded: isExpanded,
         expandable,
         dirAgg: agg,
@@ -326,7 +327,10 @@ export function buildVisibleAtlasGraph(params: {
         const fileKey = makeNodeKey(repo.fullName, 'file', file.path);
         const fMetric = getFileMetricValue(file, metric, false);
         const fSizing = getFileMetricValue(file, metric, true);
-        const sqSize = computeFileSquareSize(fSizing, globalMaxFileValue);
+        const sqSize =
+          metric === 'files'
+            ? 14
+            : computeFileSquareSize(fSizing, globalMaxFileValue);
 
         pushNode({
           key: fileKey,
@@ -371,8 +375,8 @@ export function buildVisibleAtlasGraph(params: {
           depth: agg.depth + 1,
           metricValue: hiddenSum,
           radius: 11,
-          color: '#71717a',
-          glowColor: '#a1a1aa',
+          color: '#94a3b8',
+          glowColor: '#cbd5e1',
           languageRing: [],
           expanded: false,
           expandable: true,
@@ -384,7 +388,7 @@ export function buildVisibleAtlasGraph(params: {
           id: `${nodeKey}->${clusterKey}`,
           sourceKey: nodeKey,
           targetKey: clusterKey,
-          color: '#71717a',
+          color: '#94a3b8',
           depth: agg.depth + 1,
         });
       }
@@ -1123,7 +1127,8 @@ export function nodeMatchesAtlasFilters(
   node: AtlasGraphNode,
   languageFilter: string | null,
   depthFilter: number | null,
-  searchQuery: string
+  searchQuery: string,
+  onlyClusters = false
 ): boolean {
   const q = searchQuery.trim().toLowerCase();
   if (
@@ -1133,6 +1138,10 @@ export function nodeMatchesAtlasFilters(
     !node.repoFullName.toLowerCase().includes(q)
   ) {
     return false;
+  }
+
+  if (onlyClusters) {
+    return node.kind === 'cluster';
   }
 
   if (depthFilter !== null) {

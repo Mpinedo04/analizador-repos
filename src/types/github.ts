@@ -596,7 +596,7 @@ export interface BotBacklogSanitationReport {
 // ============================================================================
 
 export type AtlasViewDimension = '2d' | '3d';
-export type AtlasSizeMetric = 'lines' | 'nonBlank' | 'bytes';
+export type AtlasSizeMetric = 'lines' | 'nonBlank' | 'bytes' | 'files';
 
 export interface GitTreeApiEntry {
   path: string;
@@ -639,6 +639,8 @@ export interface AtlasLanguageAccum {
 export interface AtlasLanguageStat extends AtlasLanguageAccum {
   /** Percentage (0–100) over the chosen metric within this repo/folder */
   percentage: number;
+  /** Exact percentage (0–100) of total files in this repo/folder (includes images, 3D, binaries, etc.) */
+  filePercentage: number;
 }
 
 export interface AtlasFileEntry {

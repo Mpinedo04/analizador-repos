@@ -8,6 +8,7 @@ import {
   Focus,
   Folder,
   FolderOpen,
+  Image as ImageIcon,
   Loader2,
   Radar,
 } from 'lucide-react';
@@ -28,7 +29,10 @@ import {
   getDirMetricValue,
   getFileMetricValue,
   getLanguageBreakdown,
+  isPreviewableImagePath,
+  isSvgPath,
   makeNodeKey,
+  type AtlasBreakdownBasis,
   type mergeRepoLanguages,
 } from '../../utils/codeAtlas';
 import type { AtlasGraphNode } from '../../utils/codeAtlasPhysics';
@@ -96,7 +100,7 @@ export function AtlasInspectorPanel({
     if (!activeDirAgg) {
       return {
         stats: [],
-        basis: metric as 'lines' | 'nonBlank' | 'bytes' | 'bytes_while_counting',
+        basis: metric as AtlasBreakdownBasis,
       };
     }
     return getLanguageBreakdown(activeDirAgg, metric);
@@ -186,11 +190,13 @@ export function AtlasInspectorPanel({
               <strong className="text-zinc-100">
                 {metric === 'bytes'
                   ? formatBytes(portfolioMerged.totalBytes)
-                  : metric === 'nonBlank'
-                    ? `${formatExactInt(portfolioMerged.totalNonBlank)} sin vacías`
-                    : `${formatExactInt(portfolioMerged.totalLines)} líneas`}
+                  : metric === 'files'
+                    ? `${formatExactInt(portfolioMerged.totalFiles)} archivos`
+                    : metric === 'nonBlank'
+                      ? `${formatExactInt(portfolioMerged.totalNonBlank)} sin vacías`
+                      : `${formatExactInt(portfolioMerged.totalLines)} líneas`}
               </strong>
-              {metric !== 'bytes' && portfolioMerged.totalPending > 0 ? '+' : ''}
+              {metric !== 'bytes' && metric !== 'files' && portfolioMerged.totalPending > 0 ? '+' : ''}
             </span>
           </div>
 
@@ -343,8 +349,16 @@ export function AtlasInspectorPanel({
                   onClick={() => onOpenFileCode(activeRepo, activeFile)}
                   className="inline-flex items-center gap-1 rounded-lg border border-indigo-500/50 bg-indigo-500/20 px-2.5 py-1 text-[11px] font-medium text-indigo-100 transition-colors hover:bg-indigo-500/30 hover:text-white"
                 >
-                  <FileCode2 className="h-3 w-3" />
-                  Ver código
+                  {!activeFile.symlink && isPreviewableImagePath(activeFile.path) ? (
+                    <ImageIcon className="h-3 w-3" />
+                  ) : (
+                    <FileCode2 className="h-3 w-3" />
+                  )}
+                  {!activeFile.symlink && isSvgPath(activeFile.path)
+                    ? 'Ver SVG'
+                    : !activeFile.symlink && isPreviewableImagePath(activeFile.path)
+                      ? 'Ver imagen'
+                      : 'Ver código'}
                 </button>
               )}
               {selectedNode && (
@@ -482,7 +496,7 @@ export function AtlasInspectorPanel({
             <div className="mt-4">
               <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px]">
                 <span className="font-medium text-zinc-300">
-                  Reparto por lenguaje en{' '}
+                  Reparto por tipo en{' '}
                   <span className="font-mono text-zinc-100">
                     {activeDirAgg.path || activeRepo.name}
                   </span>
@@ -491,6 +505,16 @@ export function AtlasInspectorPanel({
                   {activeBreakdown.basis === 'bytes_while_counting' && (
                     <span className="text-[10px] text-amber-300">
                       Mostrando % por bytes mientras llegan líneas exactas
+                    </span>
+                  )}
+                  {activeBreakdown.basis === 'bytes_no_text' && (
+                    <span className="text-[10px] text-teal-300">
+                      Por bytes (carpeta de recursos)
+                    </span>
+                  )}
+                  {activeBreakdown.basis === 'files' && (
+                    <span className="text-[10px] text-indigo-300">
+                      % sobre {formatExactInt(activeDirAgg.files)} archivos
                     </span>
                   )}
                   {languageFilter && (
@@ -507,32 +531,48 @@ export function AtlasInspectorPanel({
               </div>
 
               <div className="flex h-2.5 w-full overflow-hidden rounded-full bg-zinc-900 ring-1 ring-inset ring-zinc-800">
-                {activeBreakdown.stats.map((lang) => {
-                  const isActive = languageFilter === lang.language;
-                  const dimmed = Boolean(languageFilter) && !isActive;
-                  return (
-                    <button
-                      key={lang.language}
-                      type="button"
-                      onClick={() =>
-                        onSelectLanguageFilter(isActive ? null : lang.language)
-                      }
-                      title={`${lang.language}: ${lang.percentage.toFixed(1)}% · ${historical ? formatBytes(lang.bytes) : formatExactInt(lang.lines) + ' líneas'} · ${lang.files} archivos · Clic para resaltar en el mapa`}
-                      style={{
-                        width: `${Math.max(lang.percentage, 1.2)}%`,
-                        backgroundColor: lang.color,
-                      }}
-                      className={`h-full border-r border-[#09090b]/80 transition-opacity last:border-r-0 ${
-                        dimmed ? 'opacity-25 hover:opacity-70' : 'hover:brightness-110'
-                      }`}
-                    />
-                  );
-                })}
+                {activeBreakdown.stats
+                  .filter((lang) => lang.percentage > 0)
+                  .map((lang) => {
+                    const isActive = languageFilter === lang.language;
+                    const dimmed = Boolean(languageFilter) && !isActive;
+                    return (
+                      <button
+                        key={lang.language}
+                        type="button"
+                        onClick={() =>
+                          onSelectLanguageFilter(isActive ? null : lang.language)
+                        }
+                        title={`${lang.language}: ${lang.percentage.toFixed(1)}% · ${lang.files} archivos (${lang.filePercentage.toFixed(1)}%) · ${formatBytes(lang.bytes)}${!historical && lang.lines > 0 ? ` · ${formatExactInt(lang.lines)} líneas` : ''} · Clic para resaltar en el mapa`}
+                        style={{
+                          width: `${Math.max(lang.percentage, 1.2)}%`,
+                          backgroundColor: lang.color,
+                        }}
+                        className={`h-full border-r border-[#09090b]/80 transition-opacity last:border-r-0 ${
+                          dimmed ? 'opacity-25 hover:opacity-70' : 'hover:brightness-110'
+                        }`}
+                      />
+                    );
+                  })}
               </div>
 
               <div className="mt-2 flex flex-wrap gap-1.5">
                 {activeBreakdown.stats.map((lang) => {
                   const isActive = languageFilter === lang.language;
+                  const pctText =
+                    metric === 'files'
+                      ? `${lang.percentage.toFixed(1)}%`
+                      : lang.percentage > 0
+                        ? `${lang.percentage.toFixed(1)}%`
+                        : `${lang.filePercentage.toFixed(1)}% arch.`;
+                  const detailText =
+                    metric === 'bytes'
+                      ? `${formatBytes(lang.bytes)} · ${lang.filePercentage.toFixed(1)}% arch.`
+                      : metric === 'files'
+                        ? `${formatExactInt(lang.files)} arch. · ${formatBytes(lang.bytes)}`
+                        : lang.lines > 0
+                          ? formatExactInt(metric === 'nonBlank' ? lang.nonBlank : lang.lines)
+                          : `${formatExactInt(lang.files)} arch. · ${formatBytes(lang.bytes)}`;
                   return (
                     <button
                       key={`pill-${lang.language}`}
@@ -555,10 +595,10 @@ export function AtlasInspectorPanel({
                       />
                       <span>{lang.language}</span>
                       <span className="font-mono font-semibold tabular-nums text-zinc-100">
-                        {lang.percentage.toFixed(1)}%
+                        {pctText}
                       </span>
                       <span className="font-mono text-[10px] text-zinc-500">
-                        ({metric === 'bytes' ? formatBytes(lang.bytes) : formatExactInt(metric === 'nonBlank' ? lang.nonBlank : lang.lines)})
+                        ({detailText})
                       </span>
                     </button>
                   );
@@ -576,7 +616,7 @@ export function AtlasInspectorPanel({
                 </span>
                 <div className="inline-flex items-center rounded-lg border border-zinc-800 bg-zinc-950/80 p-0.5 text-[10px]">
                   {([
-                    ['metric', metric === 'bytes' ? 'Bytes' : 'Líneas'],
+                    ['metric', metric === 'bytes' ? 'Bytes' : metric === 'files' ? 'Archivos' : 'Líneas'],
                     ['bytes', 'Tamaño'],
                     ['name', 'A–Z'],
                   ] as const).map(([key, label]) => (
@@ -634,7 +674,11 @@ export function AtlasInspectorPanel({
                             className="flex h-4 w-4 shrink-0 items-center justify-center rounded-[3px]"
                             style={{ backgroundColor: `${item.color}28`, color: item.color }}
                           >
-                            <FileCode2 className="h-2.5 w-2.5" />
+                            {isPreviewableImagePath(item.path) ? (
+                              <ImageIcon className="h-2.5 w-2.5" />
+                            ) : (
+                              <FileCode2 className="h-2.5 w-2.5" />
+                            )}
                           </span>
                         )}
                         <span className="truncate font-mono text-[11px]">{item.name}</span>

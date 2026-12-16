@@ -2,8 +2,11 @@ import { memo, useEffect, useState } from 'react';
 import type { AtlasFileEntry, AtlasRepoModel, AtlasSizeMetric } from '../../types/github';
 import {
   fetchAtlasFileCode,
+  fetchAtlasFileImage,
   getCachedAtlasFileCode,
+  getCachedAtlasFileImage,
   type AtlasCodeFetchResult,
+  type AtlasImageFetchResult,
 } from '../../services/atlasCodeFetcher';
 import {
   formatBytes,
@@ -12,6 +15,8 @@ import {
   formatFileLinesLabel,
   getDepthPalette,
   getLanguageBreakdown,
+  isPreviewableImagePath,
+  isSvgPath,
 } from '../../utils/codeAtlas';
 import { TOKEN_COLOR_CLASS, tokenizeCodeLine } from '../../utils/codeHighlight';
 import type { AtlasGraphNode } from '../../utils/codeAtlasPhysics';
@@ -26,6 +31,130 @@ interface AtlasHoverHudProps {
 
 const PREVIEW_MAX_LINES = 11;
 const HOVER_FETCH_DEBOUNCE_MS = 190;
+
+const THUMB_CHECKER_STYLE = {
+  backgroundImage:
+    'linear-gradient(45deg, rgba(255,255,255,0.06) 25%, transparent 25%), ' +
+    'linear-gradient(-45deg, rgba(255,255,255,0.06) 25%, transparent 25%), ' +
+    'linear-gradient(45deg, transparent 75%, rgba(255,255,255,0.06) 75%), ' +
+    'linear-gradient(-45deg, transparent 75%, rgba(255,255,255,0.06) 75%)',
+  backgroundSize: '14px 14px',
+  backgroundPosition: '0 0, 0 7px, 7px -7px, -7px 0px',
+  backgroundColor: '#101018',
+} as const;
+
+function FileImagePeek({ repo, file }: { repo: AtlasRepoModel; file: AtlasFileEntry }) {
+  const isSvg = isSvgPath(file.path);
+  const [state, setState] = useState<{
+    loading: boolean;
+    result: AtlasImageFetchResult | null;
+  }>(() => {
+    const cached = getCachedAtlasFileImage(repo, file);
+    if (cached && repo.isDemo) return { loading: false, result: cached };
+    return { loading: true, result: null };
+  });
+  const [dims, setDims] = useState<{ w: number; h: number } | null>(null);
+  const [imgFailed, setImgFailed] = useState(false);
+  const [useFallback, setUseFallback] = useState(false);
+
+  useEffect(() => {
+    setDims(null);
+    setImgFailed(false);
+    setUseFallback(false);
+
+    if (repo.isDemo) {
+      const cached = getCachedAtlasFileImage(repo, file);
+      if (cached) {
+        setState({ loading: false, result: cached });
+        return;
+      }
+    }
+
+    const controller = new AbortController();
+    setState({ loading: true, result: null });
+
+    const timer = window.setTimeout(() => {
+      fetchAtlasFileImage(repo, file, controller.signal)
+        .then((res) => {
+          if (!controller.signal.aborted) {
+            setState({ loading: false, result: res });
+          }
+        })
+        .catch(() => {
+          if (!controller.signal.aborted) {
+            setState({
+              loading: false,
+              result: { status: 'error', message: 'Miniatura no disponible.' },
+            });
+          }
+        });
+    }, repo.isDemo ? 0 : HOVER_FETCH_DEBOUNCE_MS);
+
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [repo, file]);
+
+  const imgSrc =
+    state.result?.status === 'ready'
+      ? useFallback && state.result.fallbackUrl
+        ? state.result.fallbackUrl
+        : state.result.url
+      : null;
+
+  return (
+    <div className="mt-2.5 overflow-hidden rounded-lg border border-zinc-800/90 bg-[#09090f]">
+      <div className="flex items-center justify-between border-b border-zinc-800/80 bg-[#11111a] px-2.5 py-1 text-[10px]">
+        <span className="font-medium text-zinc-300">
+          {isSvg ? 'Vista previa SVG' : 'Vista previa de imagen'}
+          {dims && (
+            <span className="ml-1.5 font-mono text-teal-300">
+              {dims.w}×{dims.h}
+            </span>
+          )}
+        </span>
+        <span className="font-mono text-indigo-300">Doble clic → ampliar</span>
+      </div>
+
+      {state.loading ? (
+        <div className="flex h-[124px] items-center justify-center p-3">
+          <div className="rp-shimmer h-full w-full rounded-md" />
+        </div>
+      ) : imgSrc && !imgFailed ? (
+        <div
+          style={THUMB_CHECKER_STYLE}
+          className="flex max-h-[164px] min-h-[100px] items-center justify-center overflow-hidden p-2"
+        >
+          <img
+            src={imgSrc}
+            alt={file.name}
+            onLoad={(e) => {
+              const el = e.currentTarget;
+              if (el.naturalWidth > 0 && el.naturalHeight > 0) {
+                setDims({ w: el.naturalWidth, h: el.naturalHeight });
+              }
+            }}
+            onError={() => {
+              if (state.result?.status === 'ready' && state.result.fallbackUrl && !useFallback) {
+                setUseFallback(true);
+                return;
+              }
+              setImgFailed(true);
+            }}
+            className="max-h-[148px] max-w-full rounded object-contain shadow"
+          />
+        </div>
+      ) : (
+        <div className="px-2.5 py-2 text-[10px] text-zinc-400">
+          {state.result?.status === 'error'
+            ? state.result.message
+            : 'Haz doble clic para abrir la imagen en el visor.'}
+        </div>
+      )}
+    </div>
+  );
+}
 
 function FileCodePeek({ repo, file }: { repo: AtlasRepoModel; file: AtlasFileEntry }) {
   const [peek, setPeek] = useState<{
@@ -179,13 +308,26 @@ export const AtlasHoverHud = memo(function AtlasHoverHud({
       rootAgg
         ? metric === 'bytes'
           ? rootAgg.size
-          : metric === 'nonBlank'
-            ? rootAgg.nonBlank
-            : rootAgg.lines
+          : metric === 'files'
+            ? rootAgg.files
+            : metric === 'nonBlank'
+              ? rootAgg.nonBlank
+              : rootAgg.lines
         : 0;
     const fileVal =
-      metric === 'bytes' ? f.size : metric === 'nonBlank' ? f.nonBlank : f.lines;
-    const pctOfRepo = repoTotal > 0 && (metric === 'bytes' || f.done) ? (fileVal / repoTotal) * 100 : null;
+      metric === 'bytes'
+        ? f.size
+        : metric === 'files'
+          ? 1
+          : metric === 'nonBlank'
+            ? f.nonBlank
+            : f.lines;
+    const pctOfRepo =
+      repoTotal > 0 && (metric === 'bytes' || metric === 'files' || f.done)
+        ? (fileVal / repoTotal) * 100
+        : null;
+    const canPreviewImage = !f.symlink && isPreviewableImagePath(f.path);
+    const isSvg = !f.symlink && isSvgPath(f.path);
 
     return (
       <div
@@ -248,10 +390,22 @@ export const AtlasHoverHud = memo(function AtlasHoverHud({
           )}
         </div>
 
-        {repo && <FileCodePeek repo={repo} file={f} />}
+        {repo &&
+          (canPreviewImage ? (
+            <FileImagePeek repo={repo} file={f} />
+          ) : (
+            <FileCodePeek repo={repo} file={f} />
+          ))}
 
         <div className="mt-2 border-t border-zinc-800/80 pt-1.5 text-[10px] text-zinc-400">
-          Clic: inspeccionar · <span className="text-indigo-300">Doble clic: abrir código aquí</span>
+          Clic: inspeccionar ·{' '}
+          <span className="text-indigo-300">
+            {isSvg
+              ? 'Doble clic: ver SVG y código aquí'
+              : canPreviewImage
+                ? 'Doble clic: ver imagen aquí'
+                : 'Doble clic: abrir código aquí'}
+          </span>
         </div>
       </div>
     );
@@ -325,22 +479,31 @@ export const AtlasHoverHud = memo(function AtlasHoverHud({
       {topLangs.length > 0 && (
         <div className="mt-2.5 border-t border-zinc-800/80 pt-2">
           <div className="mb-1 flex items-center justify-between text-[10px] text-zinc-400">
-            <span>Composición por lenguaje</span>
+            <span>Composición por tipo</span>
             {basis === 'bytes_while_counting' && (
               <span className="text-amber-300">por bytes (contando…)</span>
             )}
+            {basis === 'bytes_no_text' && (
+              <span className="text-teal-300">por bytes (sin texto)</span>
+            )}
+            {basis === 'files' && (
+              <span className="text-indigo-300">% de archivos</span>
+            )}
           </div>
           <div className="flex h-1.5 w-full overflow-hidden rounded-full bg-zinc-900">
-            {stats.slice(0, 6).map((lang) => (
-              <div
-                key={lang.language}
-                style={{
-                  width: `${Math.max(lang.percentage, 1.5)}%`,
-                  backgroundColor: lang.color,
-                }}
-                className="h-full border-r border-[#09090b]/80 last:border-r-0"
-              />
-            ))}
+            {stats
+              .filter((s) => s.percentage > 0)
+              .slice(0, 6)
+              .map((lang) => (
+                <div
+                  key={lang.language}
+                  style={{
+                    width: `${Math.max(lang.percentage, 1.5)}%`,
+                    backgroundColor: lang.color,
+                  }}
+                  className="h-full border-r border-[#09090b]/80 last:border-r-0"
+                />
+              ))}
           </div>
           <div className="mt-1.5 flex flex-wrap gap-x-2.5 gap-y-0.5 text-[10px]">
             {topLangs.map((lang) => (
@@ -350,7 +513,11 @@ export const AtlasHoverHud = memo(function AtlasHoverHud({
                   style={{ backgroundColor: lang.color }}
                 />
                 <span>{lang.language}</span>
-                <span className="font-mono text-zinc-400">{lang.percentage.toFixed(1)}%</span>
+                <span className="font-mono text-zinc-400">
+                  {lang.percentage > 0
+                    ? `${lang.percentage.toFixed(1)}%`
+                    : `${lang.filePercentage.toFixed(1)}% arch.`}
+                </span>
               </span>
             ))}
           </div>

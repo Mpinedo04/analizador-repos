@@ -1,6 +1,18 @@
 import type { AtlasFileEntry, AtlasRepoModel } from '../types/github';
-import { MAX_TEXT_BYTES } from '../utils/codeAtlas';
-import { fetchBlobRawCDN, fetchBlobRawREST } from './githubApi';
+import {
+  MAX_TEXT_BYTES,
+  formatBytes,
+  getImageMimeType,
+  isRasterImagePath,
+  isSvgPath,
+} from '../utils/codeAtlas';
+import {
+  buildGitHubMediaLfsUrl,
+  buildRawGitHubUrl,
+  fetchBlobBinaryREST,
+  fetchBlobRawCDN,
+  fetchBlobRawREST,
+} from './githubApi';
 
 export type AtlasCodeSource = 'cache' | 'raw_cdn' | 'rest' | 'demo';
 
@@ -17,9 +29,25 @@ export type AtlasCodeFetchResult =
       message: string;
     };
 
+export type AtlasImageFetchResult =
+  | {
+      status: 'ready';
+      url: string;
+      fallbackUrl?: string;
+      source: AtlasCodeSource;
+      isDemo: boolean;
+      isSvg: boolean;
+    }
+  | {
+      status: 'unsupported' | 'error';
+      message: string;
+    };
+
 const MAX_CACHE_ENTRIES = 60;
 const MAX_CACHE_CHARS = 5_500_000;
+const MAX_IMAGE_OBJECT_URLS = 24;
 const codeCache = new Map<string, { text: string; lines: string[]; isDemo: boolean }>();
+const privateImageUrlCache = new Map<string, string>();
 let cachedChars = 0;
 
 function cacheKeyFor(repo: AtlasRepoModel, file: AtlasFileEntry): string {
@@ -71,6 +99,81 @@ export function getCachedAtlasFileCode(
 export function clearAtlasCodeCache(): void {
   codeCache.clear();
   cachedChars = 0;
+  for (const url of privateImageUrlCache.values()) {
+    try {
+      URL.revokeObjectURL(url);
+    } catch {
+      // Ignore in non-DOM test environments
+    }
+  }
+  privateImageUrlCache.clear();
+}
+
+function escapeXml(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+/**
+ * Converts SVG source text into an XSS-safe `data:image/svg+xml` URL for `<img>` rendering.
+ * Ensures the root `<svg>` declares the SVG XML namespace so browsers always render it.
+ */
+export function ensureSvgDataUrl(svgText: string): string {
+  const trimmed = svgText.trim();
+  const normalized =
+    /<svg\b[^>]*\bxmlns=/i.test(trimmed)
+      ? trimmed
+      : trimmed.replace(/<svg\b/i, '<svg xmlns="http://www.w3.org/2000/svg"');
+  return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(normalized)}`;
+}
+
+/**
+ * Generates a crisp offline studio preview image for Demo repositories so raster image
+ * previews work 100% offline in both hover HUD and the double-click modal.
+ */
+export function buildDemoImageDataUrl(repo: AtlasRepoModel, file: AtlasFileEntry): string {
+  const title = escapeXml(file.name);
+  const subtitle = escapeXml(`${repo.fullName}/${file.path} · ${formatBytes(file.size)}`);
+  const svg = [
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 500" width="800" height="500">',
+    '  <defs>',
+    '    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">',
+    '      <stop offset="0%" stop-color="#0b1020"/>',
+    '      <stop offset="55%" stop-color="#131a34"/>',
+    '      <stop offset="100%" stop-color="#0c262d"/>',
+    '    </linearGradient>',
+    '    <radialGradient id="orb1" cx="35%" cy="32%" r="48%">',
+    '      <stop offset="0%" stop-color="#2dd4bf" stop-opacity="0.72"/>',
+    '      <stop offset="100%" stop-color="#2dd4bf" stop-opacity="0"/>',
+    '    </radialGradient>',
+    '    <radialGradient id="orb2" cx="72%" cy="62%" r="46%">',
+    '      <stop offset="0%" stop-color="#818cf8" stop-opacity="0.78"/>',
+    '      <stop offset="100%" stop-color="#818cf8" stop-opacity="0"/>',
+    '    </radialGradient>',
+    '  </defs>',
+    '  <rect width="800" height="500" rx="20" fill="url(#bg)"/>',
+    '  <rect width="800" height="500" rx="20" fill="url(#orb1)"/>',
+    '  <rect width="800" height="500" rx="20" fill="url(#orb2)"/>',
+    '  <g stroke="rgba(148,163,184,0.14)" stroke-width="1">',
+    '    <line x1="0" y1="125" x2="800" y2="125"/>',
+    '    <line x1="0" y1="250" x2="800" y2="250"/>',
+    '    <line x1="0" y1="375" x2="800" y2="375"/>',
+    '    <line x1="200" y1="0" x2="200" y2="500"/>',
+    '    <line x1="400" y1="0" x2="400" y2="500"/>',
+    '    <line x1="600" y1="0" x2="600" y2="500"/>',
+    '  </g>',
+    '  <circle cx="400" cy="215" r="92" fill="rgba(15,23,42,0.58)" stroke="#2dd4bf" stroke-width="3"/>',
+    '  <polygon points="342,262 392,188 430,236 456,204 494,262" fill="#38bdf8" fill-opacity="0.82"/>',
+    '  <circle cx="445" cy="176" r="16" fill="#fbbf24"/>',
+    `  <text x="400" y="366" text-anchor="middle" fill="#f4f4f5" font-family="ui-monospace, monospace" font-size="24" font-weight="700">${title}</text>`,
+    `  <text x="400" y="400" text-anchor="middle" fill="#94a3b8" font-family="ui-monospace, monospace" font-size="14">${subtitle}</text>`,
+    '  <text x="400" y="432" text-anchor="middle" fill="#5eead4" font-family="sans-serif" font-size="13">Vista previa demo offline · En repositorios reales se muestra la imagen original</text>',
+    '</svg>',
+  ].join('\n');
+  return ensureSvgDataUrl(svg);
 }
 
 /**
@@ -85,6 +188,26 @@ export function buildDemoFileSource(repo: AtlasRepoModel, file: AtlasFileEntry):
     .map((part) => part[0].toUpperCase() + part.slice(1))
     .join('') || 'Module';
   const lang = file.language.toLowerCase();
+
+  if (lang === 'svg') {
+    const label = escapeXml(repo.name);
+    return [
+      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 280" width="480" height="280">',
+      '  <defs>',
+      '    <linearGradient id="rpGrad" x1="0%" y1="0%" x2="100%" y2="100%">',
+      '      <stop offset="0%" stop-color="#818cf8" />',
+      '      <stop offset="50%" stop-color="#38bdf8" />',
+      '      <stop offset="100%" stop-color="#2dd4bf" />',
+      '    </linearGradient>',
+      '  </defs>',
+      '  <rect width="480" height="280" rx="24" fill="#0d111d" stroke="#27273a" stroke-width="2" />',
+      '  <circle cx="150" cy="140" r="64" fill="none" stroke="url(#rpGrad)" stroke-width="8" />',
+      '  <path d="M108 144 L132 144 L144 110 L160 172 L172 134 L192 144" fill="none" stroke="#f8fafc" stroke-width="6" stroke-linecap="round" stroke-linejoin="round" />',
+      `  <text x="244" y="134" fill="#f8fafc" font-family="ui-monospace, monospace" font-size="28" font-weight="700">${label}</text>`,
+      '  <text x="244" y="164" fill="#94a3b8" font-family="ui-monospace, monospace" font-size="14">Vector SVG · Demo offline</text>',
+      '</svg>',
+    ].join('\n');
+  }
 
   if (lang === 'json') {
     return [
@@ -286,6 +409,7 @@ export function buildDemoFileSource(repo: AtlasRepoModel, file: AtlasFileEntry):
 export interface FetchAtlasFileCodeDeps {
   fetchBlobRawCDN?: typeof fetchBlobRawCDN;
   fetchBlobRawREST?: typeof fetchBlobRawREST;
+  fetchBlobBinaryREST?: typeof fetchBlobBinaryREST;
 }
 
 /**
@@ -379,4 +503,190 @@ export async function fetchAtlasFileCode(
           : 'No se pudo descargar el contenido del archivo desde GitHub.',
     };
   }
+}
+
+function storePrivateImageUrl(key: string, objectUrl: string): void {
+  if (privateImageUrlCache.has(key)) {
+    const prev = privateImageUrlCache.get(key)!;
+    if (prev !== objectUrl) {
+      try {
+        URL.revokeObjectURL(prev);
+      } catch {
+        // Ignore
+      }
+    }
+    privateImageUrlCache.delete(key);
+  }
+  privateImageUrlCache.set(key, objectUrl);
+  while (privateImageUrlCache.size > MAX_IMAGE_OBJECT_URLS) {
+    const oldestKey = privateImageUrlCache.keys().next().value;
+    if (!oldestKey) break;
+    const oldUrl = privateImageUrlCache.get(oldestKey);
+    if (oldUrl) {
+      try {
+        URL.revokeObjectURL(oldUrl);
+      } catch {
+        // Ignore
+      }
+    }
+    privateImageUrlCache.delete(oldestKey);
+  }
+}
+
+/**
+ * Synchronous lookup for an already-resolvable image/SVG preview URL
+ * (public raw CDN, offline demo, or LRU-cached private blob / SVG text).
+ */
+export function getCachedAtlasFileImage(
+  repo: AtlasRepoModel,
+  file: AtlasFileEntry
+): AtlasImageFetchResult | null {
+  if (file.symlink) return null;
+
+  if (isRasterImagePath(file.path)) {
+    if (repo.isDemo) {
+      return {
+        status: 'ready',
+        url: buildDemoImageDataUrl(repo, file),
+        source: 'demo',
+        isDemo: true,
+        isSvg: false,
+      };
+    }
+    if (!repo.isPrivate) {
+      const refOrSha = repo.commitSha || repo.ref;
+      return {
+        status: 'ready',
+        url: buildRawGitHubUrl(repo.owner, repo.name, refOrSha, file.path),
+        fallbackUrl: buildGitHubMediaLfsUrl(repo.owner, repo.name, refOrSha, file.path),
+        source: 'raw_cdn',
+        isDemo: false,
+        isSvg: false,
+      };
+    }
+    const key = cacheKeyFor(repo, file);
+    const cachedUrl = privateImageUrlCache.get(key);
+    if (cachedUrl) {
+      privateImageUrlCache.delete(key);
+      privateImageUrlCache.set(key, cachedUrl);
+      return {
+        status: 'ready',
+        url: cachedUrl,
+        source: 'cache',
+        isDemo: false,
+        isSvg: false,
+      };
+    }
+    return null;
+  }
+
+  if (isSvgPath(file.path)) {
+    const cachedCode = getCachedAtlasFileCode(repo, file);
+    if (cachedCode?.status === 'ready') {
+      return {
+        status: 'ready',
+        url: ensureSvgDataUrl(cachedCode.text),
+        source: cachedCode.source,
+        isDemo: cachedCode.isDemo,
+        isSvg: true,
+      };
+    }
+    if (file.size > MAX_TEXT_BYTES && !repo.isPrivate && !repo.isDemo) {
+      const refOrSha = repo.commitSha || repo.ref;
+      return {
+        status: 'ready',
+        url: buildRawGitHubUrl(repo.owner, repo.name, refOrSha, file.path),
+        fallbackUrl: buildGitHubMediaLfsUrl(repo.owner, repo.name, refOrSha, file.path),
+        source: 'raw_cdn',
+        isDemo: false,
+        isSvg: true,
+      };
+    }
+  }
+
+  return null;
+}
+
+/**
+ * Resolves a safe preview URL for raster images (JPG, PNG, WebP, GIF, AVIF, BMP, ICO) and SVGs:
+ * - Public repos: direct commit-pinned `raw.githubusercontent.com` URL (0 API quota!) + LFS media fallback.
+ * - Private repos: authenticated `/git/blobs/{sha}` binary fetch cached as LRU Object URL.
+ * - SVG files: reuses exact SHA text cache and encodes safely as `data:image/svg+xml` for `<img>` rendering.
+ */
+export async function fetchAtlasFileImage(
+  repo: AtlasRepoModel,
+  file: AtlasFileEntry,
+  signal?: AbortSignal,
+  deps: FetchAtlasFileCodeDeps = {}
+): Promise<AtlasImageFetchResult> {
+  if (file.symlink) {
+    return { status: 'unsupported', message: 'Este archivo es un enlace simbólico (symlink).' };
+  }
+
+  const instant = getCachedAtlasFileImage(repo, file);
+  if (instant) return instant;
+
+  if (isSvgPath(file.path)) {
+    const codeRes = await fetchAtlasFileCode(repo, file, signal, deps);
+    if (codeRes.status === 'ready') {
+      return {
+        status: 'ready',
+        url: ensureSvgDataUrl(codeRes.text),
+        source: codeRes.source,
+        isDemo: codeRes.isDemo,
+        isSvg: true,
+      };
+    }
+    if (!repo.isPrivate && !repo.isDemo) {
+      const refOrSha = repo.commitSha || repo.ref;
+      return {
+        status: 'ready',
+        url: buildRawGitHubUrl(repo.owner, repo.name, refOrSha, file.path),
+        fallbackUrl: buildGitHubMediaLfsUrl(repo.owner, repo.name, refOrSha, file.path),
+        source: 'raw_cdn',
+        isDemo: false,
+        isSvg: true,
+      };
+    }
+    return {
+      status: 'error',
+      message: codeRes.message,
+    };
+  }
+
+  if (isRasterImagePath(file.path)) {
+    const binaryFetch = deps.fetchBlobBinaryREST ?? fetchBlobBinaryREST;
+    try {
+      const blob = await binaryFetch(
+        repo.owner,
+        repo.name,
+        file.sha,
+        getImageMimeType(file.path),
+        signal
+      );
+      const objectUrl = URL.createObjectURL(blob);
+      storePrivateImageUrl(cacheKeyFor(repo, file), objectUrl);
+      return {
+        status: 'ready',
+        url: objectUrl,
+        source: 'rest',
+        isDemo: false,
+        isSvg: false,
+      };
+    } catch (err) {
+      if ((err as Error)?.name === 'AbortError') throw err;
+      return {
+        status: 'error',
+        message:
+          err instanceof Error
+            ? err.message
+            : 'No se pudo descargar la imagen desde GitHub.',
+      };
+    }
+  }
+
+  return {
+    status: 'unsupported',
+    message: 'Este formato no admite vista previa de imagen en el navegador.',
+  };
 }

@@ -5554,6 +5554,32 @@ export async function fetchRepoGitTree(
   return result;
 }
 
+export function buildRawGitHubUrl(
+  owner: string,
+  repo: string,
+  refOrCommitSha: string,
+  path: string
+): string {
+  const encodedPath = path
+    .split('/')
+    .map((seg) => encodeURIComponent(seg))
+    .join('/');
+  return `https://raw.githubusercontent.com/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/${encodeURIComponent(refOrCommitSha)}/${encodedPath}`;
+}
+
+export function buildGitHubMediaLfsUrl(
+  owner: string,
+  repo: string,
+  refOrCommitSha: string,
+  path: string
+): string {
+  const encodedPath = path
+    .split('/')
+    .map((seg) => encodeURIComponent(seg))
+    .join('/');
+  return `https://media.githubusercontent.com/media/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/${encodeURIComponent(refOrCommitSha)}/${encodedPath}`;
+}
+
 /**
  * Fetches exact raw text directly from GitHub's public CDN (`raw.githubusercontent.com`)
  * locked to the exact immutable `commitSha` (or `ref`) from the tree snapshot.
@@ -5566,11 +5592,7 @@ export async function fetchBlobRawCDN(
   path: string,
   signal?: AbortSignal
 ): Promise<string> {
-  const encodedPath = path
-    .split('/')
-    .map((seg) => encodeURIComponent(seg))
-    .join('/');
-  const url = `https://raw.githubusercontent.com/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/${encodeURIComponent(refOrCommitSha)}/${encodedPath}`;
+  const url = buildRawGitHubUrl(owner, repo, refOrCommitSha, path);
 
   let response: Response;
   try {
@@ -5665,6 +5687,63 @@ export async function fetchBlobRawREST(
   }
 
   return response.text();
+}
+
+/**
+ * Fetches raw binary blob (e.g., images in private repositories) via Core REST API
+ * using `Accept: application/vnd.github.raw`.
+ */
+export async function fetchBlobBinaryREST(
+  owner: string,
+  repo: string,
+  sha: string,
+  mimeType: string,
+  signal?: AbortSignal
+): Promise<Blob> {
+  const token = getStoredToken();
+  const headers: Record<string, string> = {
+    Accept: 'application/vnd.github.raw',
+    'X-GitHub-Api-Version': '2022-11-28',
+  };
+  if (token) {
+    headers.Authorization = `Bearer ${token}`;
+  }
+
+  let response: Response;
+  try {
+    response = await fetch(
+      `${API_BASE}/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/git/blobs/${encodeURIComponent(sha)}`,
+      { headers, signal }
+    );
+  } catch (err) {
+    if ((err as Error)?.name === 'AbortError') throw err;
+    throw new GitHubApiError('Error de red al descargar la imagen desde GitHub.', 0, 'network');
+  }
+
+  updateBucketFromHeaders('core', response.headers);
+
+  if (response.status === 403 || response.status === 429) {
+    const resetHeader = response.headers.get('x-ratelimit-reset');
+    const resetAt = resetHeader ? Number(resetHeader) * 1000 : null;
+    throw new GitHubApiError(
+      'Límite de peticiones de GitHub API alcanzado al cargar la imagen.',
+      response.status,
+      'rate_limit',
+      resetAt,
+      'core'
+    );
+  }
+
+  if (!response.ok) {
+    throw new GitHubApiError(
+      `No se pudo cargar el archivo binario ${sha.slice(0, 7)} (HTTP ${response.status}).`,
+      response.status,
+      response.status === 404 ? 'not_found' : 'unknown'
+    );
+  }
+
+  const buffer = await response.arrayBuffer();
+  return new Blob([buffer], { type: mimeType });
 }
 
 export interface GraphQLBlobFetchItem {

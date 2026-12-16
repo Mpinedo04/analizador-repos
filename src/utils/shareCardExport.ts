@@ -188,6 +188,7 @@ export function buildAtlasShareCard(
     const root = r.dirs.get('');
     if (!root) return 0;
     if (metric === 'bytes') return root.size;
+    if (metric === 'files') return root.files;
     return metric === 'nonBlank' ? root.nonBlank : root.lines;
   };
   const sorted = [...visibleRepos].sort((a, b) => metricValue(b) - metricValue(a));
@@ -198,7 +199,9 @@ export function buildAtlasShareCard(
   const mainValue =
     metric === 'bytes'
       ? formatBytes(merged.totalBytes)
-      : `${formatExactInt(metric === 'nonBlank' ? merged.totalNonBlank : merged.totalLines)}${merged.totalPending > 0 ? '+' : ''}`;
+      : metric === 'files'
+        ? formatExactInt(merged.totalFiles)
+        : `${formatExactInt(metric === 'nonBlank' ? merged.totalNonBlank : merged.totalLines)}${merged.totalPending > 0 ? '+' : ''}`;
 
   return {
     kind: 'atlas',
@@ -209,7 +212,14 @@ export function buildAtlasShareCard(
     badgeTone: merged.totalPending === 0 ? 'emerald' : 'indigo',
     kpis: [
       {
-        label: metric === 'bytes' ? 'Tamaño real' : metric === 'nonBlank' ? 'Sin vacías' : 'Líneas exactas',
+        label:
+          metric === 'bytes'
+            ? 'Tamaño real'
+            : metric === 'files'
+              ? 'Elementos totales'
+              : metric === 'nonBlank'
+                ? 'Sin vacías'
+                : 'Líneas exactas',
         value: mainValue,
         tone: 'indigo',
       },
@@ -222,7 +232,12 @@ export function buildAtlasShareCard(
       const colors = ['#818cf8', '#38bdf8', '#34d399', '#fbbf24', '#f472b6'];
       return {
         label: r.name,
-        valueLabel: metric === 'bytes' ? formatBytes(val) : `${formatCompactNumber(val)} lín.`,
+        valueLabel:
+          metric === 'bytes'
+            ? formatBytes(val)
+            : metric === 'files'
+              ? `${formatCompactNumber(val)} arch.`
+              : `${formatCompactNumber(val)} lín.`,
         pct,
         color: colors[idx % colors.length],
       };

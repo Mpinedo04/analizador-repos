@@ -26,6 +26,8 @@ export interface AtlasGridLayoutResult {
   files: GridSectionBounds | null;
   /** Non-null when the grid is compacted to files of a single filtered language */
   filteredLanguage: string | null;
+  /** True when the grid is compacted exclusively to unexpanded (+N files) cluster packs */
+  clustersOnly: boolean;
   minX: number;
   maxX: number;
   minY: number;
@@ -141,14 +143,21 @@ function layoutSection(
 export function computeAtlasGridLayout(
   graph: AtlasVisibleGraph,
   is3D: boolean,
-  languageFilter?: string | null
+  languageFilter?: string | null,
+  clustersOnly = false
 ): AtlasGridLayoutResult {
-  const activeLang = languageFilter?.trim() || null;
+  const activeLang = clustersOnly ? null : languageFilter?.trim() || null;
   const folderNodes: AtlasGraphNode[] = [];
   const fileNodes: AtlasGraphNode[] = [];
 
   for (const node of graph.nodes) {
     if (node.transition?.exiting) continue;
+    if (clustersOnly) {
+      if (node.kind === 'cluster') {
+        fileNodes.push(node);
+      }
+      continue;
+    }
     if (activeLang) {
       if (node.kind === 'file' && node.fileEntry?.language === activeLang) {
         fileNodes.push(node);
@@ -163,7 +172,15 @@ export function computeAtlasGridLayout(
   }
 
   folderNodes.sort(compareNodesDescending);
-  fileNodes.sort(compareNodesDescending);
+  if (clustersOnly) {
+    fileNodes.sort((a, b) => {
+      const diff = (b.clusterCount ?? 0) - (a.clusterCount ?? 0);
+      if (diff !== 0) return diff;
+      return compareNodesDescending(a, b);
+    });
+  } else {
+    fileNodes.sort(compareNodesDescending);
+  }
 
   const positions = new Map<string, GridPoint>();
   if (folderNodes.length === 0 && fileNodes.length === 0) {
@@ -172,6 +189,7 @@ export function computeAtlasGridLayout(
       folders: null,
       files: null,
       filteredLanguage: activeLang,
+      clustersOnly,
       minX: -100,
       maxX: 100,
       minY: -100,
@@ -258,6 +276,7 @@ export function computeAtlasGridLayout(
     folders: foldersBounds,
     files: filesBounds,
     filteredLanguage: activeLang,
+    clustersOnly,
     minX: offsetX,
     maxX: offsetX + overallWidth,
     minY: Math.min(yA, yB),

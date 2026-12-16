@@ -22,6 +22,7 @@ import {
   Magnet,
   Maximize2,
   Minimize2,
+  Package,
   PanelRightClose,
   PanelRightOpen,
   Pause,
@@ -160,6 +161,7 @@ export function CodeAtlasView({
   const [autoRotate3D, setAutoRotate3D] = useState(true);
   const [languageFilter, setLanguageFilter] = useState<string | null>(null);
   const [depthFilter, setDepthFilter] = useState<number | null>(null);
+  const [clustersOnlyFilter, setClustersOnlyFilter] = useState(false);
   const [xrayMode, setXrayMode] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [focusRequest, setFocusRequest] = useState<{ key: string; seq: number } | null>(null);
@@ -182,6 +184,7 @@ export function CodeAtlasView({
     typeof window !== 'undefined' ? window.innerWidth >= 1024 : true
   );
   const [legendOpen, setLegendOpen] = useState(() => window.innerWidth >= 768);
+  const [showAllLegendTypes, setShowAllLegendTypes] = useState(false);
   const [addPanelOpen, setAddPanelOpen] = useState(false);
 
   const toggleFullscreen = useCallback(() => {
@@ -426,6 +429,7 @@ export function CodeAtlasView({
         setSelectedKey(null);
         setLanguageFilter(null);
         setDepthFilter(null);
+        setClustersOnlyFilter(false);
       }
 
       const loadedBatch: AtlasRepoModel[] = [];
@@ -514,6 +518,7 @@ export function CodeAtlasView({
     setExpandedClusterKeys(new Set());
     setLanguageFilter(null);
     setDepthFilter(null);
+    setClustersOnlyFilter(false);
     setSearchQuery('');
     setSelectedKey(makeNodeKey(demoRepos[0].fullName, 'dir', ''));
     setFitSignal((n) => n + 1);
@@ -689,6 +694,7 @@ export function CodeAtlasView({
   const handleCollapseAll = () => {
     setExpandedKeys(new Set());
     setExpandedClusterKeys(new Set());
+    setClustersOnlyFilter(false);
     setFitSignal((n) => n + 1);
   };
 
@@ -743,6 +749,7 @@ export function CodeAtlasView({
     setSelectedKey(null);
     setLanguageFilter(null);
     setDepthFilter(null);
+    setClustersOnlyFilter(false);
     setSearchQuery('');
     setApiError(null);
   };
@@ -774,6 +781,42 @@ export function CodeAtlasView({
     [visibleRepos, metric, revisions]
   );
 
+  // Surface BOTH top metric types AND prominent non-text asset types (Imágenes, Modelos 3D, HDRI, Unreal…)
+  // right in the bottom legend HUD even while in Líneas mode, with an expand toggle when > 10 types exist.
+  const hudTypeStats = useMemo(() => {
+    const all = portfolioMerged.stats;
+    if (showAllLegendTypes || all.length <= 10) return all;
+
+    const picked: typeof all = [];
+    const seen = new Set<string>();
+    const add = (item: (typeof all)[number]) => {
+      if (!seen.has(item.language)) {
+        seen.add(item.language);
+        picked.push(item);
+      }
+    };
+
+    if (languageFilter) {
+      const active = all.find((s) => s.language === languageFilter);
+      if (active) add(active);
+    }
+
+    for (const item of all.slice(0, 6)) add(item);
+    // Include major asset categories (e.g. Imágenes, Modelos 3D, HDRI, Unreal) that have >= 1.5% of files
+    const majorAssets = all
+      .filter((s) => !seen.has(s.language) && s.percentage === 0 && (s.filePercentage >= 1.5 || s.bytes >= 512 * 1024))
+      .sort((a, b) => b.files - a.files || b.bytes - a.bytes);
+    for (const item of majorAssets.slice(0, 4)) {
+      if (picked.length >= 10) break;
+      add(item);
+    }
+    for (const item of all) {
+      if (picked.length >= 10) break;
+      add(item);
+    }
+    return picked;
+  }, [portfolioMerged.stats, showAllLegendTypes, languageFilter]);
+
   const sphereCount = useMemo(
     () => graph.nodes.filter((n) => n.kind === 'repo' || n.kind === 'dir').length,
     [graph.nodes]
@@ -782,6 +825,35 @@ export function CodeAtlasView({
     () => graph.nodes.filter((n) => n.kind === 'file').length,
     [graph.nodes]
   );
+  const { clusterCount, clusterHiddenTotal } = useMemo(() => {
+    let count = 0;
+    let hidden = 0;
+    for (const n of graph.nodes) {
+      if (n.kind === 'cluster') {
+        count += 1;
+        hidden += n.clusterCount ?? 0;
+      }
+    }
+    return { clusterCount: count, clusterHiddenTotal: hidden };
+  }, [graph.nodes]);
+
+  // Auto-clear collapsed packs filter cleanly once the user expands the last remaining pack
+  useEffect(() => {
+    if (clustersOnlyFilter && clusterCount === 0) {
+      setClustersOnlyFilter(false);
+    }
+  }, [clustersOnlyFilter, clusterCount]);
+
+  const handleToggleClustersFilter = useCallback(() => {
+    setClustersOnlyFilter((prev) => {
+      const next = !prev;
+      if (next) {
+        setLanguageFilter(null);
+        setDepthFilter(null);
+      }
+      return next;
+    });
+  }, []);
   const totalVisibleBytes = useMemo(
     () => visibleRepos.reduce((s, r) => s + (r.dirs.get('')?.size ?? 0), 0),
     [visibleRepos]
@@ -873,10 +945,10 @@ export function CodeAtlasView({
       return;
     }
     setXrayMode(true);
-    if (!languageFilter && depthFilter === null && portfolioMerged.stats.length > 0) {
+    if (!languageFilter && depthFilter === null && !clustersOnlyFilter && portfolioMerged.stats.length > 0) {
       setLanguageFilter(portfolioMerged.stats[0].language);
     }
-  }, [xrayMode, languageFilter, depthFilter, portfolioMerged.stats]);
+  }, [xrayMode, languageFilter, depthFilter, clustersOnlyFilter, portfolioMerged.stats]);
 
   // Toggle size-sorted 2-section Grid layout (Folders + Files largest -> smallest)
   const handleToggleLayoutMode = useCallback(() => {
@@ -1648,6 +1720,7 @@ export function CodeAtlasView({
                 ['lines', 'Líneas'],
                 ['nonBlank', 'Sin vacías'],
                 ['bytes', 'Bytes'],
+                ['files', 'Archivos'],
               ] as const).map(([key, label]) => (
                 <button
                   key={key}
@@ -1655,7 +1728,13 @@ export function CodeAtlasView({
                   data-slide-key={key}
                   onClick={() => setMetric(key)}
                   disabled={historical && key !== 'bytes'}
-                  title={historical ? 'La evolución muestra el tamaño de cada versión en bytes' : undefined}
+                  title={
+                    historical
+                      ? 'La evolución muestra el tamaño de cada versión en bytes'
+                      : key === 'files'
+                        ? 'Porcentaje y tamaño por número total de archivos (incluye imágenes, 3D, HDRI, código…)'
+                        : undefined
+                  }
                   className={`relative z-10 rounded-md px-2 py-1 font-medium transition-colors disabled:opacity-40 ${
                     metric === key
                       ? 'text-zinc-100'
@@ -1704,6 +1783,27 @@ export function CodeAtlasView({
               >
                 <FoldVertical className="h-3.5 w-3.5" />
                 Colapsar
+              </button>
+            )}
+
+            {(clusterCount > 0 || clustersOnlyFilter) && (
+              <button
+                type="button"
+                onClick={handleToggleClustersFilter}
+                aria-pressed={clustersOnlyFilter}
+                title={
+                  clustersOnlyFilter
+                    ? 'Mostrando solo las cajitas de packs sin desplegar (+N). Pulsa para volver a ver todo'
+                    : `Filtrar y resaltar ${clusterCount} ${clusterCount === 1 ? 'pack sin desplegar' : 'packs sin desplegar'} (+${formatExactInt(clusterHiddenTotal)} archivos ocultos) para abrirlos manualmente`
+                }
+                className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-medium transition-colors ${
+                  clustersOnlyFilter
+                    ? 'border-amber-400/60 bg-amber-500/20 text-amber-100'
+                    : 'border-amber-500/35 bg-amber-500/10 text-amber-200 hover:border-amber-400/55 hover:bg-amber-500/15'
+                }`}
+              >
+                <Package className="h-3.5 w-3.5" />
+                Packs +N ({clusterCount})
               </button>
             )}
 
@@ -1955,6 +2055,7 @@ export function CodeAtlasView({
                 selectedKey={selectedKey}
                 languageFilter={languageFilter}
                 depthFilter={history.heat ? null : depthFilter}
+                clustersOnlyFilter={clustersOnlyFilter}
                 searchQuery={searchQuery}
                 showLabels={showLabels}
                 focusRequest={focusRequest}
@@ -1980,6 +2081,7 @@ export function CodeAtlasView({
                     selectedKey={selectedKey}
                     languageFilter={languageFilter}
                     depthFilter={history.heat ? null : depthFilter}
+                    clustersOnlyFilter={clustersOnlyFilter}
                     searchQuery={searchQuery}
                     showLabels={showLabels}
                     focusRequest={focusRequest}
@@ -2004,6 +2106,7 @@ export function CodeAtlasView({
                   selectedKey={selectedKey}
                   languageFilter={languageFilter}
                   depthFilter={history.heat ? null : depthFilter}
+                  clustersOnlyFilter={clustersOnlyFilter}
                   searchQuery={searchQuery}
                   showLabels={showLabels}
                   focusRequest={focusRequest}
@@ -2038,6 +2141,7 @@ export function CodeAtlasView({
                 selectedKey={selectedKey}
                 languageFilter={languageFilter}
                 depthFilter={history.heat ? null : depthFilter}
+                clustersOnlyFilter={clustersOnlyFilter}
                 searchQuery={searchQuery}
                 showLabels={showLabels}
                 autoRotate={autoRotate3D}
@@ -2131,7 +2235,10 @@ export function CodeAtlasView({
                       <button
                         key={lvl.depth}
                         type="button"
-                        onClick={() => setDepthFilter(isActive ? null : lvl.depth)}
+                        onClick={() => {
+                          setClustersOnlyFilter(false);
+                          setDepthFilter(isActive ? null : lvl.depth);
+                        }}
                         aria-pressed={isActive}
                         style={{
                           borderColor: isActive ? lvl.color : undefined,
@@ -2165,22 +2272,51 @@ export function CodeAtlasView({
                 </div>
 
                 )}
+                {(clusterCount > 0 || clustersOnlyFilter) && (
+                  <>
+                    <span className="hidden h-3 w-px bg-zinc-800 sm:inline-block" />
+                    <button
+                      type="button"
+                      onClick={handleToggleClustersFilter}
+                      aria-pressed={clustersOnlyFilter}
+                      title={`Resaltar solo los ${clusterCount} packs de archivos sin desplegar (+${formatExactInt(clusterHiddenTotal)} archivos ocultos)`}
+                      className={`inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 transition-colors ${
+                        clustersOnlyFilter
+                          ? 'border-amber-400/70 bg-amber-500/20 text-amber-100'
+                          : 'border-amber-500/35 bg-zinc-950/70 text-amber-200 hover:border-amber-400/55'
+                      }`}
+                    >
+                      <Package className="h-2.5 w-2.5" />
+                      Packs +N ({clusterCount})
+                      {clustersOnlyFilter && <X className="h-2.5 w-2.5" />}
+                    </button>
+                  </>
+                )}
                 {portfolioMerged.stats.length > 0 && (
                   <>
                     {!history.heat && (
                       <span className="hidden h-3 w-px bg-zinc-800 sm:inline-block" />
                     )}
                     <div className="flex flex-wrap items-center gap-1">
-                      <span className="mr-0.5 font-semibold text-zinc-400">Lenguajes:</span>
-                      {portfolioMerged.stats.slice(0, 8).map((lang) => {
+                      <span className="mr-0.5 font-semibold text-zinc-400">Tipos:</span>
+                      {hudTypeStats.map((lang) => {
                         const isActive = languageFilter === lang.language;
+                        const pctLabel =
+                          metric === 'files'
+                            ? `${lang.percentage.toFixed(1)}%`
+                            : lang.percentage > 0
+                              ? `${lang.percentage.toFixed(1)}%`
+                              : `${lang.filePercentage.toFixed(1)}% arch.`;
                         return (
                           <button
                             key={`hud-lang-${lang.language}`}
                             type="button"
-                            onClick={() =>
-                              setLanguageFilter(isActive ? null : lang.language)
-                            }
+                            onClick={() => {
+                              setClustersOnlyFilter(false);
+                              setLanguageFilter(isActive ? null : lang.language);
+                            }}
+                            aria-pressed={isActive}
+                            title={`${lang.language} · ${formatExactInt(lang.files)} archivos (${lang.filePercentage.toFixed(1)}% del total) · ${formatBytes(lang.bytes)}${lang.lines > 0 ? ` · ${formatExactInt(lang.lines)} líneas` : ''}`}
                             style={{
                               borderColor: isActive ? lang.color : undefined,
                             }}
@@ -2195,12 +2331,21 @@ export function CodeAtlasView({
                               style={{ backgroundColor: lang.color }}
                             />
                             <span>{lang.language}</span>
-                            <span className="font-mono text-zinc-400">
-                              {lang.percentage.toFixed(1)}%
-                            </span>
+                            <span className="font-mono text-zinc-400">{pctLabel}</span>
                           </button>
                         );
                       })}
+                      {portfolioMerged.stats.length > 10 && (
+                        <button
+                          type="button"
+                          onClick={() => setShowAllLegendTypes((v) => !v)}
+                          className="rounded-md border border-zinc-800 bg-zinc-950/80 px-1.5 py-0.5 font-mono text-zinc-400 hover:border-zinc-700 hover:text-zinc-100"
+                        >
+                          {showAllLegendTypes
+                            ? 'Menos'
+                            : `+${portfolioMerged.stats.length - hudTypeStats.length} más`}
+                        </button>
+                      )}
                       {languageFilter && (
                         <button
                           type="button"
@@ -2281,7 +2426,10 @@ export function CodeAtlasView({
                 reposByFullName={reposByFullName}
                 metric={metric}
                 languageFilter={languageFilter}
-                onSelectLanguageFilter={setLanguageFilter}
+                onSelectLanguageFilter={(lang) => {
+                  if (lang) setClustersOnlyFilter(false);
+                  setLanguageFilter(lang);
+                }}
                 onToggleExpandDir={toggleExpandDir}
                 onSelectAndFocus={handleSelectAndFocus}
                 onFocusCurrent={(key) =>
