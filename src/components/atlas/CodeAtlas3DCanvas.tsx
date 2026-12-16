@@ -14,6 +14,7 @@ import { WORKER_THRESHOLD } from '../../utils/atlasSimulation';
 import { formatBytes } from '../../utils/codeAtlas';
 import type { AtlasGraphNode, AtlasVisibleGraph, PhysicsBody } from '../../utils/codeAtlasPhysics';
 import {
+  computeAdaptive3DFogDensity,
   countPinnedBodies,
   displayRadius,
   syncPhysicsBodies,
@@ -39,6 +40,7 @@ interface CodeAtlas3DCanvasProps {
   unpinSignal: number;
   isFullscreen: boolean;
   layoutMode?: AtlasLayoutMode;
+  gravityEnabled?: boolean;
   xrayActive?: boolean;
   onUserInteract?: () => void;
   onToggleFullscreen: () => void;
@@ -116,6 +118,7 @@ export default function CodeAtlas3DCanvas({
   unpinSignal,
   isFullscreen,
   layoutMode = 'graph',
+  gravityEnabled = true,
   xrayActive = false,
   onUserInteract,
   onToggleFullscreen,
@@ -171,6 +174,7 @@ export default function CodeAtlas3DCanvas({
     showLabels,
     autoRotate,
     layoutMode,
+    gravityEnabled,
     xrayActive,
     onUserInteract,
     onNodeClick,
@@ -185,6 +189,7 @@ export default function CodeAtlas3DCanvas({
     showLabels,
     autoRotate,
     layoutMode,
+    gravityEnabled,
     xrayActive,
     onUserInteract,
     onNodeClick,
@@ -228,7 +233,7 @@ export default function CodeAtlas3DCanvas({
       const hFov = 2 * Math.atan(Math.tan(vFov / 2) * Math.max(0.5, cam.aspect));
       const distY = spanY / (2 * Math.tan(vFov / 2));
       const distX = spanX / (2 * Math.tan(hFov / 2));
-      const dist = Math.max(260, Math.min(2800, Math.max(distX, distY) * 1.08));
+      const dist = Math.max(260, Math.min(6800, Math.max(distX, distY) * 1.08));
       const center = new THREE.Vector3(cx, cy, 0);
       const camPos = new THREE.Vector3(cx, cy, dist);
       if (immediate) {
@@ -257,7 +262,7 @@ export default function CodeAtlas3DCanvas({
     const vFov = (cam.fov * Math.PI) / 180;
     const hFov = 2 * Math.atan(Math.tan(vFov / 2) * Math.max(0.5, cam.aspect));
     const minFov = Math.min(vFov, hFov);
-    const dist = Math.max(280, Math.min(2400, (sphere.radius / Math.sin(minFov / 2)) * 1.24));
+    const dist = Math.max(280, Math.min(6800, (sphere.radius / Math.sin(minFov / 2)) * 1.24));
     const camPos = new THREE.Vector3(
       center.x + dist * 0.24,
       center.y + dist * 0.2,
@@ -305,14 +310,14 @@ export default function CodeAtlas3DCanvas({
     rendererRef.current = renderer;
 
     const scene = new THREE.Scene();
-    scene.fog = new THREE.FogExp2(0x08080e, 0.00052);
+    scene.fog = new THREE.FogExp2(0x08080e, computeAdaptive3DFogDensity(560, false));
     sceneRef.current = scene;
 
     const camera = new THREE.PerspectiveCamera(
       46,
       Math.max(1, rect.width) / Math.max(1, rect.height),
       1,
-      5500
+      18000
     );
     camera.position.set(120, 110, 560);
     cameraRef.current = camera;
@@ -321,7 +326,7 @@ export default function CodeAtlas3DCanvas({
     controls.enableDamping = true;
     controls.dampingFactor = 0.075;
     controls.minDistance = 85;
-    controls.maxDistance = 2600;
+    controls.maxDistance = 8500;
     controls.autoRotateSpeed = 0.55;
     controlsRef.current = controls;
 
@@ -603,7 +608,12 @@ export default function CodeAtlas3DCanvas({
     } else {
       gridLayoutRef.current = null;
       if (spawned > 0 && graph.nodes.length < WORKER_THRESHOLD) {
-        warmUpPhysics(graph, bodiesRef.current, { is3D: true, maxSteps: 6, budgetMs: 4 });
+        warmUpPhysics(graph, bodiesRef.current, {
+          is3D: true,
+          maxSteps: 6,
+          budgetMs: 4,
+          gravityEnabled,
+        });
       }
       if (spawned > 0) simulation.wake();
     }
@@ -719,6 +729,7 @@ export default function CodeAtlas3DCanvas({
         showLabels: activeLabels,
         autoRotate: activeAutoRotate,
         layoutMode: activeLayout,
+        gravityEnabled: activeGravity,
         xrayActive: activeXray,
       } = propsRef.current;
 
@@ -741,7 +752,8 @@ export default function CodeAtlas3DCanvas({
           bodies,
           draggingNodeKeyRef.current ?? hoveredKeyRef.current,
           reducedMotion,
-          ts
+          ts,
+          activeGravity
         );
       }
 
@@ -766,6 +778,12 @@ export default function CodeAtlas3DCanvas({
         !draggingNodeKeyRef.current &&
         !flyTargetRef.current.active;
       controls.update();
+
+      // Zoom-adaptive fog: subtle depth up close, fades smoothly to 0 as user pulls back
+      if (scene.fog instanceof THREE.FogExp2) {
+        const camDist = camera.position.distanceTo(controls.target);
+        scene.fog.density = computeAdaptive3DFogDensity(camDist, isGrid);
+      }
 
       const hasFilter = Boolean(activeLang || activeSearch.trim());
       const hoveredKey = hoveredKeyRef.current;
@@ -1059,7 +1077,7 @@ export default function CodeAtlas3DCanvas({
     if (!cam || !ctrl) return;
     flyTargetRef.current.active = false;
     const offset = cam.position.clone().sub(ctrl.target);
-    const nextLen = Math.min(2400, Math.max(95, offset.length() * multiplier));
+    const nextLen = Math.min(8200, Math.max(95, offset.length() * multiplier));
     offset.setLength(nextLen);
     cam.position.copy(ctrl.target).add(offset);
   };

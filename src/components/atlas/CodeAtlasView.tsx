@@ -19,6 +19,7 @@ import {
   Layers,
   LayoutGrid,
   Loader2,
+  Magnet,
   Maximize2,
   Minimize2,
   PanelRightClose,
@@ -98,9 +99,11 @@ export interface AtlasCommandBridge {
   hasRepos: boolean;
   dimension: AtlasViewDimension;
   layoutMode: AtlasLayoutMode;
+  gravityEnabled: boolean;
   lens: 'size' | 'heat' | 'history';
   toggleDimension: () => void;
   toggleLayoutMode: () => void;
+  toggleGravity: () => void;
   openLens: (lens: 'size' | 'heat' | 'history') => void;
   startTour: () => void;
   loadDemo: () => void;
@@ -146,6 +149,7 @@ export function CodeAtlasView({
   // Visualization options
   const [dimension, setDimension] = useState<AtlasViewDimension>('2d');
   const [layoutMode, setLayoutMode] = useState<AtlasLayoutMode>('graph');
+  const [gravityEnabled, setGravityEnabled] = useState(true);
   const [codeViewerTarget, setCodeViewerTarget] = useState<{
     repo: AtlasRepoModel;
     file: AtlasFileEntry;
@@ -914,12 +918,14 @@ export function CodeAtlasView({
       hasRepos: repos.length > 0,
       dimension,
       layoutMode,
+      gravityEnabled,
       lens: history.lens,
       toggleDimension: () => {
         setFocusRequest(null);
         setDimension((d) => (d === '2d' ? '3d' : '2d'));
       },
       toggleLayoutMode: handleToggleLayoutMode,
+      toggleGravity: () => setGravityEnabled((g) => !g),
       openLens: (lens) => {
         if (repos.length > 0) void history.open(lens);
       },
@@ -974,6 +980,7 @@ export function CodeAtlasView({
     repos.length,
     dimension,
     layoutMode,
+    gravityEnabled,
     history,
     handleToggleLayoutMode,
     handleStartTour,
@@ -1708,6 +1715,27 @@ export function CodeAtlasView({
               </button>
             )}
 
+            {layoutMode === 'graph' && (
+              <button
+                type="button"
+                onClick={() => setGravityEnabled((v) => !v)}
+                aria-pressed={gravityEnabled}
+                title={
+                  gravityEnabled
+                    ? 'Gravedad central activa: atrae suavemente las bolas hacia el origen. Pulsa para dejarlas flotar libres'
+                    : 'Gravedad desactivada: las bolas flotan libres donde se despliegan sin volver al centro'
+                }
+                className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-medium transition-colors ${
+                  gravityEnabled
+                    ? 'border-indigo-500/40 bg-indigo-500/15 text-indigo-200'
+                    : 'border-zinc-800 bg-zinc-950/70 text-zinc-400 hover:border-indigo-500/35 hover:text-zinc-200'
+                }`}
+              >
+                <Magnet className="h-3 w-3" />
+                Gravedad
+              </button>
+            )}
+
             <button
               type="button"
               onClick={() => setShowLabels((v) => !v)}
@@ -1929,6 +1957,7 @@ export function CodeAtlasView({
                 unpinSignal={unpinSignal}
                 isFullscreen={isFullscreen}
                 layoutMode={layoutMode}
+                gravityEnabled={gravityEnabled}
                 xrayActive={xrayMode}
                 onUserInteract={stopTour}
                 onToggleFullscreen={toggleFullscreen}
@@ -1952,6 +1981,7 @@ export function CodeAtlasView({
                     unpinSignal={unpinSignal}
                     isFullscreen={isFullscreen}
                     layoutMode={layoutMode}
+                    gravityEnabled={gravityEnabled}
                     xrayActive={xrayMode}
                     onUserInteract={stopTour}
                     onToggleFullscreen={toggleFullscreen}
@@ -1974,6 +2004,7 @@ export function CodeAtlasView({
                   unpinSignal={unpinSignal}
                   isFullscreen={isFullscreen}
                   layoutMode={layoutMode}
+                  gravityEnabled={gravityEnabled}
                   xrayActive={xrayMode}
                   onUserInteract={stopTour}
                   onToggleFullscreen={toggleFullscreen}
@@ -2007,6 +2038,7 @@ export function CodeAtlasView({
                 unpinSignal={unpinSignal}
                 isFullscreen={isFullscreen}
                 layoutMode={layoutMode}
+                gravityEnabled={gravityEnabled}
                 xrayActive={xrayMode}
                 onUserInteract={stopTour}
                 onToggleFullscreen={toggleFullscreen}

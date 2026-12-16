@@ -6,6 +6,7 @@ import {
   MAX_DIRECT_FILES_PER_FOLDER,
   type PhysicsBody,
   buildVisibleAtlasGraph,
+  computeAdaptive3DFogDensity,
   countPinnedBodies,
   stepAtlasPhysics,
   syncPhysicsBodies,
@@ -139,5 +140,43 @@ describe('codeAtlasPhysics', () => {
     expect(unpinAllBodies(bodies)).toBe(true);
     expect(countPinnedBodies(bodies)).toBe(0);
     expect(unpinAllBodies(bodies)).toBe(false);
+  });
+
+  it('respects gravityEnabled toggle and computes monotonically decreasing adaptive 3D fog density', () => {
+    const repos = buildDemoAtlasFamily();
+    const repo = repos[0];
+    const rootKey = makeNodeKey(repo.fullName, 'dir', '');
+    const graph = buildVisibleAtlasGraph({
+      repos: [repo],
+      visibleRepoKeys: new Set([repo.fullName.toLowerCase()]),
+      expandedKeys: new Set(),
+      expandedClusterKeys: new Set(),
+      metric: 'lines',
+    });
+
+    const bodiesNoGravity = new Map<string, PhysicsBody>();
+    syncPhysicsBodies(graph, bodiesNoGravity, false);
+    bodiesNoGravity.get(rootKey)!.x = 600;
+    for (let i = 0; i < 20; i += 1) {
+      stepAtlasPhysics(graph, bodiesNoGravity, { is3D: false, gravityEnabled: false });
+    }
+    // Zero central pull when gravity is OFF
+    expect(bodiesNoGravity.get(rootKey)!.x).toBeCloseTo(600, 4);
+
+    // Turning gravity ON pulls the unpinned repo root smoothly back toward origin
+    for (let i = 0; i < 20; i += 1) {
+      stepAtlasPhysics(graph, bodiesNoGravity, { is3D: false, gravityEnabled: true });
+    }
+    expect(bodiesNoGravity.get(rootKey)!.x).toBeLessThan(540);
+
+    // Zoom-adaptive 3D fog: gentle depth up close, fades monotonically to 0 on wide overview & Grid
+    const near = computeAdaptive3DFogDensity(450, false);
+    const mid = computeAdaptive3DFogDensity(1100, false);
+    const far = computeAdaptive3DFogDensity(2400, false);
+    expect(near).toBeGreaterThan(0.0003);
+    expect(mid).toBeGreaterThan(0);
+    expect(mid).toBeLessThan(near);
+    expect(far).toBe(0);
+    expect(computeAdaptive3DFogDensity(450, true)).toBe(0);
   });
 });

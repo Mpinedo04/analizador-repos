@@ -12,6 +12,7 @@ export interface StepRequest {
   is3D: boolean;
   pinnedKey: string | null;
   reducedMotion: boolean;
+  gravityEnabled?: boolean;
   dt?: number;
   /** Optional multi-step warm-up burst executed off-thread inside the Worker (0ms main-thread block). */
   warmUpSteps?: number;
@@ -102,6 +103,7 @@ export function makeSolver(layout: Layout) {
         is3D: req.is3D,
         pinnedKey: req.pinnedKey,
         reducedMotion: req.reducedMotion,
+        gravityEnabled: req.gravityEnabled ?? true,
         dt: maxSteps > 1 ? 0.9 : req.dt,
         particles: bodies,
         edgeIndices,
@@ -130,6 +132,7 @@ export class AtlasSimulation {
   private needLayout = true;
   private pendingWarmUp = 0;
   private hover: string | null = null;
+  private lastGravity = true;
   private quietTicks = 0;
   private manualKeys = new Set<string>();
   private lastStepTs = 0;
@@ -196,7 +199,8 @@ export class AtlasSimulation {
     bodies: Map<string, PhysicsBody>,
     pinnedKey: string | null,
     reducedMotion: boolean,
-    nowMs?: number
+    nowMs?: number,
+    gravityEnabled = true
   ) {
     const small = graph.nodes.length < this.workerThreshold;
     if (this.worker && small) this.dispose();
@@ -223,13 +227,25 @@ export class AtlasSimulation {
       // Wake a sleeping layout on hover change without discarding the in-flight worker step.
       if (this.quietTicks >= 24) this.wake();
     }
+    if (gravityEnabled !== this.lastGravity) {
+      this.lastGravity = gravityEnabled;
+      this.wake();
+    }
     if (this.pending || this.quietTicks >= 24 || !graph.nodes.length) return;
 
     const dt = this.computeDt(nowMs);
 
     if (small || this.unavailable || typeof Worker === 'undefined') {
       this.manualKeys.clear();
-      this.settle(stepAtlasPhysics(graph, bodies, { is3D: this.is3D, pinnedKey, reducedMotion, dt }));
+      this.settle(
+        stepAtlasPhysics(graph, bodies, {
+          is3D: this.is3D,
+          pinnedKey,
+          reducedMotion,
+          gravityEnabled,
+          dt,
+        })
+      );
       return;
     }
 
@@ -253,7 +269,15 @@ export class AtlasSimulation {
       this.manualKeys.clear();
       const warmUpSteps = this.pendingWarmUp > 1 ? this.pendingWarmUp : undefined;
       this.pendingWarmUp = 0;
-      const req: StepRequest = { state, is3D: this.is3D, pinnedKey, reducedMotion, dt, warmUpSteps };
+      const req: StepRequest = {
+        state,
+        is3D: this.is3D,
+        pinnedKey,
+        reducedMotion,
+        gravityEnabled,
+        dt,
+        warmUpSteps,
+      };
       if (this.needLayout) {
         req.layout = {
           nodes: graph.nodes.map(({ key, kind, radius, expanded, repoFullName }) => ({

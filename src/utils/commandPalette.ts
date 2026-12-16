@@ -20,6 +20,7 @@ export interface BuildCommandPaletteParams {
   atlasHasRepos: boolean;
   atlasDimension?: '2d' | '3d';
   atlasLayoutMode?: 'graph' | 'grid';
+  atlasGravityEnabled?: boolean;
   atlasItems?: AtlasSearchableItem[];
   canExportShareCard: boolean;
   onNavigate: (mode: AppMode) => void;
@@ -31,6 +32,7 @@ export interface BuildCommandPaletteParams {
   onLoadDemoAtlas: () => void;
   onToggleAtlasDimension?: () => void;
   onToggleAtlasLayout?: () => void;
+  onToggleAtlasGravity?: () => void;
   onOpenAtlasLens?: (lens: 'size' | 'heat' | 'history') => void;
   onStartAtlasTour?: () => void;
   onFocusAtlasItem?: (item: AtlasSearchableItem) => void;
@@ -122,6 +124,25 @@ export function buildCommandItems(params: BuildCommandPaletteParams): PaletteCom
       run: () => {
         params.onNavigate('atlas');
         params.onToggleAtlasLayout?.();
+      },
+    });
+  }
+
+  if (params.atlasHasRepos && params.onToggleAtlasGravity) {
+    const on = params.atlasGravityEnabled ?? true;
+    items.push({
+      id: 'action-atlas-gravity',
+      category: 'Acciones',
+      label: on
+        ? 'Desactivar gravedad central en Tamaño repos'
+        : 'Activar gravedad central en Tamaño repos',
+      subtitle: on
+        ? 'Deja flotar las bolas libremente sin atraerlas al centro'
+        : 'Atrae suavemente la constelación hacia el origen (0,0)',
+      keywords: 'gravedad centro origen flotar fisicas atlas 2d 3d',
+      run: () => {
+        params.onNavigate('atlas');
+        params.onToggleAtlasGravity?.();
       },
     });
   }

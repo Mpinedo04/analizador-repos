@@ -37,6 +37,7 @@ interface CodeAtlas2DWebGLCanvasProps {
   unpinSignal: number;
   isFullscreen: boolean;
   layoutMode?: AtlasLayoutMode;
+  gravityEnabled?: boolean;
   xrayActive?: boolean;
   onUserInteract?: () => void;
   onToggleFullscreen: () => void;
@@ -117,6 +118,7 @@ export default function CodeAtlas2DWebGLCanvas({
   unpinSignal,
   isFullscreen,
   layoutMode = 'graph',
+  gravityEnabled = true,
   xrayActive = false,
   onUserInteract,
   onToggleFullscreen,
@@ -193,6 +195,7 @@ export default function CodeAtlas2DWebGLCanvas({
     searchQuery,
     showLabels,
     layoutMode,
+    gravityEnabled,
     xrayActive,
     onUserInteract,
     onNodeClick,
@@ -207,6 +210,7 @@ export default function CodeAtlas2DWebGLCanvas({
     searchQuery,
     showLabels,
     layoutMode,
+    gravityEnabled,
     xrayActive,
     onUserInteract,
     onNodeClick,
@@ -566,7 +570,12 @@ export default function CodeAtlas2DWebGLCanvas({
     } else {
       gridLayoutRef.current = null;
       if (spawned > 0 && graph.nodes.length < WORKER_THRESHOLD) {
-        warmUpPhysics(graph, bodiesRef.current, { is3D: false, maxSteps: 6, budgetMs: 4 });
+        warmUpPhysics(graph, bodiesRef.current, {
+          is3D: false,
+          maxSteps: 6,
+          budgetMs: 4,
+          gravityEnabled,
+        });
       }
       if (spawned > 0) simulation.wake();
     }
@@ -681,6 +690,7 @@ export default function CodeAtlas2DWebGLCanvas({
         searchQuery: activeSearch,
         showLabels: activeLabels,
         layoutMode: activeLayout,
+        gravityEnabled: activeGravity,
         xrayActive: activeXray,
       } = propsRef.current;
 
@@ -701,7 +711,8 @@ export default function CodeAtlas2DWebGLCanvas({
           bodies,
           draggingNodeKeyRef.current ?? hoveredKeyRef.current,
           reducedMotion,
-          ts
+          ts,
+          activeGravity
         );
       }
 

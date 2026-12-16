@@ -879,12 +879,20 @@ export function stepAtlasPhysics(
     reducedMotion?: boolean;
     dt?: number;
     spatial?: boolean;
+    /** When false, disables central pull toward origin (0,0,0) so nodes float freely where placed */
+    gravityEnabled?: boolean;
     /** Optional pre-resolved body array & edge index pairs (zero Map.get in Worker hot loop) */
     particles?: (PhysicsBody | undefined)[];
     edgeIndices?: Int32Array;
   }
 ): number {
-  const { is3D, pinnedKey = null, reducedMotion = false, dt = 1 } = options;
+  const {
+    is3D,
+    pinnedKey = null,
+    reducedMotion = false,
+    dt = 1,
+    gravityEnabled = true,
+  } = options;
   const nodes = graph.nodes;
   const count = nodes.length;
   const stepScale = Math.min(1.5, Math.max(0.4, dt));
@@ -1036,12 +1044,15 @@ export function stepAtlasPhysics(
       continue;
     }
 
-    const gravity = node.kind === 'repo' ? 0.0045 : 0.0009;
-    b.vx -= b.x * gravity * stepScale;
-    b.vy -= b.y * gravity * stepScale;
-    if (is3D) {
-      b.vz -= b.z * gravity * stepScale;
-    } else {
+    if (gravityEnabled) {
+      const gravity = node.kind === 'repo' ? 0.0045 : 0.0009;
+      b.vx -= b.x * gravity * stepScale;
+      b.vy -= b.y * gravity * stepScale;
+      if (is3D) {
+        b.vz -= b.z * gravity * stepScale;
+      }
+    }
+    if (!is3D) {
       b.z = 0;
       b.vz = 0;
     }
@@ -1074,19 +1085,32 @@ export function stepAtlasPhysics(
 export function warmUpPhysics(
   graph: ForceGraph,
   bodies: Map<string, PhysicsBody>,
-  options: { is3D: boolean; maxSteps?: number; budgetMs?: number; dt?: number }
+  options: { is3D: boolean; maxSteps?: number; budgetMs?: number; dt?: number; gravityEnabled?: boolean }
 ): number {
-  const { is3D, maxSteps = 6, budgetMs = 4, dt = 0.9 } = options;
+  const { is3D, maxSteps = 6, budgetMs = 4, dt = 0.9, gravityEnabled = true } = options;
   if (graph.nodes.length === 0 || maxSteps <= 0) return 0;
   const now = typeof performance !== 'undefined' ? () => performance.now() : () => Date.now();
   const start = now();
   let steps = 0;
   for (let i = 0; i < maxSteps; i += 1) {
-    const peak = stepAtlasPhysics(graph, bodies, { is3D, dt });
+    const peak = stepAtlasPhysics(graph, bodies, { is3D, dt, gravityEnabled });
     steps += 1;
     if (peak < 0.0001 || now() - start >= budgetMs) break;
   }
   return steps;
+}
+
+/**
+ * Computes zoom-adaptive exponential fog density for the 3D WebGL universe:
+ * - Grid mode or wide overview (`camDist >= 2200`): returns `0` so distant spheres never darken.
+ * - Close-up (`camDist <= 450`): subtle atmospheric depth (~0.000467).
+ * - Intermediate zoom (`450..2200`): smoothly scales down inversely with distance.
+ */
+export function computeAdaptive3DFogDensity(camDist: number, isGrid = false): number {
+  if (isGrid || !Number.isFinite(camDist) || camDist >= 2200) return 0;
+  const clamped = Math.max(450, camDist);
+  const fade = Math.max(0, 1 - (clamped - 450) / 1750);
+  return (0.21 * fade * fade) / clamped;
 }
 
 export const FRAME_FADE_MS = 420;
