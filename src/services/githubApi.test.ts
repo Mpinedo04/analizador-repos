@@ -314,4 +314,61 @@ describe('hydrateTruncatedGitTree (BFS + spine splitting)', () => {
     expect(result.entries.some((e) => e.path === 'preprints')).toBe(true);
     expect(result.unexpandedTrees).toEqual({ preprints: 'sha-pre' });
   });
+
+  it('skips excluded folders completely during truncated hydration without making API calls for them', async () => {
+    const initialEntries: GitTreeApiEntry[] = [
+      { path: 'README.md', mode: '100644', type: 'blob', sha: 'b-readme', size: 300 },
+      { path: 'lean', mode: '040000', type: 'tree', sha: 'sha-lean' },
+      { path: 'lean/OAI/Huge.lean', mode: '100644', type: 'blob', sha: 'b-huge', size: 9000 },
+    ];
+
+    const fetchedShas: string[] = [];
+    const result = await hydrateTruncatedGitTree({
+      rootTreeSha: 'sha-root',
+      initialEntries,
+      excludedDirs: ['lean'],
+      maxCalls: 10,
+      concurrency: 2,
+      fetchTree: async (sha, recursive) => {
+        fetchedShas.push(sha);
+        if (sha === 'sha-root' && !recursive) {
+          return {
+            sha: 'sha-root',
+            truncated: false,
+            tree: [
+              { path: 'README.md', mode: '100644', type: 'blob', sha: 'b-readme', size: 300 },
+              { path: 'lean', mode: '040000', type: 'tree', sha: 'sha-lean' },
+              { path: 'preprints', mode: '040000', type: 'tree', sha: 'sha-pre' },
+              { path: 'reasoning_traces', mode: '040000', type: 'tree', sha: 'sha-rt' },
+            ],
+          };
+        }
+        if (sha === 'sha-pre' && recursive) {
+          return {
+            sha: 'sha-pre',
+            truncated: false,
+            tree: [{ path: 'paper.pdf', mode: '100644', type: 'blob', sha: 'b-paper', size: 4000 }],
+          };
+        }
+        if (sha === 'sha-rt' && recursive) {
+          return {
+            sha: 'sha-rt',
+            truncated: false,
+            tree: [{ path: 'trace.tex', mode: '100644', type: 'blob', sha: 'b-trace', size: 800 }],
+          };
+        }
+        throw new Error(`Unexpected fetch for excluded or unknown sha: ${sha}`);
+      },
+    });
+
+    expect(result.truncated).toBe(false);
+    expect(result.unexpandedTrees).toEqual({});
+    expect(fetchedShas).not.toContain('sha-lean');
+    const paths = new Set(result.entries.map((e) => e.path));
+    expect(paths.has('lean')).toBe(false);
+    expect(paths.has('lean/OAI/Huge.lean')).toBe(false);
+    expect(paths.has('README.md')).toBe(true);
+    expect(paths.has('preprints/paper.pdf')).toBe(true);
+    expect(paths.has('reasoning_traces/trace.tex')).toBe(true);
+  });
 });

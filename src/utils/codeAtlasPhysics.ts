@@ -7,6 +7,7 @@ import type {
   AtlasSizeMetric,
 } from '../types/github';
 import {
+  ancestors,
   computeFileSquareSize,
   computeSphereRadius,
   getDepthPalette,
@@ -17,6 +18,211 @@ import {
 } from './codeAtlas';
 
 export const MAX_DIRECT_FILES_PER_FOLDER = 80;
+export const MAX_BRANCH_EXPAND_ALL_DIRS = 150;
+
+export function isDirExpandable(repo: AtlasRepoModel, dirPath: string): boolean {
+  const agg = repo.dirs.get(dirPath);
+  if (!agg) return false;
+  return (
+    agg.childDirs.length > 0 ||
+    agg.childFiles.length > 0 ||
+    Boolean(repo.unexpandedTrees && dirPath in repo.unexpandedTrees)
+  );
+}
+
+export interface BranchExpansionState {
+  isExpanded: boolean;
+  canExpandMore: boolean;
+  /** Capped count (up to 200+) of collapsed expandable directories inside this branch (including itself if collapsed) */
+  remainingDirsCount: number;
+  hasMoreThanCap: boolean;
+}
+
+/**
+ * Inspects how much of a selected folder's branch is currently expanded or still expandable,
+ * strictly bounded so huge repositories stay instant (< 0.2ms).
+ */
+export function getBranchExpansionState(
+  repo: AtlasRepoModel,
+  dirPath: string,
+  expandedKeys: ReadonlySet<string>,
+  scanCap = 200
+): BranchExpansionState {
+  const rootAgg = repo.dirs.get(dirPath);
+  if (!rootAgg) {
+    return { isExpanded: false, canExpandMore: false, remainingDirsCount: 0, hasMoreThanCap: false };
+  }
+  const rootKey = makeNodeKey(repo.fullName, 'dir', dirPath);
+  const isExpanded = expandedKeys.has(rootKey);
+
+  let remainingDirsCount = 0;
+  let hasMoreThanCap = false;
+  const queue: string[] = [dirPath];
+  let idx = 0;
+
+  while (idx < queue.length) {
+    const currPath = queue[idx++];
+    const agg = repo.dirs.get(currPath);
+    if (!agg) continue;
+    const key = makeNodeKey(repo.fullName, 'dir', currPath);
+    if (!expandedKeys.has(key) && isDirExpandable(repo, currPath)) {
+      remainingDirsCount += 1;
+      if (remainingDirsCount > scanCap) {
+        remainingDirsCount = scanCap;
+        hasMoreThanCap = true;
+        break;
+      }
+    }
+    for (const childPath of agg.childDirs) {
+      queue.push(childPath);
+      if (queue.length > scanCap * 4 && remainingDirsCount >= scanCap) break;
+    }
+  }
+
+  return {
+    isExpanded,
+    canExpandMore: remainingDirsCount > 0,
+    remainingDirsCount,
+    hasMoreThanCap,
+  };
+}
+
+/**
+ * Expands strictly +1 frontier level inside `dirPath` without touching any sibling folder
+ * outside this branch:
+ * - If `dirPath` itself is collapsed, expands `dirPath` (and ensures its ancestors are open).
+ * - If `dirPath` is already expanded, expands every currently visible collapsed child/descendant
+ *   folder along the open frontier inside `dirPath`.
+ */
+export function computeBranchExpandOneLevel(
+  repo: AtlasRepoModel,
+  dirPath: string,
+  expandedKeys: ReadonlySet<string>
+): { nextExpandedKeys: Set<string>; newlyOpenedDirPaths: string[] } {
+  const next = new Set(expandedKeys);
+  const newlyOpenedDirPaths: string[] = [];
+  if (!repo.dirs.has(dirPath)) {
+    return { nextExpandedKeys: next, newlyOpenedDirPaths };
+  }
+
+  // Ensure ancestor chain above dirPath is visible
+  for (const anc of ancestors(dirPath)) {
+    next.add(makeNodeKey(repo.fullName, 'dir', anc));
+  }
+
+  const rootKey = makeNodeKey(repo.fullName, 'dir', dirPath);
+  if (!expandedKeys.has(rootKey)) {
+    if (isDirExpandable(repo, dirPath)) {
+      next.add(rootKey);
+      newlyOpenedDirPaths.push(dirPath);
+    }
+    return { nextExpandedKeys: next, newlyOpenedDirPaths };
+  }
+
+  // Walk already-expanded directories strictly inside `dirPath` and open their collapsed direct childDirs
+  const stack: string[] = [dirPath];
+  while (stack.length > 0) {
+    const curr = stack.pop()!;
+    const agg = repo.dirs.get(curr);
+    if (!agg) continue;
+    for (const childPath of agg.childDirs) {
+      const childKey = makeNodeKey(repo.fullName, 'dir', childPath);
+      if (expandedKeys.has(childKey)) {
+        stack.push(childPath);
+      } else if (isDirExpandable(repo, childPath)) {
+        next.add(childKey);
+        newlyOpenedDirPaths.push(childPath);
+      }
+    }
+  }
+
+  return { nextExpandedKeys: next, newlyOpenedDirPaths };
+}
+
+/**
+ * Expands the entire subtree strictly underneath `dirPath` breadth-first (shallowest first),
+ * capped at `maxDirsToOpen` newly opened directories per invocation so gigantic branches
+ * never freeze the canvas.
+ */
+export function computeBranchExpandAll(
+  repo: AtlasRepoModel,
+  dirPath: string,
+  expandedKeys: ReadonlySet<string>,
+  maxDirsToOpen = MAX_BRANCH_EXPAND_ALL_DIRS
+): { nextExpandedKeys: Set<string>; newlyOpenedDirPaths: string[]; hitSafetyCap: boolean } {
+  const next = new Set(expandedKeys);
+  const newlyOpenedDirPaths: string[] = [];
+  let hitSafetyCap = false;
+
+  if (!repo.dirs.has(dirPath)) {
+    return { nextExpandedKeys: next, newlyOpenedDirPaths, hitSafetyCap };
+  }
+
+  for (const anc of ancestors(dirPath)) {
+    next.add(makeNodeKey(repo.fullName, 'dir', anc));
+  }
+
+  const queue: string[] = [dirPath];
+  let idx = 0;
+
+  while (idx < queue.length) {
+    const curr = queue[idx++];
+    const agg = repo.dirs.get(curr);
+    if (!agg) continue;
+
+    const key = makeNodeKey(repo.fullName, 'dir', curr);
+    const alreadyOpen = next.has(key);
+    if (!alreadyOpen && isDirExpandable(repo, curr)) {
+      if (newlyOpenedDirPaths.length >= maxDirsToOpen) {
+        hitSafetyCap = true;
+        break;
+      }
+      next.add(key);
+      newlyOpenedDirPaths.push(curr);
+    }
+
+    // Traverse children of directories that are now open (shallowest first)
+    if (next.has(key)) {
+      for (const childPath of agg.childDirs) {
+        queue.push(childPath);
+      }
+    }
+  }
+
+  return { nextExpandedKeys: next, newlyOpenedDirPaths, hitSafetyCap };
+}
+
+/**
+ * Collapses `dirPath` and every nested descendant directory & expanded cluster strictly
+ * inside `dirPath`, leaving all sibling folders and other repositories untouched.
+ */
+export function computeBranchCollapse(
+  repoFullName: string,
+  dirPath: string,
+  expandedKeys: ReadonlySet<string>,
+  expandedClusterKeys: ReadonlySet<string>
+): { nextExpandedKeys: Set<string>; nextExpandedClusterKeys: Set<string> } {
+  const repoKey = repoFullName.toLowerCase();
+  const exactDirKey = makeNodeKey(repoFullName, 'dir', dirPath);
+  const dirDescPrefix = dirPath ? `${exactDirKey}/` : `${repoKey}::dir::`;
+
+  const exactClusterKey = makeNodeKey(repoFullName, 'cluster', dirPath);
+  const clusterDescPrefix = dirPath ? `${exactClusterKey}/` : `${repoKey}::cluster::`;
+
+  const nextExpandedKeys = new Set<string>();
+  for (const k of expandedKeys) {
+    if (k === exactDirKey || k.startsWith(dirDescPrefix)) continue;
+    nextExpandedKeys.add(k);
+  }
+
+  const nextExpandedClusterKeys = new Set<string>();
+  for (const k of expandedClusterKeys) {
+    if (k === exactClusterKey || k.startsWith(clusterDescPrefix)) continue;
+    nextExpandedClusterKeys.add(k);
+  }
+
+  return { nextExpandedKeys, nextExpandedClusterKeys };
+}
 
 export type AtlasNodeKind = 'repo' | 'dir' | 'file' | 'cluster';
 

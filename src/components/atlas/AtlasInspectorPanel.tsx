@@ -2,15 +2,21 @@ import {
   ArrowUpRight,
   CheckCircle2,
   ChevronRight,
+  ChevronsDown,
   ExternalLink,
+  EyeOff,
   FileCode2,
   FilterX,
   Focus,
+  FoldVertical,
   Folder,
   FolderOpen,
   Image as ImageIcon,
   Loader2,
   Radar,
+  RotateCcw,
+  UnfoldVertical,
+  X,
 } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import type {
@@ -35,23 +41,31 @@ import {
   type AtlasBreakdownBasis,
   type mergeRepoLanguages,
 } from '../../utils/codeAtlas';
-import type { AtlasGraphNode } from '../../utils/codeAtlasPhysics';
+import {
+  getBranchExpansionState,
+  type AtlasGraphNode,
+} from '../../utils/codeAtlasPhysics';
 
 interface AtlasInspectorPanelProps {
   visibleRepos: AtlasRepoModel[];
   portfolioMerged: ReturnType<typeof mergeRepoLanguages>;
   selectedNode: AtlasGraphNode | null;
   reposByFullName: Map<string, AtlasRepoModel>;
+  expandedKeys: ReadonlySet<string>;
   metric: AtlasSizeMetric;
   languageFilter: string | null;
   onSelectLanguageFilter: (lang: string | null) => void;
-  onToggleExpandDir: (repoFullName: string, dirPath: string) => void;
+  onExpandBranchOneLevel: (repoFullName: string, dirPath: string) => void;
+  onExpandBranchAll: (repoFullName: string, dirPath: string) => void;
+  onCollapseBranch: (repoFullName: string, dirPath: string) => void;
   onSelectAndFocus: (nodeKey: string, repoFullName: string, kind: 'dir' | 'file', path: string) => void;
   onFocusCurrent: (nodeKey: string) => void;
   onCountFolderNow: (repoFullName: string, dirPath: string) => void;
   onOpenRadiography: (fullName: string, fromDemo?: boolean) => void;
   onOpenFileCode?: (repo: AtlasRepoModel, file: AtlasFileEntry) => void;
   onHydrateSubtree?: (repoFullName: string, dirPath: string) => void;
+  onExcludeFolder?: (repoFullName: string, dirPath: string) => void;
+  onRestoreExcludedFolder?: (repoFullName: string, dirPattern: string | null) => void;
 }
 
 type ChildSortKey = 'metric' | 'bytes' | 'name';
@@ -61,16 +75,21 @@ export function AtlasInspectorPanel({
   portfolioMerged,
   selectedNode,
   reposByFullName,
+  expandedKeys,
   metric,
   languageFilter,
   onSelectLanguageFilter,
-  onToggleExpandDir,
+  onExpandBranchOneLevel,
+  onExpandBranchAll,
+  onCollapseBranch,
   onSelectAndFocus,
   onFocusCurrent,
   onCountFolderNow,
   onOpenRadiography,
   onOpenFileCode,
   onHydrateSubtree,
+  onExcludeFolder,
+  onRestoreExcludedFolder,
 }: AtlasInspectorPanelProps) {
   const [childSort, setChildSort] = useState<ChildSortKey>('metric');
 
@@ -97,6 +116,13 @@ export function AtlasInspectorPanel({
 
   const activeFile: AtlasFileEntry | null =
     selectedNode?.kind === 'file' ? selectedNode.fileEntry ?? null : null;
+
+  const branchState = useMemo(() => {
+    if (!activeRepo || !activeDirAgg || activeFile) {
+      return { isExpanded: false, canExpandMore: false, remainingDirsCount: 0, hasMoreThanCap: false };
+    }
+    return getBranchExpansionState(activeRepo, activeDirAgg.path, expandedKeys);
+  }, [activeRepo, activeRepo?.revision, activeDirAgg, activeFile, expandedKeys]);
 
   const activeBreakdown = useMemo(() => {
     if (!activeDirAgg) {
@@ -384,17 +410,56 @@ export function AtlasInspectorPanel({
                   Centrar
                 </button>
               )}
-              {!activeFile &&
-                activeDirAgg &&
-                (activeDirAgg.childDirs.length > 0 ||
-                  activeDirAgg.childFiles.length > 0 ||
-                  Boolean(activeRepo.unexpandedTrees?.[activeDirAgg.path])) && (
+              {!activeFile && activeDirAgg && branchState.canExpandMore && (
                 <button
                   type="button"
-                  onClick={() => onToggleExpandDir(activeRepo.fullName, activeDirAgg.path)}
+                  onClick={() => onExpandBranchOneLevel(activeRepo.fullName, activeDirAgg.path)}
+                  title={
+                    branchState.isExpanded
+                      ? `Desplegar +1 nivel dentro de ${activeDirAgg.name} sin tocar el resto del repo (${branchState.remainingDirsCount}${branchState.hasMoreThanCap ? '+' : ''} subcarpetas disponibles)`
+                      : `Desplegar ${activeDirAgg.name}`
+                  }
                   className="inline-flex items-center gap-1 rounded-lg border border-indigo-500/40 bg-indigo-500/15 px-2.5 py-1 text-[11px] font-medium text-indigo-200 hover:bg-indigo-500/25"
                 >
-                  {selectedNode?.expanded ? 'Colapsar' : 'Desplegar'}
+                  <UnfoldVertical className="h-3 w-3" />
+                  {branchState.isExpanded ? 'Desplegar +1' : 'Desplegar'}
+                </button>
+              )}
+              {!activeFile && activeDirAgg && branchState.remainingDirsCount > 1 && (
+                <button
+                  type="button"
+                  onClick={() => onExpandBranchAll(activeRepo.fullName, activeDirAgg.path)}
+                  title={`Desplegar toda la ramificación dentro de ${activeDirAgg.name} sin desplegar otras carpetas de su nivel`}
+                  className="inline-flex items-center gap-1 rounded-lg border border-violet-500/40 bg-violet-500/15 px-2.5 py-1 text-[11px] font-medium text-violet-200 hover:bg-violet-500/25"
+                >
+                  <ChevronsDown className="h-3 w-3" />
+                  Toda la rama
+                </button>
+              )}
+              {!activeFile && activeDirAgg && branchState.isExpanded && (
+                <button
+                  type="button"
+                  onClick={() => onCollapseBranch(activeRepo.fullName, activeDirAgg.path)}
+                  title={`Colapsar ${activeDirAgg.name} y todas sus subcarpetas`}
+                  className="inline-flex items-center gap-1 rounded-lg border border-zinc-700/90 bg-zinc-900 px-2.5 py-1 text-[11px] font-medium text-zinc-200 hover:border-zinc-600 hover:text-white"
+                >
+                  <FoldVertical className="h-3 w-3" />
+                  Colapsar
+                </button>
+              )}
+              {!activeFile &&
+                activeDirAgg &&
+                activeDirAgg.depth >= 1 &&
+                onExcludeFolder &&
+                !historical && (
+                <button
+                  type="button"
+                  onClick={() => onExcludeFolder(activeRepo.fullName, activeDirAgg.path)}
+                  title={`Omitir "${activeDirAgg.path}" y todo su contenido de este análisis`}
+                  className="inline-flex items-center gap-1 rounded-lg border border-rose-500/35 bg-rose-500/10 px-2.5 py-1 text-[11px] font-medium text-rose-200 hover:border-rose-400/55 hover:bg-rose-500/20"
+                >
+                  <EyeOff className="h-3 w-3" />
+                  Omitir carpeta
                 </button>
               )}
               {!activeFile &&
@@ -442,6 +507,45 @@ export function AtlasInspectorPanel({
               )}
             </div>
           </div>
+
+          {/* Excluded Folders Strip for Active Repo */}
+          {!historical && activeRepo.excludedDirs && activeRepo.excludedDirs.length > 0 && (
+            <div className="mt-3 flex flex-wrap items-center gap-1.5 rounded-xl border border-rose-500/25 bg-rose-500/5 px-2.5 py-2 text-[10px]">
+              <span className="inline-flex items-center gap-1 font-medium text-rose-200">
+                <EyeOff className="h-3 w-3 text-rose-400" />
+                Omitidas:
+              </span>
+              {activeRepo.excludedDirs.map((pat) => (
+                <span
+                  key={pat}
+                  className="inline-flex items-center gap-1 rounded-md border border-rose-500/30 bg-zinc-950/80 px-1.5 py-0.5 font-mono text-rose-100"
+                >
+                  {pat}
+                  {onRestoreExcludedFolder && (
+                    <button
+                      type="button"
+                      onClick={() => onRestoreExcludedFolder(activeRepo.fullName, pat)}
+                      title={`Volver a incluir "${pat}"`}
+                      aria-label={`Restaurar carpeta ${pat}`}
+                      className="rounded text-rose-300 hover:bg-rose-500/20 hover:text-white"
+                    >
+                      <X className="h-2.5 w-2.5" />
+                    </button>
+                  )}
+                </span>
+              ))}
+              {activeRepo.excludedDirs.length > 1 && onRestoreExcludedFolder && (
+                <button
+                  type="button"
+                  onClick={() => onRestoreExcludedFolder(activeRepo.fullName, null)}
+                  className="ml-auto inline-flex items-center gap-0.5 text-rose-300 hover:text-white hover:underline"
+                >
+                  <RotateCcw className="h-2.5 w-2.5" />
+                  Restaurar todas
+                </button>
+              )}
+            </div>
+          )}
 
           {/* Exact Metrics Grid */}
           {selectedNode?.touches !== undefined && (
@@ -671,55 +775,68 @@ export function AtlasInspectorPanel({
                 {childItems.map((item) => {
                   const isSel = selectedNode?.key === item.key;
                   return (
-                    <button
-                      key={item.key}
-                      type="button"
-                      onClick={() => {
-                        if (item.kind === 'dir') {
-                          onToggleExpandDir(activeRepo.fullName, item.path);
-                        }
-                        onSelectAndFocus(item.key, activeRepo.fullName, item.kind, item.path);
-                      }}
-                      onDoubleClick={() => {
-                        if (item.kind === 'file' && onOpenFileCode) {
-                          const f = activeRepo.files.get(item.path);
-                          if (f) onOpenFileCode(activeRepo, f);
-                        }
-                      }}
-                      className={`flex w-full items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-left text-xs transition-colors ${
-                        isSel
-                          ? 'border-indigo-500/50 bg-indigo-500/12 text-white'
-                          : 'border-transparent bg-zinc-950/50 text-zinc-300 hover:border-zinc-800 hover:bg-zinc-900/70'
-                      }`}
-                    >
-                      <div className="flex min-w-0 items-center gap-2">
-                        {item.kind === 'dir' ? (
-                          <span
-                            className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full"
-                            style={{ backgroundColor: `${item.color}28`, color: item.color }}
-                          >
-                            {isSel ? <FolderOpen className="h-2.5 w-2.5" /> : <Folder className="h-2.5 w-2.5" />}
-                          </span>
-                        ) : (
-                          <span
-                            className="flex h-4 w-4 shrink-0 items-center justify-center rounded-[3px]"
-                            style={{ backgroundColor: `${item.color}28`, color: item.color }}
-                          >
-                            {isPreviewableImagePath(item.path) ? (
-                              <ImageIcon className="h-2.5 w-2.5" />
-                            ) : (
-                              <FileCode2 className="h-2.5 w-2.5" />
-                            )}
-                          </span>
-                        )}
-                        <span className="truncate font-mono text-[11px]">{item.name}</span>
-                      </div>
+                    <div key={item.key} className="group flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (item.kind === 'dir' && !expandedKeys.has(item.key)) {
+                            onExpandBranchOneLevel(activeRepo.fullName, item.path);
+                          }
+                          onSelectAndFocus(item.key, activeRepo.fullName, item.kind, item.path);
+                        }}
+                        onDoubleClick={() => {
+                          if (item.kind === 'file' && onOpenFileCode) {
+                            const f = activeRepo.files.get(item.path);
+                            if (f) onOpenFileCode(activeRepo, f);
+                          }
+                        }}
+                        className={`flex min-w-0 flex-1 items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-left text-xs transition-colors ${
+                          isSel
+                            ? 'border-indigo-500/50 bg-indigo-500/12 text-white'
+                            : 'border-transparent bg-zinc-950/50 text-zinc-300 hover:border-zinc-800 hover:bg-zinc-900/70'
+                        }`}
+                      >
+                        <div className="flex min-w-0 items-center gap-2">
+                          {item.kind === 'dir' ? (
+                            <span
+                              className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full"
+                              style={{ backgroundColor: `${item.color}28`, color: item.color }}
+                            >
+                              {isSel ? <FolderOpen className="h-2.5 w-2.5" /> : <Folder className="h-2.5 w-2.5" />}
+                            </span>
+                          ) : (
+                            <span
+                              className="flex h-4 w-4 shrink-0 items-center justify-center rounded-[3px]"
+                              style={{ backgroundColor: `${item.color}28`, color: item.color }}
+                            >
+                              {isPreviewableImagePath(item.path) ? (
+                                <ImageIcon className="h-2.5 w-2.5" />
+                              ) : (
+                                <FileCode2 className="h-2.5 w-2.5" />
+                              )}
+                            </span>
+                          )}
+                          <span className="truncate font-mono text-[11px]">{item.name}</span>
+                        </div>
 
-                      <div className="shrink-0 text-right font-mono text-[10px] tabular-nums">
-                        <div className="font-semibold text-zinc-200">{item.label}</div>
-                        <div className="text-zinc-500">{item.sub}</div>
-                      </div>
-                    </button>
+                        <div className="shrink-0 text-right font-mono text-[10px] tabular-nums">
+                          <div className="font-semibold text-zinc-200">{item.label}</div>
+                          <div className="text-zinc-500">{item.sub}</div>
+                        </div>
+                      </button>
+
+                      {item.kind === 'dir' && onExcludeFolder && !historical && (
+                        <button
+                          type="button"
+                          onClick={() => onExcludeFolder(activeRepo.fullName, item.path)}
+                          title={`Omitir "${item.path}" y todo su contenido`}
+                          aria-label={`Omitir carpeta ${item.name}`}
+                          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-transparent text-zinc-500 opacity-70 transition-colors hover:border-rose-500/40 hover:bg-rose-500/15 hover:text-rose-200 group-hover:opacity-100"
+                        >
+                          <EyeOff className="h-3.5 w-3.5" />
+                        </button>
+                      )}
+                    </div>
                   );
                 })}
               </div>

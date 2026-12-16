@@ -9,10 +9,12 @@ import {
   computeSphereRadius,
   countLines,
   detectLanguage,
+  filterCachedGitTree,
   getLanguageBreakdown,
   getMediaMimeType,
   isGltfModelPath,
   isHdriPath,
+  isPathExcluded,
   isPlayableAudioPath,
   isPlayableVideoPath,
   isPreviewableImagePath,
@@ -21,6 +23,7 @@ import {
   isTextCandidate,
   mergeRepoLanguages,
   mergeSubtreeIntoAtlasRepo,
+  parseExcludedDirsInput,
 } from './codeAtlas';
 import { buildVisibleAtlasGraph } from './codeAtlasPhysics';
 
@@ -277,5 +280,49 @@ describe('codeAtlas domain engine (userscript exact parity)', () => {
     expect(repo.unexpandedTrees).toBeUndefined();
     expect(repo.dirs.get('preprints')!.files).toBe(1);
     expect(repo.dirs.get('')!.files).toBe(3);
+  });
+
+  it('parses excluded folder patterns, matches strictly by segment, and clears truncation when excluded folders own all pending subtrees', () => {
+    expect(parseExcludedDirsInput(' lean/ , ./vendor/third_party ; **/node_modules\nLEAN ')).toEqual([
+      'lean',
+      'vendor/third_party',
+      '**/node_modules',
+    ]);
+
+    const excluded = ['lean', 'docs/archive', '**/node_modules'];
+    expect(isPathExcluded('lean', excluded)).toBe(true);
+    expect(isPathExcluded('lean/OAI/Analysis.lean', excluded)).toBe(true);
+    // Prefix boundary safety: `lean-utils` must NOT match `lean`
+    expect(isPathExcluded('lean-utils/helper.ts', excluded)).toBe(false);
+    expect(isPathExcluded('docs/archive/old.md', excluded)).toBe(true);
+    expect(isPathExcluded('docs/README.md', excluded)).toBe(false);
+    expect(isPathExcluded('packages/web/node_modules/pkg/index.js', excluded)).toBe(true);
+
+    const tree: CachedGitTree = {
+      fullName: 'openai/math',
+      owner: 'openai',
+      name: 'math',
+      ref: 'main',
+      fetchedAt: Date.now(),
+      truncated: true,
+      unexpandedTrees: {
+        'lean/OAI/GameTheory': 'sha-gt',
+        'lean/OAI/Topology': 'sha-top',
+      },
+      entries: [
+        { path: 'lean', mode: '040000', type: 'tree', sha: 's-lean' },
+        { path: 'lean/OAI/Analysis.lean', mode: '100644', type: 'blob', sha: 'b-1', size: 10_000 },
+        { path: 'preprints', mode: '040000', type: 'tree', sha: 's-pre' },
+        { path: 'preprints/paper.pdf', mode: '100644', type: 'blob', sha: 'b-2', size: 50_000 },
+        { path: 'README.md', mode: '100644', type: 'blob', sha: 'b-3', size: 500 },
+      ],
+    };
+
+    const filtered = filterCachedGitTree(tree, ['lean']);
+    expect(filtered.excludedDirs).toEqual(['lean']);
+    expect(filtered.entries.some((e) => e.path.startsWith('lean'))).toBe(false);
+    expect(filtered.entries.map((e) => e.path)).toEqual(['preprints', 'preprints/paper.pdf', 'README.md']);
+    expect(filtered.unexpandedTrees).toBeUndefined();
+    expect(filtered.truncated).toBe(false);
   });
 });

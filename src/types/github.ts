@@ -619,6 +619,8 @@ export interface CachedGitTree {
   truncated: boolean;
   /** Subtree directories (`dirPath -> treeSha`) that remained truncated after initial BFS hydration and can be loaded on demand */
   unexpandedTrees?: Record<string, string>;
+  /** Optional normalized folder paths omitted while fetching or filtering this tree (e.g. `['lean', 'vendor']`) */
+  excludedDirs?: string[];
   entries: GitTreeApiEntry[];
 }
 
@@ -692,6 +694,8 @@ export interface AtlasRepoModel {
   truncated: boolean;
   /** Remaining truncated subtrees (`dirPath -> treeSha`) eligible for on-demand hydration when opened */
   unexpandedTrees?: Record<string, string>;
+  /** Folder paths currently omitted from this repo model (excluded before fetch or hidden in-place) */
+  excludedDirs?: string[];
   isDemo: boolean;
   files: Map<string, AtlasFileEntry>;
   dirs: Map<string, AtlasDirAgg>;

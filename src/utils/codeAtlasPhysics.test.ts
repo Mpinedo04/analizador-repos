@@ -7,7 +7,11 @@ import {
   type PhysicsBody,
   buildVisibleAtlasGraph,
   computeAdaptive3DFogDensity,
+  computeBranchCollapse,
+  computeBranchExpandAll,
+  computeBranchExpandOneLevel,
   countPinnedBodies,
+  getBranchExpansionState,
   nodeMatchesAtlasFilters,
   stepAtlasPhysics,
   syncPhysicsBodies,
@@ -261,5 +265,92 @@ describe('codeAtlasPhysics', () => {
     // Respects search query too
     expect(nodeMatchesAtlasFilters(clusterNode, null, null, 'renders', true)).toBe(true);
     expect(nodeMatchesAtlasFilters(clusterNode, null, null, 'other', true)).toBe(false);
+  });
+
+  it('expands level-by-level, expands full subtree with cap, and collapses strictly within the selected folder branch without touching siblings', () => {
+    const repo = buildAtlasRepoModel(
+      {
+        fullName: 'openai/math-branch-test',
+        owner: 'openai',
+        name: 'math-branch-test',
+        ref: 'main',
+        fetchedAt: Date.now(),
+        truncated: false,
+        entries: [
+          { path: 'preprints/p1/figs/fig1.png', mode: '100644', type: 'blob', sha: 's1', size: 1000 },
+          { path: 'preprints/p2/main.tex', mode: '100644', type: 'blob', sha: 's2', size: 800 },
+          { path: 'lean/OAI/Analysis/deep.lean', mode: '100644', type: 'blob', sha: 's3', size: 5000 },
+        ],
+      },
+      () => undefined
+    );
+
+    const k = (p: string) => makeNodeKey(repo.fullName, 'dir', p);
+    let expanded = new Set<string>([k('')]);
+
+    // Before opening preprints: 4 dirs inside preprints branch (preprints, p1, p1/figs, p2)
+    expect(getBranchExpansionState(repo, 'preprints', expanded)).toMatchObject({
+      isExpanded: false,
+      canExpandMore: true,
+      remainingDirsCount: 4,
+    });
+
+    // Click 1 ("Desplegar" on preprints): opens preprints only, lean untouched!
+    const step1 = computeBranchExpandOneLevel(repo, 'preprints', expanded);
+    expanded = step1.nextExpandedKeys;
+    expect(step1.newlyOpenedDirPaths).toEqual(['preprints']);
+    expect(expanded.has(k('preprints'))).toBe(true);
+    expect(expanded.has(k('lean'))).toBe(false);
+    // Still has collapsed subfolders inside preprints -> canExpandMore stays true!
+    expect(getBranchExpansionState(repo, 'preprints', expanded)).toMatchObject({
+      isExpanded: true,
+      canExpandMore: true,
+      remainingDirsCount: 3,
+    });
+
+    // Click 2 ("Desplegar +1" on preprints): opens preprints/p1 and preprints/p2, NOT lean!
+    const step2 = computeBranchExpandOneLevel(repo, 'preprints', expanded);
+    expanded = step2.nextExpandedKeys;
+    expect(step2.newlyOpenedDirPaths.sort()).toEqual(['preprints/p1', 'preprints/p2']);
+    expect(expanded.has(k('preprints/p1/figs'))).toBe(false);
+    expect(expanded.has(k('lean'))).toBe(false);
+
+    // Click 3 ("Desplegar +1" on preprints): opens preprints/p1/figs; branch now fully open!
+    const step3 = computeBranchExpandOneLevel(repo, 'preprints', expanded);
+    expanded = step3.nextExpandedKeys;
+    expect(step3.newlyOpenedDirPaths).toEqual(['preprints/p1/figs']);
+    expect(getBranchExpansionState(repo, 'preprints', expanded)).toMatchObject({
+      isExpanded: true,
+      canExpandMore: false,
+      remainingDirsCount: 0,
+    });
+
+    // Open lean independently, then collapse ONLY preprints -> lean stays open!
+    expanded.add(k('lean'));
+    const clusters = new Set<string>([
+      makeNodeKey(repo.fullName, 'cluster', 'preprints/p1'),
+      makeNodeKey(repo.fullName, 'cluster', 'lean'),
+    ]);
+    const collapsed = computeBranchCollapse(repo.fullName, 'preprints', expanded, clusters);
+    expect(collapsed.nextExpandedKeys.has(k(''))).toBe(true);
+    expect(collapsed.nextExpandedKeys.has(k('lean'))).toBe(true);
+    expect(collapsed.nextExpandedKeys.has(k('preprints'))).toBe(false);
+    expect(collapsed.nextExpandedKeys.has(k('preprints/p1'))).toBe(false);
+    expect(collapsed.nextExpandedKeys.has(k('preprints/p1/figs'))).toBe(false);
+    expect(collapsed.nextExpandedClusterKeys.has(makeNodeKey(repo.fullName, 'cluster', 'preprints/p1'))).toBe(false);
+    expect(collapsed.nextExpandedClusterKeys.has(makeNodeKey(repo.fullName, 'cluster', 'lean'))).toBe(true);
+
+    // Expand ALL inside preprints with cap=2 -> opens shallowest 2 dirs and reports hitSafetyCap=true
+    const capped = computeBranchExpandAll(repo, 'preprints', new Set([k('')]), 2);
+    expect(capped.hitSafetyCap).toBe(true);
+    expect(capped.newlyOpenedDirPaths).toHaveLength(2);
+    expect(capped.nextExpandedKeys.has(k('lean'))).toBe(false);
+
+    // Expand ALL inside preprints with normal cap -> opens all 4 dirs inside preprints, lean still closed!
+    const full = computeBranchExpandAll(repo, 'preprints', new Set([k('')]), 50);
+    expect(full.hitSafetyCap).toBe(false);
+    expect(full.newlyOpenedDirPaths).toHaveLength(4);
+    expect(full.nextExpandedKeys.has(k('preprints/p1/figs'))).toBe(true);
+    expect(full.nextExpandedKeys.has(k('lean'))).toBe(false);
   });
 });

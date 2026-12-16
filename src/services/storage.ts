@@ -600,8 +600,34 @@ function setMemGitTree(key: string, tree: CachedGitTree): void {
   }
 }
 
-export function getCachedGitTree(fullName: string, ref?: string): CachedGitTree | null {
-  const suffix = ref ? `${fullName.toLowerCase()}@${ref}` : `${fullName.toLowerCase()}@default`;
+function buildTreeExclusionSuffix(excludedDirs?: readonly string[]): string {
+  if (!excludedDirs || excludedDirs.length === 0) return '';
+  const clean = Array.from(
+    new Set(
+      excludedDirs
+        .map((d) =>
+          d
+            .trim()
+            .replace(/\\/g, '/')
+            .replace(/^\.\/+/, '')
+            .replace(/^\/+|\/+$/g, '')
+            .toLowerCase()
+        )
+        .filter(Boolean)
+    )
+  ).sort();
+  return clean.length > 0 ? `|excl:${clean.join(',')}` : '';
+}
+
+export function getCachedGitTree(
+  fullName: string,
+  ref?: string,
+  excludedDirs?: readonly string[]
+): CachedGitTree | null {
+  const exclSuffix = buildTreeExclusionSuffix(excludedDirs);
+  const suffix = ref
+    ? `${fullName.toLowerCase()}@${ref}${exclSuffix}`
+    : `${fullName.toLowerCase()}@default${exclSuffix}`;
   const key = `${TREE_CACHE_PREFIX}${suffix}`;
 
   const memHit = memGitTreeCache.get(key);
@@ -632,8 +658,9 @@ export function getCachedGitTree(fullName: string, ref?: string): CachedGitTree 
 }
 
 export function setCachedGitTree(tree: CachedGitTree, asDefault = true): void {
-  const refKey = `${TREE_CACHE_PREFIX}${tree.fullName.toLowerCase()}@${tree.ref}`;
-  const defaultKey = `${TREE_CACHE_PREFIX}${tree.fullName.toLowerCase()}@default`;
+  const exclSuffix = buildTreeExclusionSuffix(tree.excludedDirs);
+  const refKey = `${TREE_CACHE_PREFIX}${tree.fullName.toLowerCase()}@${tree.ref}${exclSuffix}`;
+  const defaultKey = `${TREE_CACHE_PREFIX}${tree.fullName.toLowerCase()}@default${exclSuffix}`;
 
   // Always cache in memory for fast tab-session reuse (supports 100k+ entry repos safely)
   setMemGitTree(refKey, tree);

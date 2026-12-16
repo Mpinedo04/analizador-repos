@@ -9,10 +9,13 @@ import {
   ChevronLeft,
   ChevronRight,
   ChevronUp,
+  ChevronsDown,
   Circle,
   Compass,
+  EyeOff,
   Focus,
   FoldVertical,
+  Folder,
   Footprints,
   ImageDown,
   Import,
@@ -30,6 +33,7 @@ import {
   PinOff,
   Play,
   Plus,
+  RotateCcw,
   RotateCw,
   ScanEye,
   Search,
@@ -57,9 +61,11 @@ import {
 } from '../../services/storage';
 import type {
   AtlasFileEntry,
+  AtlasLineCountResult,
   AtlasRepoModel,
   AtlasSizeMetric,
   AtlasViewDimension,
+  CachedGitTree,
   ProfileRepoItem,
   Watchlist,
 } from '../../types/github';
@@ -71,15 +77,28 @@ import type { AtlasLayoutMode } from '../../utils/atlasGridLayout';
 import {
   DEPTH_LEVEL_PALETTE,
   buildAtlasRepoModel,
+  filterCachedGitTree,
   formatBytes,
   formatDirLinesLabel,
   formatExactInt,
   makeNodeKey,
   mergeRepoLanguages,
   mergeSubtreeIntoAtlasRepo,
+  normalizeExcludedDir,
+  normalizeExcludedDirsList,
+  parseExcludedDirsInput,
+  snapshotTreeFromRepoModel,
 } from '../../utils/codeAtlas';
 import { buildAtlasTourStops, type AtlasTourStop } from '../../utils/atlasTour';
-import { type AtlasGraphNode, buildVisibleAtlasGraph } from '../../utils/codeAtlasPhysics';
+import {
+  MAX_BRANCH_EXPAND_ALL_DIRS,
+  buildVisibleAtlasGraph,
+  computeBranchCollapse,
+  computeBranchExpandAll,
+  computeBranchExpandOneLevel,
+  getBranchExpansionState,
+  type AtlasGraphNode,
+} from '../../utils/codeAtlasPhysics';
 import { formatCompactNumber, parseOrgInput, parseRepoInput } from '../../utils/format';
 import { DemoSpotlight } from '../DemoSpotlight';
 import { QueryPanel } from '../QueryPanel';
@@ -276,12 +295,14 @@ export function CodeAtlasView({
 
   // Inputs & Org multi-repo picker state
   const [repoInput, setRepoInput] = useState('');
+  const [excludeInput, setExcludeInput] = useState('');
   const [orgInput, setOrgInput] = useState('');
   const [loadingRepo, setLoadingRepo] = useState(false);
   const [loadingLabel, setLoadingLabel] = useState<string | null>(null);
   const [hydratingSubtreeLabel, setHydratingSubtreeLabel] = useState<string | null>(null);
   const [topologyVersion, setTopologyVersion] = useState(0);
   const hydratingSubtreesRef = useRef<Set<string>>(new Set());
+  const rawTreesByRepoRef = useRef<Map<string, CachedGitTree>>(new Map());
   const [formError, setFormError] = useState<string | null>(null);
   const [apiError, setApiError] = useState<{
     message: string;
@@ -460,11 +481,25 @@ export function CodeAtlasView({
   }, [historical, visibleRepos.length, history.position === history.last]);
 
   const selectedNode = selectedKey ? graph.nodeByKey.get(selectedKey) ?? null : null;
+  const selectedDirRepo =
+    selectedNode && (selectedNode.kind === 'dir' || selectedNode.kind === 'repo')
+      ? reposByFullName.get(selectedNode.repoFullName.toLowerCase()) ?? null
+      : null;
+  const selectedBranchState = useMemo(() => {
+    if (!selectedDirRepo || !selectedNode || (selectedNode.kind !== 'dir' && selectedNode.kind !== 'repo')) {
+      return null;
+    }
+    return getBranchExpansionState(selectedDirRepo, selectedNode.path, expandedKeys);
+  }, [selectedDirRepo, selectedDirRepo?.revision, selectedNode, expandedKeys]);
 
   // Load 1 or multiple real GitHub repositories and add them to the floating space
   const loadRepositories = useCallback(
-    async (fullNames: string[], options: { replace?: boolean } = {}) => {
-      const { replace = false } = options;
+    async (
+      fullNames: string[],
+      options: { replace?: boolean; excludedDirs?: string[] } = {}
+    ) => {
+      const { replace = false, excludedDirs } = options;
+      const cleanExcluded = normalizeExcludedDirsList(excludedDirs);
       const targets = fullNames
         .map((n) => parseRepoInput(n))
         .filter((p): p is { owner: string; repo: string; fullName: string } => Boolean(p))
@@ -478,6 +513,7 @@ export function CodeAtlasView({
 
       if (replace) {
         loaderRef.current?.clearAll();
+        rawTreesByRepoRef.current.clear();
         setRepos([]);
         setVisibleRepoKeys(new Set());
         setExpandedKeys(new Set());
@@ -496,14 +532,19 @@ export function CodeAtlasView({
         setLoadingLabel(
           targets.length > 1
             ? `Cargando árbol ${i + 1}/${targets.length}: ${t.fullName}`
-            : `Cargando árbol de ${t.fullName}…`
+            : cleanExcluded.length > 0
+              ? `Cargando ${t.fullName} (omitiendo ${cleanExcluded.join(', ')})…`
+              : `Cargando árbol de ${t.fullName}…`
         );
         try {
           const tree = await fetchRepoGitTree(t.owner, t.repo, {
+            excludedDirs: cleanExcluded,
             onProgress: (msg) => setLoadingLabel(msg),
           });
+          rawTreesByRepoRef.current.set(tree.fullName.toLowerCase(), tree);
           const model = buildAtlasRepoModel(tree, getCachedBlobLines, false);
           loadedBatch.push(model);
+          loaderRef.current?.unregisterRepo(model.fullName);
           loaderRef.current?.registerRepo(model);
           loaderRef.current?.enqueue(model, '', false);
         } catch (err) {
@@ -547,6 +588,7 @@ export function CodeAtlasView({
 
         const firstKey = makeNodeKey(loadedBatch[0].fullName, 'dir', '');
         setSelectedKey((prev) => (replace || !prev ? firstKey : prev));
+        setTopologyVersion((v) => v + 1);
         setAddPanelOpen(false);
         setFitSignal((n) => n + 1);
       }
@@ -564,6 +606,7 @@ export function CodeAtlasView({
 
   const handleLoadDemoFamily = useCallback(() => {
     loaderRef.current?.clearAll();
+    rawTreesByRepoRef.current.clear();
     const demoRepos = buildDemoAtlasFamily();
     setApiError(null);
     setAddPanelOpen(false);
@@ -590,8 +633,9 @@ export function CodeAtlasView({
       setFormError('Escribe un repositorio válido como owner/repo o pega su URL de GitHub.');
       return;
     }
+    const excludedDirs = parseExcludedDirsInput(excludeInput);
     setRepoInput('');
-    void loadRepositories([parsed.fullName], { replace: false });
+    void loadRepositories([parsed.fullName], { replace: false, excludedDirs });
   };
 
   const handleSearchOrg = async (e: React.FormEvent) => {
@@ -675,6 +719,7 @@ export function CodeAtlasView({
 
       try {
         const res = await fetchRepoSubtree(model.owner, model.name, dirPath, treeSha, {
+          excludedDirs: model.excludedDirs,
           onProgress: (msg) => setHydratingSubtreeLabel(msg),
         });
         const stillIrreducible = res.truncated && Object.keys(res.unexpandedTrees).length === 0;
@@ -686,6 +731,23 @@ export function CodeAtlasView({
           getCachedBlobLines,
           stillIrreducible
         );
+        // Keep rawTree snapshot in sync so excluding/restoring folders preserves hydrated subtrees
+        const repoKey = model.fullName.toLowerCase();
+        const existingRaw = rawTreesByRepoRef.current.get(repoKey);
+        if (existingRaw) {
+          const entryMap = new Map(existingRaw.entries.map((e) => [e.path, e]));
+          for (const e of res.entries) entryMap.set(e.path, e);
+          const nextRawUnexpanded: Record<string, string> = { ...(existingRaw.unexpandedTrees ?? {}) };
+          delete nextRawUnexpanded[dirPath];
+          for (const [k, v] of Object.entries(res.unexpandedTrees)) nextRawUnexpanded[k] = v;
+          const remaining = Object.keys(nextRawUnexpanded);
+          rawTreesByRepoRef.current.set(repoKey, {
+            ...existingRaw,
+            entries: Array.from(entryMap.values()),
+            unexpandedTrees: remaining.length > 0 ? nextRawUnexpanded : undefined,
+            truncated: stillIrreducible || remaining.length > 0,
+          });
+        }
         loaderRef.current?.enqueue(model, dirPath, true);
         setTopologyVersion((v) => v + 1);
         setRevisionTick((n) => n + 1);
@@ -891,6 +953,225 @@ export function CodeAtlasView({
     }
   };
 
+  const handleExpandBranchOneLevel = useCallback(
+    (repoFullName: string, dirPath: string) => {
+      const model = reposByFullName.get(repoFullName.toLowerCase());
+      if (!model) return;
+      const { nextExpandedKeys, newlyOpenedDirPaths } = computeBranchExpandOneLevel(
+        model,
+        dirPath,
+        expandedKeys
+      );
+      if (newlyOpenedDirPaths.length === 0 && nextExpandedKeys.size === expandedKeys.size) return;
+      setExpandedKeys(nextExpandedKeys);
+      if (!model.isDemo && model.snapshotAt == null) {
+        const unexpandedToHydrate: string[] = [];
+        const pendingToEnqueue = new Set<string>();
+        for (const p of newlyOpenedDirPaths) {
+          if (model.unexpandedTrees?.[p]) {
+            unexpandedToHydrate.push(p);
+          } else if (model.dirs.get(p)?.pending) {
+            pendingToEnqueue.add(p);
+          }
+        }
+        if (pendingToEnqueue.size > 0) {
+          loaderRef.current?.enqueue(model, pendingToEnqueue, true);
+        }
+        if (unexpandedToHydrate.length > 0 && unexpandedToHydrate.length <= 2) {
+          for (const p of unexpandedToHydrate) {
+            void hydrateSubtreeOnDemand(repoFullName, p);
+          }
+        }
+      }
+    },
+    [reposByFullName, expandedKeys, hydrateSubtreeOnDemand]
+  );
+
+  const handleExpandBranchAll = useCallback(
+    (repoFullName: string, dirPath: string) => {
+      const model = reposByFullName.get(repoFullName.toLowerCase());
+      if (!model) return;
+      const { nextExpandedKeys, newlyOpenedDirPaths, hitSafetyCap } = computeBranchExpandAll(
+        model,
+        dirPath,
+        expandedKeys,
+        MAX_BRANCH_EXPAND_ALL_DIRS
+      );
+      if (newlyOpenedDirPaths.length === 0 && nextExpandedKeys.size === expandedKeys.size) return;
+      setExpandedKeys(nextExpandedKeys);
+      if (!model.isDemo && model.snapshotAt == null) {
+        const pendingToEnqueue = new Set<string>();
+        const unexpandedToHydrate: string[] = [];
+        for (const p of newlyOpenedDirPaths) {
+          if (model.unexpandedTrees?.[p]) {
+            unexpandedToHydrate.push(p);
+          } else if (model.dirs.get(p)?.pending) {
+            pendingToEnqueue.add(p);
+          }
+        }
+        if (pendingToEnqueue.size > 0) {
+          loaderRef.current?.enqueue(model, pendingToEnqueue, true);
+        }
+        if (unexpandedToHydrate.length > 0 && unexpandedToHydrate.length <= 2) {
+          for (const p of unexpandedToHydrate) {
+            void hydrateSubtreeOnDemand(repoFullName, p);
+          }
+        }
+      }
+      if (hitSafetyCap) {
+        setCacheNotice(
+          `Se desplegaron ${newlyOpenedDirPaths.length} subcarpetas dentro de "${dirPath || model.name}" (pulsa otra vez "Toda la rama" para abrir más sin saturar el lienzo).`
+        );
+        setTimeout(() => setCacheNotice(null), 4500);
+      }
+    },
+    [reposByFullName, expandedKeys, hydrateSubtreeOnDemand]
+  );
+
+  const handleCollapseBranch = useCallback(
+    (repoFullName: string, dirPath: string) => {
+      const { nextExpandedKeys, nextExpandedClusterKeys } = computeBranchCollapse(
+        repoFullName,
+        dirPath,
+        expandedKeys,
+        expandedClusterKeys
+      );
+      setExpandedKeys(nextExpandedKeys);
+      setExpandedClusterKeys(nextExpandedClusterKeys);
+    },
+    [expandedKeys, expandedClusterKeys]
+  );
+
+  const rebuildModelWithExclusions = useCallback(
+    (prevModel: AtlasRepoModel, rawTree: CachedGitTree, nextExcluded: string[]) => {
+      const lookupPreservingExisting = (sha: string): AtlasLineCountResult | undefined => {
+        const existingPaths = prevModel.bySha.get(sha);
+        if (existingPaths) {
+          for (const p of existingPaths) {
+            const f = prevModel.files.get(p);
+            if (f?.done) {
+              return f.binary || f.symlink ? null : { lines: f.lines, nonBlank: f.nonBlank };
+            }
+          }
+        }
+        return getCachedBlobLines(sha);
+      };
+
+      const filteredTree = filterCachedGitTree(rawTree, nextExcluded);
+      const nextModel = buildAtlasRepoModel(filteredTree, lookupPreservingExisting, prevModel.isDemo);
+      const repoKey = prevModel.fullName.toLowerCase();
+
+      if (!nextModel.isDemo) {
+        loaderRef.current?.unregisterRepo(prevModel.fullName);
+        loaderRef.current?.registerRepo(nextModel);
+        loaderRef.current?.enqueue(nextModel, '', false);
+      }
+
+      setRepos((prev) =>
+        prev.map((r) => (r.fullName.toLowerCase() === repoKey ? nextModel : r))
+      );
+      setTopologyVersion((v) => v + 1);
+      setRevisionTick((n) => n + 1);
+      return nextModel;
+    },
+    []
+  );
+
+  const handleExcludeFolder = useCallback(
+    (repoFullName: string, dirPath: string) => {
+      if (!dirPath) return;
+      const repoKey = repoFullName.toLowerCase();
+      const prevModel = repos.find((r) => r.fullName.toLowerCase() === repoKey);
+      if (!prevModel) return;
+
+      let rawTree = rawTreesByRepoRef.current.get(repoKey);
+      if (!rawTree) {
+        rawTree = snapshotTreeFromRepoModel(prevModel);
+        rawTreesByRepoRef.current.set(repoKey, rawTree);
+      }
+
+      const nextExcluded = normalizeExcludedDirsList([...(prevModel.excludedDirs ?? []), dirPath]);
+      rebuildModelWithExclusions(prevModel, rawTree, nextExcluded);
+
+      // Collapse any open nodes inside the excluded branch
+      const { nextExpandedKeys, nextExpandedClusterKeys } = computeBranchCollapse(
+        prevModel.fullName,
+        dirPath,
+        expandedKeys,
+        expandedClusterKeys
+      );
+      setExpandedKeys(nextExpandedKeys);
+      setExpandedClusterKeys(nextExpandedClusterKeys);
+
+      // If selection or Walk room was inside the omitted folder, step safely back to its parent
+      const parentPath = dirPath.includes('/') ? dirPath.slice(0, dirPath.lastIndexOf('/')) : '';
+      const dirPrefix = `${dirPath.toLowerCase()}/`;
+      if (selectedNode && selectedNode.repoFullName.toLowerCase() === repoKey) {
+        const selPathLower = selectedNode.path.toLowerCase();
+        if (selPathLower === dirPath.toLowerCase() || selPathLower.startsWith(dirPrefix)) {
+          setSelectedKey(makeNodeKey(prevModel.fullName, 'dir', parentPath));
+        }
+      }
+      if (
+        walkLocation.kind === 'dir' &&
+        walkLocation.repoFullName.toLowerCase() === repoKey &&
+        (walkLocation.dirPath.toLowerCase() === dirPath.toLowerCase() ||
+          walkLocation.dirPath.toLowerCase().startsWith(dirPrefix))
+      ) {
+        setWalkLocation({ kind: 'dir', repoFullName: prevModel.fullName, dirPath: parentPath, wing: 0 });
+      }
+
+      setCacheNotice(`Carpeta "${dirPath}" omitida en ${prevModel.fullName}.`);
+      setTimeout(() => setCacheNotice(null), 3500);
+    },
+    [repos, expandedKeys, expandedClusterKeys, selectedNode, walkLocation, rebuildModelWithExclusions]
+  );
+
+  const handleRestoreExcludedFolder = useCallback(
+    (repoFullName: string, dirPattern: string | null) => {
+      const repoKey = repoFullName.toLowerCase();
+      const prevModel = repos.find((r) => r.fullName.toLowerCase() === repoKey);
+      if (!prevModel) return;
+
+      const currentExcluded = prevModel.excludedDirs ?? [];
+      const nextExcluded =
+        dirPattern === null
+          ? []
+          : currentExcluded.filter(
+              (p) => normalizeExcludedDir(p) !== normalizeExcludedDir(dirPattern)
+            );
+
+      const rawTree = rawTreesByRepoRef.current.get(repoKey);
+      const rawFetchedExcluded = new Set(
+        (rawTree?.excludedDirs ?? []).map((p) => normalizeExcludedDir(p))
+      );
+      const restoredPatterns =
+        dirPattern === null ? currentExcluded : [dirPattern];
+      const wasSkippedAtFetch = restoredPatterns.some((p) =>
+        rawFetchedExcluded.has(normalizeExcludedDir(p))
+      );
+
+      if (wasSkippedAtFetch && !prevModel.isDemo) {
+        void loadRepositories([prevModel.fullName], {
+          replace: false,
+          excludedDirs: nextExcluded,
+        });
+        return;
+      }
+
+      if (rawTree) {
+        rebuildModelWithExclusions(prevModel, rawTree, nextExcluded);
+        setCacheNotice(
+          dirPattern === null
+            ? `Todas las carpetas omitidas restauradas en ${prevModel.fullName}.`
+            : `Carpeta "${dirPattern}" restaurada en ${prevModel.fullName}.`
+        );
+        setTimeout(() => setCacheNotice(null), 3500);
+      }
+    },
+    [repos, loadRepositories, rebuildModelWithExclusions]
+  );
+
   const handleCollapseAll = () => {
     setExpandedKeys(new Set());
     setExpandedClusterKeys(new Set());
@@ -921,6 +1202,7 @@ export function CodeAtlasView({
   const removeRepo = (fullName: string) => {
     const key = fullName.toLowerCase();
     loaderRef.current?.unregisterRepo(fullName);
+    rawTreesByRepoRef.current.delete(key);
     setRepos((prev) => prev.filter((r) => r.fullName.toLowerCase() !== key));
     setVisibleRepoKeys((prev) => {
       const next = new Set(prev);
@@ -942,6 +1224,7 @@ export function CodeAtlasView({
 
   const clearAllRepos = () => {
     loaderRef.current?.clearAll();
+    rawTreesByRepoRef.current.clear();
     setRepos([]);
     setVisibleRepoKeys(new Set());
     setExpandedKeys(new Set());
@@ -1368,6 +1651,26 @@ export function CodeAtlasView({
                   <Plus className="h-3.5 w-3.5" />
                   Añadir
                 </button>
+              </div>
+              <div className="mt-2.5">
+                <label
+                  htmlFor="atlas-exclude-input"
+                  className="mb-1 flex items-center gap-1.5 text-[11px] text-zinc-400"
+                >
+                  <EyeOff className="h-3 w-3 text-rose-400" />
+                  Omitir carpetas al cargar <span className="text-zinc-500">(opcional)</span>
+                </label>
+                <input
+                  id="atlas-exclude-input"
+                  type="text"
+                  value={excludeInput}
+                  onChange={(e) => setExcludeInput(e.target.value)}
+                  placeholder="ej. lean, vendor, dist (separadas por coma)"
+                  className="w-full rounded-lg border border-zinc-800/90 bg-zinc-900/90 px-2.5 py-1.5 font-mono text-[11px] text-zinc-100 placeholder-zinc-500 focus:border-rose-400/60 focus:outline-none"
+                />
+                <p className="mt-1 text-[10px] text-zinc-500">
+                  Ideal para repos gigantes: las carpetas indicadas ni se descargan ni se cuentan. También puedes omitir cualquier carpeta luego desde el mapa o el Inspector.
+                </p>
               </div>
             </form>
 
@@ -2239,8 +2542,96 @@ export function CodeAtlasView({
 
         <AtlasHistoryBar state={history} />
 
-        {/* Inline notices (loading, subtree hydration, rate-limit, truncated, cache cleared) */}
-        {(loadingRepo || hydratingSubtreeLabel || apiError || cacheNotice || loaderStatus.rateLimited || globalProgress.truncatedRepos.length > 0) && (
+        {/* Contextual Selected-Branch Controls (expand/collapse strictly inside selected folder, or omit it) */}
+        {dimension !== 'walk' &&
+          selectedNode &&
+          selectedNode.kind === 'dir' &&
+          selectedDirRepo &&
+          selectedBranchState && (
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-zinc-800/70 bg-[#10101a] px-3 py-1.5 text-[11px]">
+            <div className="flex min-w-0 items-center gap-1.5">
+              <span className="text-[10px] font-medium uppercase tracking-wider text-zinc-500">
+                Rama:
+              </span>
+              <span
+                className="inline-flex min-w-0 items-center gap-1.5 rounded-md border px-2 py-0.5 font-mono text-[11px] font-semibold text-zinc-100"
+                style={{
+                  borderColor: `${selectedNode.color}55`,
+                  backgroundColor: `${selectedNode.color}18`,
+                }}
+              >
+                <Folder className="h-3 w-3 shrink-0" style={{ color: selectedNode.color }} />
+                <span className="truncate max-w-[220px] sm:max-w-[360px]">
+                  {selectedNode.path}
+                </span>
+              </span>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              {selectedBranchState.canExpandMore && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    handleExpandBranchOneLevel(selectedNode.repoFullName, selectedNode.path)
+                  }
+                  title={`Desplegar +1 nivel solo dentro de "${selectedNode.path}" sin tocar el resto del repo (${selectedBranchState.remainingDirsCount}${selectedBranchState.hasMoreThanCap ? '+' : ''} subcarpetas disponibles)`}
+                  className="inline-flex items-center gap-1 rounded-lg border border-indigo-500/45 bg-indigo-500/15 px-2 py-0.5 text-[11px] font-medium text-indigo-100 transition-colors hover:bg-indigo-500/25"
+                >
+                  <UnfoldVertical className="h-3 w-3" />
+                  {selectedBranchState.isExpanded ? 'Desplegar +1' : 'Desplegar'}
+                </button>
+              )}
+              {selectedBranchState.remainingDirsCount > 1 && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    handleExpandBranchAll(selectedNode.repoFullName, selectedNode.path)
+                  }
+                  title={`Desplegar toda la ramificación dentro de "${selectedNode.path}" sin abrir carpetas hermanas`}
+                  className="inline-flex items-center gap-1 rounded-lg border border-violet-500/45 bg-violet-500/15 px-2 py-0.5 text-[11px] font-medium text-violet-100 transition-colors hover:bg-violet-500/25"
+                >
+                  <ChevronsDown className="h-3 w-3" />
+                  Toda la rama
+                </button>
+              )}
+              {selectedBranchState.isExpanded && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    handleCollapseBranch(selectedNode.repoFullName, selectedNode.path)
+                  }
+                  title={`Colapsar "${selectedNode.path}" y todas sus subcarpetas`}
+                  className="inline-flex items-center gap-1 rounded-lg border border-zinc-700 bg-zinc-900 px-2 py-0.5 text-[11px] font-medium text-zinc-200 transition-colors hover:border-zinc-600 hover:text-white"
+                >
+                  <FoldVertical className="h-3 w-3" />
+                  Colapsar rama
+                </button>
+              )}
+              {!historical && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    handleExcludeFolder(selectedNode.repoFullName, selectedNode.path)
+                  }
+                  title={`Omitir "${selectedNode.path}" y todos sus archivos y subcarpetas del análisis`}
+                  className="inline-flex items-center gap-1 rounded-lg border border-rose-500/35 bg-rose-500/10 px-2 py-0.5 text-[11px] font-medium text-rose-200 transition-colors hover:border-rose-400/60 hover:bg-rose-500/20"
+                >
+                  <EyeOff className="h-3 w-3" />
+                  Omitir carpeta
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* Inline notices (loading, subtree hydration, omitted folders, rate-limit, truncated, cache cleared) */}
+        {(loadingRepo ||
+          hydratingSubtreeLabel ||
+          apiError ||
+          cacheNotice ||
+          loaderStatus.rateLimited ||
+          globalProgress.truncatedRepos.length > 0 ||
+          (!historical && visibleRepos.some((r) => r.excludedDirs && r.excludedDirs.length > 0))) && (
           <div className="space-y-1.5 border-t border-zinc-800/70 bg-[#0d0d14] px-3 py-2 text-[11px]">
             {loadingRepo && loadingLabel && (
               <div className="flex items-center gap-2 text-indigo-200">
@@ -2276,6 +2667,52 @@ export function CodeAtlasView({
                     className="rounded-md bg-indigo-500 px-2 py-0.5 text-[10px] font-medium text-white hover:bg-indigo-400"
                   >
                     Conectar Token
+                  </button>
+                )}
+              </div>
+            )}
+            {!historical && visibleRepos.some((r) => r.excludedDirs && r.excludedDirs.length > 0) && (
+              <div className="flex flex-wrap items-center gap-1.5 text-rose-200">
+                <span className="inline-flex items-center gap-1 font-medium text-rose-300">
+                  <EyeOff className="h-3 w-3" />
+                  Carpetas omitidas:
+                </span>
+                {visibleRepos.flatMap((r) =>
+                  (r.excludedDirs ?? []).map((pat) => (
+                    <span
+                      key={`${r.fullName}::${pat}`}
+                      className="inline-flex items-center gap-1 rounded-md border border-rose-500/35 bg-rose-500/10 px-1.5 py-0.5 font-mono text-[10px] text-rose-100"
+                    >
+                      {visibleRepos.length > 1 && (
+                        <span className="text-rose-300/80">{r.name}:</span>
+                      )}
+                      {pat}
+                      <button
+                        type="button"
+                        onClick={() => handleRestoreExcludedFolder(r.fullName, pat)}
+                        title={`Volver a incluir "${pat}" en ${r.fullName}`}
+                        aria-label={`Restaurar ${pat} en ${r.fullName}`}
+                        className="rounded text-rose-300 hover:bg-rose-500/25 hover:text-white"
+                      >
+                        <X className="h-2.5 w-2.5" />
+                      </button>
+                    </span>
+                  ))
+                )}
+                {visibleRepos.reduce((sum, r) => sum + (r.excludedDirs?.length ?? 0), 0) > 1 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      for (const r of visibleRepos) {
+                        if (r.excludedDirs?.length) {
+                          handleRestoreExcludedFolder(r.fullName, null);
+                        }
+                      }
+                    }}
+                    className="inline-flex items-center gap-1 text-[10px] text-rose-300 hover:text-white hover:underline"
+                  >
+                    <RotateCcw className="h-2.5 w-2.5" />
+                    Restaurar todas
                   </button>
                 )}
               </div>
@@ -2740,13 +3177,16 @@ export function CodeAtlasView({
                 portfolioMerged={portfolioMerged}
                 selectedNode={selectedNode ?? graph.nodes[0] ?? null}
                 reposByFullName={reposByFullName}
+                expandedKeys={expandedKeys}
                 metric={metric}
                 languageFilter={languageFilter}
                 onSelectLanguageFilter={(lang) => {
                   if (lang) setClustersOnlyFilter(false);
                   setLanguageFilter(lang);
                 }}
-                onToggleExpandDir={toggleExpandDir}
+                onExpandBranchOneLevel={handleExpandBranchOneLevel}
+                onExpandBranchAll={handleExpandBranchAll}
+                onCollapseBranch={handleCollapseBranch}
                 onSelectAndFocus={handleSelectAndFocus}
                 onFocusCurrent={(key) =>
                   setFocusRequest((prev) => ({ key, seq: (prev?.seq ?? 0) + 1 }))
@@ -2763,6 +3203,8 @@ export function CodeAtlasView({
                 onHydrateSubtree={(repoFullName, dirPath) => {
                   void hydrateSubtreeOnDemand(repoFullName, dirPath);
                 }}
+                onExcludeFolder={handleExcludeFolder}
+                onRestoreExcludedFolder={handleRestoreExcludedFolder}
                 onOpenFileCode={handleOpenFileCode}
               />
             </div>

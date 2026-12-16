@@ -58,6 +58,7 @@ import {
   buildSanitationBucketGrid,
   resolveSanitationSplitIndex,
 } from '../utils/botSanitation';
+import { isPathExcluded, normalizeExcludedDirsList } from '../utils/codeAtlas';
 import { calculateHealthScore } from '../utils/healthScore';
 import { buildTimelineFromAggregatedBuckets } from '../utils/historyBuilder';
 import { analyzeClosures, batchReferences, prWindows } from '../utils/prBacklog';
@@ -5465,6 +5466,7 @@ export interface HydrateTruncatedTreeParams {
   rootTreeSha: string;
   rootDirPath?: string;
   initialEntries: GitTreeApiEntry[];
+  excludedDirs?: readonly string[];
   maxCalls: number;
   concurrency?: number;
   splitDescendantThreshold?: number;
@@ -5518,6 +5520,7 @@ export async function hydrateTruncatedGitTree(
     rootTreeSha,
     rootDirPath = '',
     initialEntries,
+    excludedDirs,
     maxCalls,
     concurrency = 3,
     splitDescendantThreshold = 1000,
@@ -5526,9 +5529,12 @@ export async function hydrateTruncatedGitTree(
     fetchTree,
   } = params;
 
+  const cleanExcluded = normalizeExcludedDirsList(excludedDirs);
   const mergedEntries = new Map<string, GitTreeApiEntry>();
   for (const entry of initialEntries) {
-    mergedEntries.set(entry.path, entry);
+    if (!isPathExcluded(entry.path, cleanExcluded)) {
+      mergedEntries.set(entry.path, entry);
+    }
   }
 
   const unexpandedTrees: Record<string, string> = {};
@@ -5590,6 +5596,7 @@ export async function hydrateTruncatedGitTree(
     for (let i = 0; i < directEntries.length; i += 1) {
       const entry = directEntries[i];
       if (entry.type !== 'tree') continue;
+      if (isPathExcluded(entry.path, cleanExcluded)) continue;
 
       const myIdx = context.pathIndex.get(entry.path);
       // Proven 100% complete by Git's pre-order DFS traversal: a strictly later sibling appeared after it
@@ -5666,7 +5673,9 @@ export async function hydrateTruncatedGitTree(
               const res = await fetchTree(task.sha, false);
               const directEntries = parseGitTreeEntries(res.tree, task.dirPath);
               for (const entry of directEntries) {
-                mergedEntries.set(entry.path, entry);
+                if (!isPathExcluded(entry.path, cleanExcluded)) {
+                  mergedEntries.set(entry.path, entry);
+                }
               }
               if (res.truncated) {
                 sawIrreducibleTruncation = true;
@@ -5677,7 +5686,9 @@ export async function hydrateTruncatedGitTree(
               const res = await fetchTree(task.sha, true);
               const subEntries = parseGitTreeEntries(res.tree, task.dirPath);
               for (const entry of subEntries) {
-                mergedEntries.set(entry.path, entry);
+                if (!isPathExcluded(entry.path, cleanExcluded)) {
+                  mergedEntries.set(entry.path, entry);
+                }
               }
               if (!res.truncated) {
                 completedDirs += 1;
@@ -5739,11 +5750,13 @@ export async function fetchRepoSubtree(
   dirPath: string,
   treeSha: string,
   options: {
+    excludedDirs?: readonly string[];
     signal?: AbortSignal;
     onProgress?: (label: string) => void;
   } = {}
 ): Promise<HydrateTruncatedTreeResult> {
-  const { signal, onProgress } = options;
+  const { excludedDirs, signal, onProgress } = options;
+  const cleanExcluded = normalizeExcludedDirsList(excludedDirs);
   const fetchTree = (sha: string, recursive: boolean) =>
     githubFetch<GitHubTreeApiResponse>(
       `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/git/trees/${encodeURIComponent(sha)}${recursive ? '?recursive=1' : ''}`,
@@ -5757,7 +5770,10 @@ export async function fetchRepoSubtree(
 
   if (!initialRes.truncated) {
     return {
-      entries: initialEntries,
+      entries:
+        cleanExcluded.length > 0
+          ? initialEntries.filter((e) => !isPathExcluded(e.path, cleanExcluded))
+          : initialEntries,
       truncated: false,
       unexpandedTrees: {},
       callsUsed: 1,
@@ -5775,6 +5791,7 @@ export async function fetchRepoSubtree(
     rootTreeSha: initialRes.sha || treeSha,
     rootDirPath: dirPath,
     initialEntries,
+    excludedDirs: cleanExcluded,
     maxCalls,
     concurrency: 3,
     signal,
@@ -5800,23 +5817,26 @@ export async function fetchRepoSubtree(
  *
  * When GitHub returns `truncated: true` on massive repos, automatically hydrates the root
  * non-recursively and completes missing subtrees breadth-first so top-level folders after
- * a huge alphabetical subtree are never lost.
+ * a huge alphabetical subtree are never lost. Any folder in `excludedDirs` is skipped
+ * before hydrating or counting.
  */
 export async function fetchRepoGitTree(
   owner: string,
   repo: string,
   options: {
     ref?: string;
+    excludedDirs?: readonly string[];
     forceRefresh?: boolean;
     signal?: AbortSignal;
     onProgress?: (label: string) => void;
   } = {}
 ): Promise<CachedGitTree> {
-  const { ref: explicitRef, forceRefresh = false, signal, onProgress } = options;
+  const { ref: explicitRef, excludedDirs, forceRefresh = false, signal, onProgress } = options;
+  const cleanExcluded = normalizeExcludedDirsList(excludedDirs);
   const requestedFullName = `${owner}/${repo}`;
 
   if (!forceRefresh) {
-    const cached = getCachedGitTree(requestedFullName, explicitRef);
+    const cached = getCachedGitTree(requestedFullName, explicitRef, cleanExcluded);
     if (cached) return cached;
   }
 
@@ -5894,7 +5914,7 @@ export async function fetchRepoGitTree(
 
   const canonicalFullName = `${canonicalOwner}/${canonicalRepo}`;
   if (!forceRefresh && !explicitRef) {
-    const cachedCanonical = getCachedGitTree(canonicalFullName, resolvedRef);
+    const cachedCanonical = getCachedGitTree(canonicalFullName, resolvedRef, cleanExcluded);
     if (cachedCanonical) return cachedCanonical;
   }
 
@@ -5948,13 +5968,16 @@ export async function fetchRepoGitTree(
       : defaultMaxCalls;
 
     onProgress?.(
-      `Árbol truncado por GitHub en ${canonicalFullName}: completando carpetas raíz y subárboles…`
+      cleanExcluded.length > 0
+        ? `Árbol truncado en ${canonicalFullName}: completando carpetas (omitiendo ${cleanExcluded.join(', ')})…`
+        : `Árbol truncado por GitHub en ${canonicalFullName}: completando carpetas raíz y subárboles…`
     );
 
     const hydrated = await hydrateTruncatedGitTree({
       rootTreeSha,
       rootDirPath: '',
       initialEntries: entries,
+      excludedDirs: cleanExcluded,
       maxCalls,
       concurrency: 3,
       signal,
@@ -5971,6 +5994,8 @@ export async function fetchRepoGitTree(
     if (Object.keys(hydrated.unexpandedTrees).length > 0) {
       unexpandedTrees = hydrated.unexpandedTrees;
     }
+  } else if (cleanExcluded.length > 0) {
+    entries = entries.filter((e) => !isPathExcluded(e.path, cleanExcluded));
   }
 
   const result: CachedGitTree = {
@@ -5983,6 +6008,7 @@ export async function fetchRepoGitTree(
     fetchedAt: Date.now(),
     truncated,
     unexpandedTrees,
+    excludedDirs: cleanExcluded.length > 0 ? cleanExcluded : undefined,
     entries,
   };
 

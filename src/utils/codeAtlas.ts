@@ -513,6 +513,159 @@ export function detectLanguage(
 }
 
 /**
+ * Normalizes a single excluded folder pattern (trims whitespace, converts backslashes,
+ * strips leading `./` and leading/trailing `/`). Preserves original casing unless `lowercase` is true.
+ */
+export function normalizeExcludedDir(raw: string, lowercase = true): string {
+  const cleaned = raw
+    .trim()
+    .replace(/\\/g, '/')
+    .replace(/^\.\/+/, '')
+    .replace(/^\/+|\/+$/g, '');
+  return lowercase ? cleaned.toLowerCase() : cleaned;
+}
+
+/**
+ * Parses comma-, semicolon-, or newline-separated folder exclusions entered by the user
+ * (e.g. `"lean, vendor/third_party"` or recursive glob prefixes).
+ */
+export function parseExcludedDirsInput(raw: string): string[] {
+  if (!raw.trim()) return [];
+  return normalizeExcludedDirsList(raw.split(/[,;\n]+/));
+}
+
+/** Deduplicates and cleans a list of excluded folder paths while preserving readable casing. */
+export function normalizeExcludedDirsList(list: readonly string[] | undefined): string[] {
+  if (!list || list.length === 0) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of list) {
+    const display = normalizeExcludedDir(item, false);
+    if (!display) continue;
+    const key = display.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(display);
+  }
+  return out;
+}
+
+/**
+ * Checks whether a repository file or folder `path` falls inside any excluded directory pattern.
+ * - Root-relative paths (e.g. `"lean"` or `"lean/OAI/Analysis"`) match that folder and all descendants.
+ * - Patterns starting with a double-star glob prefix match that folder name at any depth.
+ */
+export function isPathExcluded(
+  path: string,
+  excludedDirs: readonly string[] | undefined
+): boolean {
+  if (!excludedDirs || excludedDirs.length === 0 || !path) return false;
+  const p = path.toLowerCase();
+  for (const raw of excludedDirs) {
+    const pat = normalizeExcludedDir(raw, true);
+    if (!pat) continue;
+    if (pat.startsWith('**/')) {
+      const seg = pat.slice(3);
+      if (!seg) continue;
+      if (p === seg || p.startsWith(`${seg}/`) || p.includes(`/${seg}/`) || p.endsWith(`/${seg}`)) {
+        return true;
+      }
+    } else if (p === pat || p.startsWith(`${pat}/`)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Returns a filtered copy of `CachedGitTree` with every entry & pending unexpanded subtree
+ * matching `excludedDirs` removed. Updates `truncated` accurately (e.g. if all pending
+ * subtrees belonged to an excluded folder like `lean/`, `truncated` cleanly becomes `false`).
+ */
+export function filterCachedGitTree(
+  tree: CachedGitTree,
+  excludedDirs: readonly string[]
+): CachedGitTree {
+  const normalized = normalizeExcludedDirsList(excludedDirs);
+  if (normalized.length === 0) {
+    return {
+      ...tree,
+      excludedDirs: undefined,
+    };
+  }
+
+  const entries = tree.entries.filter((e) => !isPathExcluded(e.path, normalized));
+
+  let unexpandedTrees: Record<string, string> | undefined;
+  const hadExplicitUnexpanded = Boolean(
+    tree.unexpandedTrees && Object.keys(tree.unexpandedTrees).length > 0
+  );
+  if (tree.unexpandedTrees) {
+    const nextUnexpanded: Record<string, string> = {};
+    for (const [dirPath, sha] of Object.entries(tree.unexpandedTrees)) {
+      if (!isPathExcluded(dirPath, normalized)) {
+        nextUnexpanded[dirPath] = sha;
+      }
+    }
+    if (Object.keys(nextUnexpanded).length > 0) {
+      unexpandedTrees = nextUnexpanded;
+    }
+  }
+
+  // If truncation was solely caused by pending subtrees that are now excluded, the filtered tree is complete!
+  const truncated = hadExplicitUnexpanded
+    ? Boolean(unexpandedTrees && Object.keys(unexpandedTrees).length > 0)
+    : tree.truncated;
+
+  return {
+    ...tree,
+    entries,
+    unexpandedTrees,
+    truncated,
+    excludedDirs: normalized,
+  };
+}
+
+/**
+ * Reconstructs a `CachedGitTree` snapshot from an in-memory `AtlasRepoModel`
+ * (used as fallback when excluding folders on offline demo models).
+ */
+export function snapshotTreeFromRepoModel(repo: AtlasRepoModel): CachedGitTree {
+  const entries: GitTreeApiEntry[] = [];
+  for (const dir of repo.dirs.values()) {
+    if (!dir.path) continue;
+    entries.push({
+      path: dir.path,
+      mode: '040000',
+      type: 'tree',
+      sha: `dir-${dir.path}`,
+    });
+  }
+  for (const file of repo.files.values()) {
+    entries.push({
+      path: file.path,
+      mode: file.symlink ? '120000' : '100644',
+      type: 'blob',
+      sha: file.sha,
+      size: file.size,
+    });
+  }
+  return {
+    fullName: repo.fullName,
+    owner: repo.owner,
+    name: repo.name,
+    ref: repo.ref,
+    commitSha: repo.commitSha,
+    isPrivate: repo.isPrivate,
+    fetchedAt: repo.fetchedAt,
+    truncated: repo.truncated,
+    unexpandedTrees: repo.unexpandedTrees ? { ...repo.unexpandedTrees } : undefined,
+    excludedDirs: repo.excludedDirs ? [...repo.excludedDirs] : undefined,
+    entries,
+  };
+}
+
+/**
  * Exact port of userscript `ancestors(path)`:
  * Returns `['', 'src', 'src/components']` for `'src/components/App.tsx'`.
  */
@@ -721,6 +874,10 @@ export function buildAtlasRepoModel(
     unexpandedTrees:
       tree.unexpandedTrees && Object.keys(tree.unexpandedTrees).length > 0
         ? { ...tree.unexpandedTrees }
+        : undefined,
+    excludedDirs:
+      tree.excludedDirs && tree.excludedDirs.length > 0
+        ? normalizeExcludedDirsList(tree.excludedDirs)
         : undefined,
     isDemo,
     files: new Map(),

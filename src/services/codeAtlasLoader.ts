@@ -160,9 +160,39 @@ export class CodeAtlasLoader {
   unregisterRepo(fullName: string): void {
     const key = fullName.toLowerCase();
     this.repos.delete(key);
-    this.rawQueue = this.rawQueue.filter((j) => j.repoKey !== key);
-    this.gqlQueue = this.gqlQueue.filter((j) => j.repoKey !== key);
-    this.restQueue = this.restQueue.filter((j) => j.repoKey !== key);
+    const removedShas = new Set<string>();
+    this.rawQueue = this.rawQueue.filter((j) => {
+      if (j.repoKey === key) {
+        removedShas.add(j.sha);
+        return false;
+      }
+      return true;
+    });
+    this.gqlQueue = this.gqlQueue.filter((j) => {
+      if (j.repoKey === key) {
+        removedShas.add(j.sha);
+        return false;
+      }
+      return true;
+    });
+    this.restQueue = this.restQueue.filter((j) => {
+      if (j.repoKey === key) {
+        removedShas.add(j.sha);
+        return false;
+      }
+      return true;
+    });
+    if (removedShas.size > 0) {
+      const stillQueued = new Set<string>();
+      for (const j of this.rawQueue) stillQueued.add(j.sha);
+      for (const j of this.gqlQueue) stillQueued.add(j.sha);
+      for (const j of this.restQueue) stillQueued.add(j.sha);
+      for (const sha of removedShas) {
+        if (!stillQueued.has(sha)) {
+          this.queuedShas.delete(sha);
+        }
+      }
+    }
     this.scheduleNotify();
   }
 
