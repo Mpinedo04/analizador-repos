@@ -3,6 +3,11 @@ import {
   MAX_TEXT_BYTES,
   formatBytes,
   getImageMimeType,
+  getMediaMimeType,
+  isGltfModelPath,
+  isHdriPath,
+  isPlayableAudioPath,
+  isPlayableVideoPath,
   isRasterImagePath,
   isSvgPath,
 } from '../utils/codeAtlas';
@@ -42,6 +47,29 @@ export type AtlasImageFetchResult =
       status: 'unsupported' | 'error';
       message: string;
     };
+
+export type AtlasMediaKind = 'gltf' | 'hdr' | 'audio' | 'video';
+
+export type AtlasMediaFetchResult =
+  | {
+      status: 'ready';
+      kind: AtlasMediaKind;
+      url: string;
+      fallbackUrl?: string;
+      mimeType: string;
+      source: AtlasCodeSource;
+      isDemo: boolean;
+    }
+  | {
+      status: 'too_large' | 'unsupported' | 'error';
+      message: string;
+    };
+
+export const MAX_PEDESTAL_GLB_BYTES = 15 * 1024 * 1024;
+export const MAX_PEDESTAL_HDR_BYTES = 12 * 1024 * 1024;
+export const MAX_MODAL_3D_BYTES = 25 * 1024 * 1024;
+export const MAX_MODAL_MEDIA_BYTES = 40 * 1024 * 1024;
+const MAX_PRIVATE_REST_MEDIA_BYTES = 15 * 1024 * 1024;
 
 const MAX_CACHE_ENTRIES = 60;
 const MAX_CACHE_CHARS = 5_500_000;
@@ -689,4 +717,210 @@ export async function fetchAtlasFileImage(
     status: 'unsupported',
     message: 'Este formato no admite vista previa de imagen en el navegador.',
   };
+}
+
+let cachedDemoWavDataUrl: string | null = null;
+
+/**
+ * Generates a gentle, deterministic 2.2-second 16-bit PCM WAV ambient chime data URL
+ * so offline Demo audio files play smoothly inside `<audio controls>` with zero external assets.
+ */
+export function buildDemoWavDataUrl(): string {
+  if (cachedDemoWavDataUrl) return cachedDemoWavDataUrl;
+  const sampleRate = 22050;
+  const durationSec = 2.2;
+  const numSamples = Math.floor(sampleRate * durationSec);
+  const dataSize = numSamples * 2;
+  const buffer = new ArrayBuffer(44 + dataSize);
+  const view = new DataView(buffer);
+
+  const writeStr = (offset: number, str: string) => {
+    for (let i = 0; i < str.length; i += 1) {
+      view.setUint8(offset + i, str.charCodeAt(i));
+    }
+  };
+  writeStr(0, 'RIFF');
+  view.setUint32(4, 36 + dataSize, true);
+  writeStr(8, 'WAVE');
+  writeStr(12, 'fmt ');
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true); // PCM
+  view.setUint16(22, 1, true); // Mono
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, sampleRate * 2, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  writeStr(36, 'data');
+  view.setUint32(40, dataSize, true);
+
+  // Soft Cmaj9 ambient synth chime (261.63, 329.63, 392.0, 493.88, 587.33 Hz)
+  const notes = [
+    { freq: 261.63, start: 0.0, amp: 0.22 },
+    { freq: 329.63, start: 0.18, amp: 0.2 },
+    { freq: 392.0, start: 0.36, amp: 0.2 },
+    { freq: 493.88, start: 0.56, amp: 0.16 },
+    { freq: 587.33, start: 0.78, amp: 0.14 },
+  ];
+
+  for (let i = 0; i < numSamples; i += 1) {
+    const t = i / sampleRate;
+    let sample = 0;
+    for (const n of notes) {
+      if (t < n.start) continue;
+      const dt = t - n.start;
+      const attack = Math.min(1, dt / 0.03);
+      const decay = Math.exp(-dt * 2.1);
+      sample +=
+        n.amp *
+        attack *
+        decay *
+        (Math.sin(2 * Math.PI * n.freq * dt) + 0.25 * Math.sin(4 * Math.PI * n.freq * dt));
+    }
+    const clamped = Math.max(-1, Math.min(1, sample));
+    view.setInt16(44 + i * 2, Math.round(clamped * 32767), true);
+  }
+
+  const bytes = new Uint8Array(buffer);
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += 8192) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + 8192));
+  }
+  const base64 = btoa(binary);
+  cachedDemoWavDataUrl = `data:audio/wav;base64,${base64}`;
+  return cachedDemoWavDataUrl;
+}
+
+export function detectAtlasMediaKind(path: string): AtlasMediaKind | null {
+  if (isGltfModelPath(path)) return 'gltf';
+  if (isHdriPath(path)) return 'hdr';
+  if (isPlayableAudioPath(path)) return 'audio';
+  if (isPlayableVideoPath(path)) return 'video';
+  return null;
+}
+
+/**
+ * Synchronous lookup for interactive 3D (.glb/.gltf), HDRI (.hdr), Audio, or Video URLs:
+ * - Public repos use commit-pinned `raw.githubusercontent.com` (0 API quota) + Git LFS fallback.
+ * - Demo repos resolve immediately with procedural offline preview metadata / audio WAV data URL.
+ */
+export function getCachedAtlasFileMedia(
+  repo: AtlasRepoModel,
+  file: AtlasFileEntry,
+  maxBytes?: number
+): AtlasMediaFetchResult | null {
+  if (file.symlink) {
+    return { status: 'unsupported', message: 'Este archivo es un enlace simbólico (symlink).' };
+  }
+  const kind = detectAtlasMediaKind(file.path);
+  if (!kind) return null;
+
+  const limit =
+    maxBytes ?? (kind === 'gltf' || kind === 'hdr' ? MAX_MODAL_3D_BYTES : MAX_MODAL_MEDIA_BYTES);
+  if (file.size > limit && !repo.isDemo) {
+    return {
+      status: 'too_large',
+      message: `El archivo pesa ${formatBytes(file.size)} (límite seguro del visor: ${formatBytes(limit)}). Puedes descargarlo o abrirlo directamente en GitHub.`,
+    };
+  }
+
+  const mimeType = getMediaMimeType(file.path);
+  if (repo.isDemo) {
+    return {
+      status: 'ready',
+      kind,
+      url: kind === 'audio' ? buildDemoWavDataUrl() : `demo://${kind}/${encodeURIComponent(file.path)}`,
+      mimeType,
+      source: 'demo',
+      isDemo: true,
+    };
+  }
+
+  if (!repo.isPrivate) {
+    const refOrSha = repo.commitSha || repo.ref;
+    return {
+      status: 'ready',
+      kind,
+      url: buildRawGitHubUrl(repo.owner, repo.name, refOrSha, file.path),
+      fallbackUrl: buildGitHubMediaLfsUrl(repo.owner, repo.name, refOrSha, file.path),
+      mimeType,
+      source: 'raw_cdn',
+      isDemo: false,
+    };
+  }
+
+  const key = `media:${cacheKeyFor(repo, file)}`;
+  const cachedUrl = privateImageUrlCache.get(key);
+  if (cachedUrl) {
+    privateImageUrlCache.delete(key);
+    privateImageUrlCache.set(key, cachedUrl);
+    return {
+      status: 'ready',
+      kind,
+      url: cachedUrl,
+      mimeType,
+      source: 'cache',
+      isDemo: false,
+    };
+  }
+
+  return null;
+}
+
+/**
+ * Resolves a playable/renderable URL for 3D (.glb/.gltf), HDRI (.hdr), Audio & Video files.
+ * Public repos consume 0 GitHub API quota via raw CDN + Git LFS fallback.
+ */
+export async function fetchAtlasFileMedia(
+  repo: AtlasRepoModel,
+  file: AtlasFileEntry,
+  signal?: AbortSignal,
+  deps: FetchAtlasFileCodeDeps = {},
+  maxBytes?: number
+): Promise<AtlasMediaFetchResult> {
+  const kind = detectAtlasMediaKind(file.path);
+  if (!kind || file.symlink) {
+    return {
+      status: 'unsupported',
+      message: 'Este formato no admite vista previa multimedia interactiva en el navegador.',
+    };
+  }
+
+  const instant = getCachedAtlasFileMedia(repo, file, maxBytes);
+  if (instant) return instant;
+
+  const restLimit = Math.min(
+    maxBytes ?? (kind === 'gltf' || kind === 'hdr' ? MAX_MODAL_3D_BYTES : MAX_MODAL_MEDIA_BYTES),
+    MAX_PRIVATE_REST_MEDIA_BYTES
+  );
+  if (file.size > restLimit) {
+    return {
+      status: 'too_large',
+      message: `El archivo privado pesa ${formatBytes(file.size)} (límite seguro vía REST: ${formatBytes(restLimit)}).`,
+    };
+  }
+
+  const mimeType = getMediaMimeType(file.path);
+  const binaryFetch = deps.fetchBlobBinaryREST ?? fetchBlobBinaryREST;
+  try {
+    const blob = await binaryFetch(repo.owner, repo.name, file.sha, mimeType, signal);
+    const objectUrl = URL.createObjectURL(blob);
+    storePrivateImageUrl(`media:${cacheKeyFor(repo, file)}`, objectUrl);
+    return {
+      status: 'ready',
+      kind,
+      url: objectUrl,
+      mimeType,
+      source: 'rest',
+      isDemo: false,
+    };
+  } catch (err) {
+    if ((err as Error)?.name === 'AbortError') throw err;
+    return {
+      status: 'error',
+      message:
+        err instanceof Error
+          ? err.message
+          : 'No se pudo descargar el recurso multimedia desde GitHub.',
+    };
+  }
 }

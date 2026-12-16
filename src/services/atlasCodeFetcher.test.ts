@@ -2,12 +2,16 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildDemoAtlasFamily } from '../data/demoAtlasData';
 import type { AtlasFileEntry, AtlasRepoModel } from '../types/github';
 import {
+  MAX_MODAL_3D_BYTES,
+  buildDemoWavDataUrl,
   clearAtlasCodeCache,
   ensureSvgDataUrl,
   fetchAtlasFileCode,
   fetchAtlasFileImage,
+  fetchAtlasFileMedia,
   getCachedAtlasFileCode,
   getCachedAtlasFileImage,
+  getCachedAtlasFileMedia,
 } from './atlasCodeFetcher';
 
 function makeLiveRepo(isPrivate = false): { repo: AtlasRepoModel; file: AtlasFileEntry } {
@@ -166,5 +170,61 @@ describe('atlasCodeFetcher', () => {
     // ensureSvgDataUrl adds missing xmlns safely
     const encoded = ensureSvgDataUrl('<svg viewBox="0 0 10 10"><circle r="4"/></svg>');
     expect(decodeURIComponent(encoded)).toContain('xmlns="http://www.w3.org/2000/svg"');
+  });
+
+  it('resolves interactive 3D (.glb), HDRI (.hdr), Audio & Video media with 0 API quota on public repos and offline demo WAV', async () => {
+    const demoRepo = buildDemoAtlasFamily()[0];
+    const glbDemo = demoRepo.files.get('assets/showcase-prism.glb')!;
+    const hdrDemo = demoRepo.files.get('assets/studio-sky.hdr')!;
+    const wavDemo = demoRepo.files.get('assets/ambient-chime.wav')!;
+
+    const demoGlbRes = await fetchAtlasFileMedia(demoRepo, glbDemo);
+    expect(demoGlbRes.status).toBe('ready');
+    if (demoGlbRes.status === 'ready') {
+      expect(demoGlbRes.kind).toBe('gltf');
+      expect(demoGlbRes.isDemo).toBe(true);
+    }
+
+    const demoHdrRes = await fetchAtlasFileMedia(demoRepo, hdrDemo);
+    expect(demoHdrRes.status).toBe('ready');
+    if (demoHdrRes.status === 'ready') expect(demoHdrRes.kind).toBe('hdr');
+
+    const demoWavRes = await fetchAtlasFileMedia(demoRepo, wavDemo);
+    expect(demoWavRes.status).toBe('ready');
+    if (demoWavRes.status === 'ready') {
+      expect(demoWavRes.kind).toBe('audio');
+      expect(demoWavRes.url).toBe(buildDemoWavDataUrl());
+      expect(demoWavRes.url.startsWith('data:audio/wav;base64,')).toBe(true);
+    }
+
+    // Public repo GLB uses raw CDN + Git LFS fallback and respects size caps
+    const { repo: pubRepo } = makeLiveRepo(false);
+    const glbFile: AtlasFileEntry = {
+      path: 'models/chair.glb',
+      name: 'chair.glb',
+      dir: 'models',
+      depth: 2,
+      size: 2_500_000,
+      sha: 'glbsha1',
+      text: false,
+      symlink: false,
+      binary: true,
+      done: true,
+      lines: 0,
+      nonBlank: 0,
+      language: 'Modelos 3D',
+      languageColor: '#f472b6',
+    };
+    const pubMedia = getCachedAtlasFileMedia(pubRepo, glbFile);
+    expect(pubMedia?.status).toBe('ready');
+    if (pubMedia?.status === 'ready') {
+      expect(pubMedia.source).toBe('raw_cdn');
+      expect(pubMedia.url).toContain('raw.githubusercontent.com');
+      expect(pubMedia.fallbackUrl).toContain('media.githubusercontent.com');
+    }
+
+    const hugeGlb = { ...glbFile, size: MAX_MODAL_3D_BYTES + 10 };
+    const capped = getCachedAtlasFileMedia(pubRepo, hugeGlb);
+    expect(capped?.status).toBe('too_large');
   });
 });

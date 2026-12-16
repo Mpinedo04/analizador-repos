@@ -177,10 +177,11 @@ export function CodeAtlasView({
   const [unpinSignal, setUnpinSignal] = useState(0);
   const [pinnedCount, setPinnedCount] = useState(0);
 
-  // Guided Cinematic Tour state (2D & 3D)
+  // Guided Cinematic Tour state (2D & 3D) + Walk Auto-Tour signal
   const [tourStops, setTourStops] = useState<AtlasTourStop[]>([]);
   const [tourIndex, setTourIndex] = useState<number>(-1);
   const [tourPlaying, setTourPlaying] = useState(false);
+  const [walkTourTrigger, setWalkTourTrigger] = useState(0);
 
   // Full-viewport studio chrome state (real fullscreen, collapsible inspector, bottom legend, inline add drawer)
   const atlasStageRef = useRef<HTMLDivElement | null>(null);
@@ -248,7 +249,11 @@ export function CodeAtlasView({
     };
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && isFullscreen && !codeViewerTarget) {
-        if (document.pointerLockElement || performance.now() - lastPointerUnlockAtRef.current < 260) {
+        if (
+          document.pointerLockElement ||
+          performance.now() - lastPointerUnlockAtRef.current < 260 ||
+          document.querySelector('[role="dialog"]')
+        ) {
           return;
         }
         setIsFullscreen(false);
@@ -1000,6 +1005,10 @@ export function CodeAtlasView({
   }, []);
 
   const handleStartTour = useCallback(() => {
+    if (dimension === 'walk') {
+      setWalkTourTrigger((n) => n + 1);
+      return;
+    }
     const stops = buildAtlasTourStops({
       repos: visibleRepos,
       visibleRepoKeys,
@@ -1012,7 +1021,7 @@ export function CodeAtlasView({
     setTourIndex(0);
     setTourPlaying(true);
     applyTourStop(stops[0]);
-  }, [visibleRepos, visibleRepoKeys, metric, history.heat, applyTourStop]);
+  }, [dimension, visibleRepos, visibleRepoKeys, metric, history.heat, applyTourStop]);
 
   const handleStepTour = useCallback(
     (delta: number) => {
@@ -2296,6 +2305,11 @@ export function CodeAtlasView({
                 metric={metric}
                 languageFilter={languageFilter}
                 searchQuery={searchQuery}
+                heat={history.heat}
+                heatActive={history.lens === 'heat'}
+                heatLoading={Boolean(history.progress)}
+                onToggleHeat={() => history.open(history.lens === 'heat' ? 'size' : 'heat')}
+                tourTriggerSignal={walkTourTrigger}
                 isFullscreen={isFullscreen}
                 inspectorOpen={inspectorOpen}
                 onNavigateLocation={handleNavigateWalkLocation}
@@ -2408,7 +2422,7 @@ export function CodeAtlasView({
           {!walkImmersive && (
           <div className="pointer-events-none absolute bottom-2.5 left-3 right-3 z-20 flex items-end justify-between gap-2">
             {legendOpen ? (
-              <div className="pointer-events-auto flex max-h-[105px] max-w-full flex-wrap overflow-y-auto items-center gap-x-3 gap-y-1.5 rounded-xl border border-zinc-800/90 bg-[#0c0c13]/88 px-3 py-1.5 text-[10px] shadow-xl backdrop-blur-md">
+              <div className="pointer-events-auto flex max-h-[105px] max-w-full flex-wrap overflow-y-auto items-center gap-x-3 gap-y-1.5 rounded-xl border border-zinc-800/90 bg-[#0c0c13]/95 px-3 py-1.5 text-[10px] shadow-xl backdrop-blur-md">
                 {!history.heat && dimension !== 'walk' && (
                 <div className="flex flex-wrap items-center gap-1">
                   <span className="mr-0.5 font-semibold text-zinc-400">Bolas (niveles):</span>

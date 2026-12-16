@@ -5,6 +5,7 @@ import type {
   AtlasRepoModel,
   AtlasSizeMetric,
 } from '../types/github';
+import { heatColor, type HeatReport } from './atlasHistory';
 import {
   formatBytes,
   formatDirLinesLabel,
@@ -45,11 +46,16 @@ export interface GalleryDoorPlan {
   height: number;
   label: string;
   subtitle: string;
+  /** Compact interior content preview (e.g. "12 cód · 4 img · 2 3D") */
+  previewSummary: string;
   accentColor: string;
   languageStrip: AtlasLanguageStat[];
   destination: GalleryLocation;
   /** True when door matches active filter / search (or no filter active) */
   matched: boolean;
+  /** 30-day commit touches inside this folder when Heat lens is active */
+  heatCount: number;
+  heatColor: string | null;
 }
 
 export interface GalleryFramePlan {
@@ -66,6 +72,8 @@ export interface GalleryFramePlan {
   file: AtlasFileEntry;
   metricLabel: string;
   matched: boolean;
+  heatCount: number;
+  heatColor: string | null;
 }
 
 export interface GalleryFloorExhibitPlan {
@@ -84,6 +92,12 @@ export interface GalleryFloorExhibitPlan {
   file: AtlasFileEntry;
   metricLabel: string;
   matched: boolean;
+  heatCount: number;
+  heatColor: string | null;
+  /** True for the #1 largest file exhibit in the current wing */
+  isLargestInRoom: boolean;
+  /** True for giant files (>= 1,000 lines or >= 1 MiB) */
+  isGiantFile: boolean;
 }
 
 export interface GalleryBreadcrumb {
@@ -112,6 +126,34 @@ export interface GalleryRoomPlan {
   totalFilesInDir: number;
   totalDirsInDir: number;
   hasActiveFilter: boolean;
+  heatActive: boolean;
+}
+
+export interface WalkSearchEntry {
+  id: string;
+  kind: 'repo' | 'dir' | 'file';
+  repoFullName: string;
+  repoName: string;
+  path: string;
+  name: string;
+  subtitle: string;
+  accentColor: string;
+  location: GalleryLocation;
+  targetId: string | null;
+  heatCount: number;
+  sortWeight: number;
+}
+
+export interface WalkTourStop {
+  id: string;
+  location: GalleryLocation;
+  targetId: string;
+  repoFullName: string;
+  path: string;
+  title: string;
+  caption: string;
+  accentColor: string;
+  heatCount: number;
 }
 
 export const MAX_DOORS_PER_WING = 8;
@@ -121,6 +163,50 @@ export const MAX_EXHIBITS_PER_WING = 16;
 const ENGINE_LANGUAGES = new Set(['Unreal Engine', 'Unity', 'Godot']);
 const DOC_LANGUAGES = new Set(['PDF / Documentos', 'CSV / Datos']);
 const MEDIA_LANGUAGES = new Set(['Audio', 'Video', 'Tipografías']);
+const ASSET_3D_LANGUAGES = new Set(['Modelos 3D', 'HDRI / Texturas', 'Unreal Engine', 'Unity', 'Godot']);
+const IMAGE_LANGUAGES = new Set(['Imágenes', 'SVG']);
+
+/** Compact interior content preview for a folder doorway signboard (e.g. "12 cód · 3 img · 2 3D") */
+export function buildDoorPreviewSummary(dir: AtlasDirAgg): string {
+  let images = 0;
+  let assets3d = 0;
+  let media = 0;
+  let code = 0;
+  for (const [lang, acc] of Object.entries(dir.languages)) {
+    if (acc.files <= 0) continue;
+    if (IMAGE_LANGUAGES.has(lang)) images += acc.files;
+    else if (ASSET_3D_LANGUAGES.has(lang)) assets3d += acc.files;
+    else if (MEDIA_LANGUAGES.has(lang)) media += acc.files;
+    else code += acc.files;
+  }
+  const parts: string[] = [];
+  if (code > 0) parts.push(`${formatExactInt(code)} cód`);
+  if (images > 0) parts.push(`${formatExactInt(images)} img`);
+  if (assets3d > 0) parts.push(`${formatExactInt(assets3d)} 3D`);
+  if (media > 0) parts.push(`${formatExactInt(media)} med`);
+  if (parts.length === 0 && dir.files > 0) {
+    parts.push(`${formatExactInt(dir.files)} arch`);
+  }
+  if (dir.childDirs.length > 0 && parts.length < 3) {
+    parts.push(`${dir.childDirs.length} ${dir.childDirs.length === 1 ? 'sala' : 'salas'}`);
+  }
+  return parts.slice(0, 3).join(' · ');
+}
+
+function getHeatForPath(
+  heat: Map<string, HeatReport> | undefined,
+  repoFullName: string,
+  path: string
+): { count: number; color: string | null } {
+  if (!heat || heat.size === 0) return { count: 0, color: null };
+  const report = heat.get(repoFullName);
+  if (!report) return { count: 0, color: null };
+  const count = report.counts.get(path) ?? 0;
+  return {
+    count,
+    color: count > 0 ? heatColor(count, report.more || report.incomplete) : null,
+  };
+}
 
 /**
  * Classifies a repository file into its physical 3D museum presentation:
@@ -228,11 +314,13 @@ export function buildGalleryRoomPlan(params: {
   metric: AtlasSizeMetric;
   languageFilter?: string | null;
   searchQuery?: string;
+  heat?: Map<string, HeatReport>;
 }): GalleryRoomPlan {
-  const { visibleRepos, metric } = params;
+  const { visibleRepos, metric, heat } = params;
   const languageFilter = params.languageFilter ?? null;
   const searchQuery = params.searchQuery ?? '';
   const hasActiveFilter = Boolean(languageFilter || searchQuery.trim());
+  const heatActive = Boolean(heat && heat.size > 0);
 
   // Multi-repo Lobby Hub
   if (params.location.kind === 'lobby' || visibleRepos.length === 0) {
@@ -257,6 +345,7 @@ export function buildGalleryRoomPlan(params: {
       const matched = root
         ? dirMatchesGalleryFilter(root, repo.fullName, languageFilter, searchQuery)
         : true;
+      const h = getHeatForPath(heat, repo.fullName, '');
       return {
         id: `door-repo-${repo.fullName.toLowerCase()}`,
         role: 'repo',
@@ -270,10 +359,13 @@ export function buildGalleryRoomPlan(params: {
         subtitle: root
           ? `${formatDirLinesLabel(root, metric)} · ${formatExactInt(root.files)} arch.`
           : repo.fullName,
-        accentColor: getDepthPalette(0).color,
+        previewSummary: root ? buildDoorPreviewSummary(root) : '',
+        accentColor: h.color ?? getDepthPalette(0).color,
         languageStrip: breakdown,
         destination: { kind: 'dir', repoFullName: repo.fullName, dirPath: '', wing: 0 },
         matched,
+        heatCount: h.count,
+        heatColor: h.color,
       };
     });
 
@@ -298,6 +390,7 @@ export function buildGalleryRoomPlan(params: {
       totalFilesInDir: sortedRepos.reduce((sum, r) => sum + (r.dirs.get('')?.files ?? 0), 0),
       totalDirsInDir: sortedRepos.length,
       hasActiveFilter,
+      heatActive,
     };
   }
 
@@ -381,6 +474,7 @@ export function buildGalleryRoomPlan(params: {
     const childPalette = getDepthPalette(child.depth);
     const x = (idx - (wingDirs.length - 1) / 2) * northDoorPitch;
     const strip = getLanguageBreakdown(child, metric).stats.filter((s) => s.percentage > 0).slice(0, 5);
+    const h = getHeatForPath(heat, repo.fullName, child.path);
     return {
       id: `door-dir-${repo.fullName.toLowerCase()}::${child.path}`,
       role: 'child',
@@ -392,10 +486,13 @@ export function buildGalleryRoomPlan(params: {
       height: 3.25,
       label: child.name,
       subtitle: `${formatDirLinesLabel(child, metric)} · ${formatExactInt(child.files)} arch.`,
-      accentColor: childPalette.color,
+      previewSummary: buildDoorPreviewSummary(child),
+      accentColor: h.color ?? childPalette.color,
       languageStrip: strip,
       destination: { kind: 'dir', repoFullName: repo.fullName, dirPath: child.path, wing: 0 },
       matched: dirMatchesGalleryFilter(child, repo.fullName, languageFilter, searchQuery),
+      heatCount: h.count,
+      heatColor: h.color,
     };
   });
 
@@ -415,10 +512,13 @@ export function buildGalleryRoomPlan(params: {
       height: 3.15,
       label: `← ${parentLabel}`,
       subtitle: 'Volver a la carpeta superior',
+      previewSummary: parentAgg ? buildDoorPreviewSummary(parentAgg) : '',
       accentColor: getDepthPalette(Math.max(0, agg.depth - 1)).color,
       languageStrip: [],
       destination: { kind: 'dir', repoFullName: repo.fullName, dirPath: agg.parentPath, wing: 0 },
       matched: true,
+      heatCount: 0,
+      heatColor: null,
     });
   } else if (visibleRepos.length > 1) {
     doors.push({
@@ -432,10 +532,13 @@ export function buildGalleryRoomPlan(params: {
       height: 3.15,
       label: '← Vestíbulo',
       subtitle: `Cambiar de repositorio (${visibleRepos.length})`,
+      previewSummary: `${visibleRepos.length} repositorios cargados`,
       accentColor: getDepthPalette(0).color,
       languageStrip: [],
       destination: { kind: 'lobby' },
       matched: true,
+      heatCount: 0,
+      heatColor: null,
     });
   }
 
@@ -451,10 +554,13 @@ export function buildGalleryRoomPlan(params: {
       height: 3.05,
       label: `← Ala ${wing}/${totalWings}`,
       subtitle: 'Galería anterior de esta carpeta',
+      previewSummary: '',
       accentColor: depthInfo.color,
       languageStrip: [],
       destination: { kind: 'dir', repoFullName: repo.fullName, dirPath, wing: wing - 1 },
       matched: true,
+      heatCount: 0,
+      heatColor: null,
     });
   }
 
@@ -470,10 +576,13 @@ export function buildGalleryRoomPlan(params: {
       height: 3.05,
       label: `Ala ${wing + 2}/${totalWings} →`,
       subtitle: 'Más archivos de esta carpeta',
+      previewSummary: '',
       accentColor: depthInfo.color,
       languageStrip: [],
       destination: { kind: 'dir', repoFullName: repo.fullName, dirPath, wing: wing + 1 },
       matched: true,
+      heatCount: 0,
+      heatColor: null,
     });
   }
 
@@ -494,6 +603,7 @@ export function buildGalleryRoomPlan(params: {
     const yaw = wall === 'west' ? Math.PI / 2 : -Math.PI / 2;
 
     files.forEach((file, idx) => {
+      const h = getHeatForPath(heat, repo.fullName, file.path);
       frames.push({
         id: `frame-${repo.fullName.toLowerCase()}::${file.path}`,
         wall,
@@ -507,13 +617,15 @@ export function buildGalleryRoomPlan(params: {
         file,
         metricLabel: formatBytes(file.size),
         matched: fileMatchesGalleryFilter(file, repo.fullName, languageFilter, searchQuery),
+        heatCount: h.count,
+        heatColor: h.color,
       });
     });
   };
   placeWallFrames(westFiles, 'west');
   placeWallFrames(eastFiles, 'east');
 
-  // 4. Center promenade floor exhibits (height-scaled Code Monoliths & Illuminated Pedestals)
+  // 4. Center promenade floor exhibits (height & thickness scaled Code Monoliths + Illuminated Pedestals)
   const maxFloorMetric = Math.max(
     1,
     ...wingFloor.map((item) => {
@@ -543,9 +655,12 @@ export function buildGalleryRoomPlan(params: {
     const ratio = Math.sqrt(Math.max(0, rawMetric) / maxFloorMetric);
 
     const isMonolith = item.kind === 'monolith';
-    const width = isMonolith ? 1.05 : 1.0;
-    const depth = isMonolith ? 0.56 : 1.0;
+    const isLargestInRoom = idx === 0 && wingFloor.length > 1;
+    const isGiantFile = item.file.lines >= 1000 || item.file.size >= 1024 * 1024;
+    const width = isMonolith ? Math.round((0.96 + ratio * 0.32) * 100) / 100 : 1.0;
+    const depth = isMonolith ? Math.round((0.5 + ratio * 0.22) * 100) / 100 : 1.0;
     const height = isMonolith ? Math.round((1.55 + ratio * 2.15) * 100) / 100 : 1.38;
+    const h = getHeatForPath(heat, repo.fullName, item.file.path);
 
     const id = `exhibit-${repo.fullName.toLowerCase()}::${item.file.path}`;
     exhibits.push({
@@ -563,6 +678,10 @@ export function buildGalleryRoomPlan(params: {
       file: item.file,
       metricLabel: formatFileLinesLabel(item.file, metric),
       matched: fileMatchesGalleryFilter(item.file, repo.fullName, languageFilter, searchQuery),
+      heatCount: h.count,
+      heatColor: h.color,
+      isLargestInRoom,
+      isGiantFile,
     });
 
     const padX = width * 0.58;
@@ -619,7 +738,257 @@ export function buildGalleryRoomPlan(params: {
     totalFilesInDir: directFiles.length,
     totalDirsInDir: childDirs.length,
     hasActiveFilter,
+    heatActive,
   };
+}
+
+/**
+ * Computes a collision-free standing camera pose facing directly toward any exhibit,
+ * wall artwork, or doorway in the room (used by Quick-Teleport `T`, Map `M`, and Auto-Walk Tour).
+ */
+export function computeApproachSpawn(
+  room: GalleryRoomPlan,
+  targetId: string | null | undefined
+): { x: number; z: number; yaw: number; pitch: number } {
+  if (!targetId) {
+    return { x: room.spawn.x, z: room.spawn.z, yaw: room.spawn.yaw, pitch: -0.04 };
+  }
+
+  const lookAt = (sx: number, sz: number, tx: number, tz: number, ty: number) => {
+    const safe = resolveWalkMovement({ x: 0, z: sz }, { x: sx, z: sz }, room);
+    const dx = tx - safe.x;
+    const dz = tz - safe.z;
+    // Camera looks along (-sin(yaw), 0, -cos(yaw)) in Three.js YXZ Euler
+    const yaw = Math.atan2(-dx, -dz);
+    const horiz = Math.max(0.5, Math.hypot(dx, dz));
+    const pitch = Math.max(-0.5, Math.min(0.42, Math.atan2(ty - 1.68, horiz)));
+    return { x: safe.x, z: safe.z, yaw, pitch };
+  };
+
+  const exhibit = room.exhibits.find((e) => e.id === targetId);
+  if (exhibit) {
+    // Stand in the central promenade angled cleanly toward the exhibit's front screen
+    const standX = exhibit.side === 'left' ? Math.max(0, exhibit.x + 2.35) : Math.min(0, exhibit.x - 2.35);
+    const standZ = exhibit.z + 1.55;
+    return lookAt(standX, standZ, exhibit.x, exhibit.z, exhibit.kind === 'monolith' ? 1.55 : 1.45);
+  }
+
+  const frame = room.frames.find((f) => f.id === targetId);
+  if (frame) {
+    const standX = frame.wall === 'west' ? frame.x + 2.75 : frame.x - 2.75;
+    return lookAt(standX, frame.z, frame.x, frame.z, frame.y);
+  }
+
+  const door = room.doors.find((d) => d.id === targetId);
+  if (door) {
+    const standZ = door.wall === 'north' ? door.z + 3.2 : door.z - 3.2;
+    return lookAt(door.x, standZ, door.x, door.z, 1.9);
+  }
+
+  return { x: room.spawn.x, z: room.spawn.z, yaw: room.spawn.yaw, pitch: -0.04 };
+}
+
+/**
+ * Finds the exact wing index containing a direct file inside `dirPath` so teleports and tours
+ * always land in the exact wing where the exhibit is physically placed.
+ */
+function resolveFileWingAndTargetId(
+  repo: AtlasRepoModel,
+  file: AtlasFileEntry,
+  metric: AtlasSizeMetric
+): { wing: number; targetId: string } {
+  const agg = repo.dirs.get(file.dir);
+  const cls = classifyGalleryExhibit(file);
+  const targetId =
+    cls.kind === 'frame'
+      ? `frame-${repo.fullName.toLowerCase()}::${file.path}`
+      : `exhibit-${repo.fullName.toLowerCase()}::${file.path}`;
+  if (!agg) return { wing: 0, targetId };
+
+  const sortedDirect = agg.childFiles
+    .map((p) => repo.files.get(p))
+    .filter((f): f is AtlasFileEntry => Boolean(f))
+    .sort((a, b) => {
+      const diff = getFileMetricValue(b, metric, true) - getFileMetricValue(a, metric, true);
+      if (diff !== 0) return diff;
+      if (b.size !== a.size) return b.size - a.size;
+      return a.name.localeCompare(b.name);
+    });
+
+  if (cls.kind === 'frame') {
+    const framesOnly = sortedDirect.filter((f) => classifyGalleryExhibit(f).kind === 'frame');
+    const idx = framesOnly.findIndex((f) => f.path === file.path);
+    return { wing: idx >= 0 ? Math.floor(idx / MAX_FRAMES_PER_WING) : 0, targetId };
+  }
+
+  const floorOnly = sortedDirect.filter((f) => classifyGalleryExhibit(f).kind !== 'frame');
+  const idx = floorOnly.findIndex((f) => f.path === file.path);
+  return { wing: idx >= 0 ? Math.floor(idx / MAX_EXHIBITS_PER_WING) : 0, targetId };
+}
+
+/**
+ * Builds a complete searchable teleport catalog of all visible repos, folders, and files
+ * (for the `T` Quick-Teleport palette and `M` expanded Tree Map).
+ */
+export function buildWalkSearchCatalog(
+  visibleRepos: AtlasRepoModel[],
+  metric: AtlasSizeMetric,
+  heat?: Map<string, HeatReport>
+): WalkSearchEntry[] {
+  const entries: WalkSearchEntry[] = [];
+
+  for (const repo of visibleRepos) {
+    const root = repo.dirs.get('');
+    if (root) {
+      const h = getHeatForPath(heat, repo.fullName, '');
+      entries.push({
+        id: `repo:${repo.fullName.toLowerCase()}`,
+        kind: 'repo',
+        repoFullName: repo.fullName,
+        repoName: repo.name,
+        path: '',
+        name: repo.name,
+        subtitle: `${repo.fullName} · ${formatDirLinesLabel(root, metric)} · ${formatExactInt(root.files)} arch.`,
+        accentColor: h.color ?? getDepthPalette(0).color,
+        location: { kind: 'dir', repoFullName: repo.fullName, dirPath: '', wing: 0 },
+        targetId: null,
+        heatCount: h.count,
+        sortWeight: getDirMetricValue(root, metric, true) + 1e12,
+      });
+    }
+
+    for (const dir of repo.dirs.values()) {
+      if (dir.path === '') continue;
+      const h = getHeatForPath(heat, repo.fullName, dir.path);
+      entries.push({
+        id: `dir:${repo.fullName.toLowerCase()}::${dir.path}`,
+        kind: 'dir',
+        repoFullName: repo.fullName,
+        repoName: repo.name,
+        path: dir.path,
+        name: dir.name,
+        subtitle: `${repo.name}/${dir.path} · ${buildDoorPreviewSummary(dir) || formatDirLinesLabel(dir, metric)}`,
+        accentColor: h.color ?? getDepthPalette(dir.depth).color,
+        location: { kind: 'dir', repoFullName: repo.fullName, dirPath: dir.path, wing: 0 },
+        targetId: null,
+        heatCount: h.count,
+        sortWeight: getDirMetricValue(dir, metric, true) + 1e9,
+      });
+    }
+
+    for (const file of repo.files.values()) {
+      const h = getHeatForPath(heat, repo.fullName, file.path);
+      const { wing, targetId } = resolveFileWingAndTargetId(repo, file, metric);
+      entries.push({
+        id: `file:${repo.fullName.toLowerCase()}::${file.path}`,
+        kind: 'file',
+        repoFullName: repo.fullName,
+        repoName: repo.name,
+        path: file.path,
+        name: file.name,
+        subtitle: `${repo.name}/${file.path} · ${file.language} · ${formatFileLinesLabel(file, metric)}`,
+        accentColor: h.color ?? file.languageColor,
+        location: { kind: 'dir', repoFullName: repo.fullName, dirPath: file.dir, wing },
+        targetId,
+        heatCount: h.count,
+        sortWeight: getFileMetricValue(file, metric, true),
+      });
+    }
+  }
+
+  entries.sort((a, b) => b.sortWeight - a.sortWeight);
+  return entries;
+}
+
+/**
+ * Selects up to `maxStops` guided Walk Mode tour stops across visible repos:
+ * - When `Calor · 30 d` is active: spotlights the hottest modified files.
+ * - Otherwise: spotlights the largest exhibits (balancing across folders for architectural variety).
+ */
+export function buildWalkTourStops(params: {
+  visibleRepos: AtlasRepoModel[];
+  metric: AtlasSizeMetric;
+  heat?: Map<string, HeatReport>;
+  maxStops?: number;
+}): WalkTourStop[] {
+  const { visibleRepos, metric, heat, maxStops = 5 } = params;
+  if (visibleRepos.length === 0) return [];
+
+  if (heat && heat.size > 0) {
+    const hot: Array<{ score: number; touches: number; color: string; repo: AtlasRepoModel; file: AtlasFileEntry }> = [];
+    for (const repo of visibleRepos) {
+      for (const file of repo.files.values()) {
+        const h = getHeatForPath(heat, repo.fullName, file.path);
+        if (h.count <= 0) continue;
+        hot.push({
+          score: h.count * Math.max(1024, file.size),
+          touches: h.count,
+          color: h.color ?? '#f97316',
+          repo,
+          file,
+        });
+      }
+    }
+    hot.sort((a, b) => b.score - a.score);
+    const stops: WalkTourStop[] = [];
+    for (const item of hot.slice(0, maxStops)) {
+      const { wing, targetId } = resolveFileWingAndTargetId(item.repo, item.file, metric);
+      stops.push({
+        id: `walk-tour-heat-${stops.length}`,
+        location: { kind: 'dir', repoFullName: item.repo.fullName, dirPath: item.file.dir, wing },
+        targetId,
+        repoFullName: item.repo.fullName,
+        path: item.file.path,
+        title: `${item.repo.name}/${item.file.name}`,
+        caption: `🔥 ${item.touches} ${item.touches === 1 ? 'commit' : 'commits'} en 30d · ${item.file.language} · ${formatFileLinesLabel(item.file, metric)}`,
+        accentColor: item.color,
+        heatCount: item.touches,
+      });
+    }
+    if (stops.length > 0) return stops;
+  }
+
+  const candidates: Array<{ score: number; repo: AtlasRepoModel; file: AtlasFileEntry }> = [];
+  for (const repo of visibleRepos) {
+    for (const file of repo.files.values()) {
+      const score = metric === 'files' ? file.size : getFileMetricValue(file, metric, true);
+      candidates.push({ score, repo, file });
+    }
+  }
+  candidates.sort((a, b) => b.score - a.score || b.file.size - a.file.size);
+
+  // Pick diverse top files across distinct rooms first so the tour walks through multiple rooms
+  const picked: typeof candidates = [];
+  const seenDirs = new Set<string>();
+  for (const cand of candidates) {
+    if (picked.length >= maxStops) break;
+    const dirKey = `${cand.repo.fullName.toLowerCase()}::${cand.file.dir}`;
+    if (!seenDirs.has(dirKey)) {
+      seenDirs.add(dirKey);
+      picked.push(cand);
+    }
+  }
+  if (picked.length < maxStops) {
+    for (const cand of candidates) {
+      if (picked.length >= maxStops) break;
+      if (!picked.includes(cand)) picked.push(cand);
+    }
+  }
+
+  return picked.map((item, idx) => {
+    const { wing, targetId } = resolveFileWingAndTargetId(item.repo, item.file, metric);
+    return {
+      id: `walk-tour-size-${idx}`,
+      location: { kind: 'dir', repoFullName: item.repo.fullName, dirPath: item.file.dir, wing },
+      targetId,
+      repoFullName: item.repo.fullName,
+      path: item.file.path,
+      title: `${item.repo.name}/${item.file.name}`,
+      caption: `${item.file.dir || 'Raíz'} · ${item.file.language} · ${formatFileLinesLabel(item.file, metric)} · ${formatBytes(item.file.size)}`,
+      accentColor: item.file.languageColor,
+      heatCount: 0,
+    };
+  });
 }
 
 /**

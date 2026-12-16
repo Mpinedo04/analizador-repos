@@ -1,12 +1,16 @@
 import { describe, expect, it } from 'vitest';
-import { buildDemoAtlasFamily } from '../data/demoAtlasData';
+import { buildDemoAtlasFamily, demoHeat } from '../data/demoAtlasData';
 import type { CachedGitTree } from '../types/github';
 import { buildAtlasRepoModel } from './codeAtlas';
 import {
   MAX_EXHIBITS_PER_WING,
   MAX_FRAMES_PER_WING,
+  buildDoorPreviewSummary,
   buildGalleryRoomPlan,
+  buildWalkSearchCatalog,
+  buildWalkTourStops,
   classifyGalleryExhibit,
+  computeApproachSpawn,
   resolveInitialGalleryLocation,
   resolveWalkMovement,
 } from './atlasGalleryLayout';
@@ -196,5 +200,67 @@ describe('atlasGalleryLayout (3D Walk Mode procedural rooms)', () => {
     const ex = wing0.exhibits[0];
     const blocked = resolveWalkMovement({ x: 0, z: ex.z }, { x: ex.x, z: ex.z }, wing0);
     expect(Math.abs(blocked.x - ex.x)).toBeGreaterThan(0.5);
+  });
+
+  it('propagates 30-day Heat, doorway content previews, giant/leader flags, approach spawns, teleport catalog, and tour stops', () => {
+    const demoRepos = buildDemoAtlasFamily();
+    const photo = demoRepos[0];
+    const heat = new Map([[photo.fullName, demoHeat(photo)]]);
+
+    const assetsDir = photo.dirs.get('assets')!;
+    const preview = buildDoorPreviewSummary(assetsDir);
+    expect(preview).toContain('img');
+    expect(preview).toContain('3D');
+
+    const rootRoom = buildGalleryRoomPlan({
+      visibleRepos: demoRepos,
+      location: { kind: 'dir', repoFullName: photo.fullName, dirPath: '', wing: 0 },
+      metric: 'lines',
+      heat,
+    });
+    expect(rootRoom.heatActive).toBe(true);
+    const srcDoor = rootRoom.doors.find((d) => d.label === 'src')!;
+    expect(srcDoor.previewSummary.length).toBeGreaterThan(0);
+    expect(srcDoor.heatCount).toBeGreaterThan(0);
+    expect(srcDoor.heatColor).toBeTruthy();
+
+    // Check largest-in-room & giant flags + thickness scaling inside src/engine/gpu
+    const gpuRoom = buildGalleryRoomPlan({
+      visibleRepos: demoRepos,
+      location: { kind: 'dir', repoFullName: photo.fullName, dirPath: 'src/engine/gpu', wing: 0 },
+      metric: 'lines',
+      heat,
+    });
+    expect(gpuRoom.exhibits[0].isLargestInRoom).toBe(true);
+    expect(gpuRoom.exhibits[0].isGiantFile).toBe(true);
+    expect(gpuRoom.exhibits[0].width).toBeGreaterThanOrEqual(gpuRoom.exhibits[1].width);
+
+    // computeApproachSpawn lands cleanly outside colliders and inside walls
+    const pose = computeApproachSpawn(gpuRoom, gpuRoom.exhibits[0].id);
+    expect(Math.abs(pose.x)).toBeLessThan(gpuRoom.roomWidth / 2);
+    expect(Math.abs(pose.z)).toBeLessThan(gpuRoom.roomDepth / 2);
+    for (const c of gpuRoom.colliders) {
+      const insideCollider = pose.x > c.minX && pose.x < c.maxX && pose.z > c.minZ && pose.z < c.maxZ;
+      expect(insideCollider).toBe(false);
+    }
+
+    // Search catalog contains repos, folders, and deep files with exact room locations
+    const catalog = buildWalkSearchCatalog(demoRepos, 'lines', heat);
+    const pipelineEntry = catalog.find((e) => e.name === 'WebGPUPipeline.ts');
+    expect(pipelineEntry).toBeDefined();
+    expect(pipelineEntry?.location).toEqual({
+      kind: 'dir',
+      repoFullName: 'storytold/photocraft',
+      dirPath: 'src/engine/gpu',
+      wing: 0,
+    });
+    expect(pipelineEntry?.targetId).toContain('WebGPUPipeline.ts');
+
+    // Guided Walk Tour works in both Size mode and Heat mode
+    const sizeStops = buildWalkTourStops({ visibleRepos: demoRepos, metric: 'lines', maxStops: 5 });
+    expect(sizeStops.length).toBe(5);
+    const heatStops = buildWalkTourStops({ visibleRepos: demoRepos, metric: 'lines', heat, maxStops: 5 });
+    expect(heatStops.length).toBeGreaterThan(0);
+    expect(heatStops[0].heatCount).toBeGreaterThan(0);
   });
 });

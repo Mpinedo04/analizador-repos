@@ -4,21 +4,42 @@ import {
   Compass,
   Crosshair,
   DoorOpen,
+  Eye,
   FileCode2,
+  Flame,
   Image as ImageIcon,
   Layers,
+  Map as MapIcon,
   Maximize2,
   Minimize2,
+  Moon,
   MousePointerClick,
   PanelRightClose,
   PanelRightOpen,
+  Search,
+  Sparkles,
+  Sun,
+  Volume2,
+  VolumeX,
 } from 'lucide-react';
 import { type MutableRefObject, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { HDRLoader } from 'three/examples/jsm/loaders/HDRLoader.js';
 import type { AtlasFileEntry, AtlasRepoModel, AtlasSizeMetric } from '../../types/github';
-import { fetchAtlasFileCode, fetchAtlasFileImage } from '../../services/atlasCodeFetcher';
+import {
+  MAX_PEDESTAL_GLB_BYTES,
+  MAX_PEDESTAL_HDR_BYTES,
+  fetchAtlasFileCode,
+  fetchAtlasFileImage,
+  fetchAtlasFileMedia,
+} from '../../services/atlasCodeFetcher';
+import type { HeatReport } from '../../utils/atlasHistory';
 import {
   buildGalleryRoomPlan,
+  buildWalkSearchCatalog,
+  buildWalkTourStops,
+  computeApproachSpawn,
   resolveWalkMovement,
   type GalleryDoorPlan,
   type GalleryFloorExhibitPlan,
@@ -26,9 +47,28 @@ import {
   type GalleryLocation,
   type GalleryPedestalEmblem,
   type GalleryRoomPlan,
+  type WalkSearchEntry,
+  type WalkTourStop,
 } from '../../utils/atlasGalleryLayout';
-import { formatBytes, formatExactInt, isPreviewableImagePath, isSvgPath } from '../../utils/codeAtlas';
+import {
+  formatBytes,
+  formatExactInt,
+  isGltfModelPath,
+  isHdriPath,
+  isPlayableAudioPath,
+  isPlayableVideoPath,
+  isPreviewableImagePath,
+  isSvgPath,
+} from '../../utils/codeAtlas';
+import { WalkSoundEngine } from '../../utils/walkAudio';
 import { usePanelVisible } from '../ModePanel';
+import { WalkAutoTourBar, WalkExpandedMapModal, WalkTeleportModal } from './WalkOverlays';
+import {
+  buildDemoSculptureGroup,
+  createDemoHdriEquirectTexture,
+  disposeThreeSubtree,
+  normalizeGltfToExtent,
+} from './walkThreeMedia';
 
 interface CodeAtlasWalkCanvasProps {
   visibleRepos: AtlasRepoModel[];
@@ -37,6 +77,11 @@ interface CodeAtlasWalkCanvasProps {
   metric: AtlasSizeMetric;
   languageFilter: string | null;
   searchQuery: string;
+  heat?: Map<string, HeatReport>;
+  heatActive?: boolean;
+  heatLoading?: boolean;
+  onToggleHeat?: () => void;
+  tourTriggerSignal?: number;
   isFullscreen: boolean;
   inspectorOpen: boolean;
   onNavigateLocation: (next: GalleryLocation) => void;
@@ -66,8 +111,36 @@ interface InteractiveEntry {
 }
 
 const EYE_HEIGHT = 1.68;
+const CROUCH_HEIGHT = 1.06;
 const WALK_SPEED = 4.1;
 const SPRINT_SPEED = 7.2;
+const JUMP_IMPULSE = 4.55;
+const GRAVITY = 13.8;
+const MAX_PEDESTAL_GLB_PER_WING = 4;
+const WALK_THEME_STORAGE_KEY = 'repopulse_walk_theme_v1';
+
+type GalleryLightMode = 'dark' | 'light';
+
+function readStoredLightMode(): GalleryLightMode {
+  try {
+    return localStorage.getItem(WALK_THEME_STORAGE_KEY) === 'light' ? 'light' : 'dark';
+  } catch {
+    return 'dark';
+  }
+}
+
+function galleryLocationKey(loc: GalleryLocation): string {
+  return loc.kind === 'lobby'
+    ? 'lobby'
+    : `${loc.repoFullName.toLowerCase()}::${loc.dirPath}::${loc.wing}`;
+}
+
+function wrapAngleDiff(diff: number): number {
+  let d = diff;
+  while (d > Math.PI) d -= Math.PI * 2;
+  while (d < -Math.PI) d += Math.PI * 2;
+  return d;
+}
 
 function clipText(ctx: CanvasRenderingContext2D, text: string, maxWidth: number): string {
   if (ctx.measureText(text).width <= maxWidth) return text;
@@ -78,20 +151,20 @@ function clipText(ctx: CanvasRenderingContext2D, text: string, maxWidth: number)
   return `${out}…`;
 }
 
-function createFloorGridTexture(accentHex: string): THREE.CanvasTexture {
+function createFloorGridTexture(accentHex: string, lightMode: boolean): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
   canvas.width = 256;
   canvas.height = 256;
   const ctx = canvas.getContext('2d')!;
-  ctx.fillStyle = '#0a0a11';
+  ctx.fillStyle = lightMode ? '#dbd7ce' : '#0a0a11';
   ctx.fillRect(0, 0, 256, 256);
 
   // Subtle architectural tile seams
-  ctx.strokeStyle = 'rgba(148, 163, 184, 0.08)';
+  ctx.strokeStyle = lightMode ? 'rgba(63, 63, 70, 0.14)' : 'rgba(148, 163, 184, 0.08)';
   ctx.lineWidth = 2;
   ctx.strokeRect(1, 1, 254, 254);
 
-  ctx.strokeStyle = 'rgba(148, 163, 184, 0.04)';
+  ctx.strokeStyle = lightMode ? 'rgba(63, 63, 70, 0.07)' : 'rgba(148, 163, 184, 0.04)';
   ctx.lineWidth = 1;
   ctx.beginPath();
   ctx.moveTo(128, 0);
@@ -100,8 +173,8 @@ function createFloorGridTexture(accentHex: string): THREE.CanvasTexture {
   ctx.lineTo(256, 128);
   ctx.stroke();
 
-  // Tiny luminous node cross at intersection
-  ctx.fillStyle = `${accentHex}55`;
+  // Tiny architectural intersection node
+  ctx.fillStyle = lightMode ? `${accentHex}88` : `${accentHex}55`;
   ctx.fillRect(126, 126, 4, 4);
 
   const tex = new THREE.CanvasTexture(canvas);
@@ -140,41 +213,63 @@ function createPortalInteriorTexture(accentHex: string): THREE.CanvasTexture {
   return tex;
 }
 
-function createDoorSignTexture(door: GalleryDoorPlan): THREE.CanvasTexture {
+function createDoorSignTexture(door: GalleryDoorPlan, lightMode: boolean): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
   canvas.width = 512;
-  canvas.height = 176;
+  canvas.height = 196;
   const ctx = canvas.getContext('2d')!;
 
-  ctx.fillStyle = '#0c0c15';
-  ctx.fillRect(0, 0, 512, 176);
+  const accent = door.heatColor ?? door.accentColor;
+  ctx.fillStyle = lightMode ? '#18181f' : '#0c0c15';
+  ctx.fillRect(0, 0, 512, 196);
 
-  ctx.strokeStyle = door.accentColor;
+  ctx.strokeStyle = accent;
   ctx.lineWidth = 6;
-  ctx.strokeRect(3, 3, 506, 170);
+  ctx.strokeRect(3, 3, 506, 190);
 
   // Top glow bar
-  ctx.fillStyle = door.accentColor;
+  ctx.fillStyle = accent;
   ctx.fillRect(14, 14, 484, 6);
+
+  // Optional 30-day Heat badge in top-right corner
+  if (door.heatCount > 0) {
+    ctx.fillStyle = `${accent}33`;
+    ctx.fillRect(360, 26, 134, 28);
+    ctx.strokeStyle = accent;
+    ctx.lineWidth = 2;
+    ctx.strokeRect(360, 26, 134, 28);
+    ctx.fillStyle = '#fef3c7';
+    ctx.font = '700 16px "JetBrains Mono", ui-monospace, monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(`🔥 ${door.heatCount} · 30d`, 427, 41);
+  }
 
   // Main door label
   ctx.fillStyle = '#f8fafc';
-  ctx.font = '700 38px "JetBrains Mono", ui-monospace, monospace';
+  ctx.font = '700 36px "JetBrains Mono", ui-monospace, monospace';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText(clipText(ctx, door.label, 468), 256, 72);
+  ctx.fillText(clipText(ctx, door.label, door.heatCount > 0 ? 330 : 464), 256, 66);
 
   // Subtitle metrics
-  ctx.fillStyle = '#a1a1aa';
-  ctx.font = '500 22px "Inter", system-ui, sans-serif';
-  ctx.fillText(clipText(ctx, door.subtitle, 468), 256, 118);
+  ctx.fillStyle = '#d4d4d8';
+  ctx.font = '500 20px "Inter", system-ui, sans-serif';
+  ctx.fillText(clipText(ctx, door.subtitle, 464), 256, 108);
+
+  // Interior content preview line (e.g. "12 cód · 4 img · 2 3D")
+  if (door.previewSummary) {
+    ctx.fillStyle = '#93c5fd';
+    ctx.font = '600 17px "JetBrains Mono", ui-monospace, monospace';
+    ctx.fillText(clipText(ctx, door.previewSummary, 464), 256, 138);
+  }
 
   // Language composition strip if available
   if (door.languageStrip.length > 0) {
     const stripX = 36;
     const stripW = 440;
-    const stripY = 148;
-    const stripH = 10;
+    const stripY = 166;
+    const stripH = 12;
     const totalPct = door.languageStrip.reduce((s, l) => s + l.percentage, 0) || 100;
     let cursor = stripX;
     for (const lang of door.languageStrip) {
@@ -298,12 +393,20 @@ function createArtworkPlaceholderTexture(file: AtlasFileEntry): THREE.CanvasText
 function createMonolithScreenTexture(
   file: AtlasFileEntry,
   metricLabel: string,
-  codeLines?: string[]
+  codeLines?: string[],
+  meta?: {
+    isLargestInRoom?: boolean;
+    isGiantFile?: boolean;
+    heatCount?: number;
+    heatColor?: string | null;
+  }
 ): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
   canvas.width = 448;
   canvas.height = 576;
   const ctx = canvas.getContext('2d')!;
+
+  const barColor = meta?.heatColor ?? file.languageColor;
 
   // Deep terminal surface
   ctx.fillStyle = '#080910';
@@ -311,39 +414,62 @@ function createMonolithScreenTexture(
 
   // Subtle scanline / header chrome
   ctx.fillStyle = '#11121e';
-  ctx.fillRect(0, 0, 448, 108);
+  ctx.fillRect(0, 0, 448, 118);
 
-  ctx.fillStyle = file.languageColor;
+  ctx.fillStyle = barColor;
   ctx.fillRect(0, 0, 448, 8);
+
+  // Optional status badges (Largest in Room, Giant File, 30d Heat)
+  let topOffset = 42;
+  if (meta?.isLargestInRoom || meta?.isGiantFile || (meta?.heatCount ?? 0) > 0) {
+    topOffset = 58;
+    let bx = 22;
+    ctx.font = '700 13px "JetBrains Mono", ui-monospace, monospace';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    const drawChip = (text: string, bg: string, fg: string) => {
+      const w = ctx.measureText(text).width + 14;
+      ctx.fillStyle = bg;
+      ctx.fillRect(bx, 18, w, 21);
+      ctx.fillStyle = fg;
+      ctx.fillText(text, bx + 7, 29);
+      bx += w + 8;
+    };
+    if (meta?.isLargestInRoom) drawChip('★ MAYOR DE LA SALA', 'rgba(251,191,36,0.22)', '#fde68a');
+    if (meta?.isGiantFile) drawChip('GIGANTE', 'rgba(244,63,94,0.22)', '#fda4af');
+    if ((meta?.heatCount ?? 0) > 0) {
+      drawChip(`🔥 ${meta!.heatCount} commits 30d`, 'rgba(249,115,22,0.25)', '#fed7aa');
+    }
+  }
 
   // Filename & language metrics
   ctx.textAlign = 'left';
   ctx.textBaseline = 'middle';
   ctx.fillStyle = '#f8fafc';
-  ctx.font = '700 26px "JetBrains Mono", ui-monospace, monospace';
-  ctx.fillText(clipText(ctx, file.name, 404), 22, 46);
+  ctx.font = '700 25px "JetBrains Mono", ui-monospace, monospace';
+  ctx.fillText(clipText(ctx, file.name, 404), 22, topOffset);
 
   ctx.fillStyle = file.languageColor;
-  ctx.font = '600 18px "Inter", system-ui, sans-serif';
-  ctx.fillText(file.language, 22, 82);
+  ctx.font = '600 17px "Inter", system-ui, sans-serif';
+  ctx.fillText(file.language, 22, 95);
   const langW = ctx.measureText(file.language).width;
 
   ctx.fillStyle = '#a1a1aa';
-  ctx.font = '500 18px "JetBrains Mono", ui-monospace, monospace';
-  ctx.fillText(clipText(ctx, ` · ${metricLabel} · ${formatBytes(file.size)}`, 396 - langW), 22 + langW, 82);
+  ctx.font = '500 17px "JetBrains Mono", ui-monospace, monospace';
+  ctx.fillText(clipText(ctx, ` · ${metricLabel} · ${formatBytes(file.size)}`, 396 - langW), 22 + langW, 95);
 
-  ctx.strokeStyle = `${file.languageColor}66`;
+  ctx.strokeStyle = `${barColor}66`;
   ctx.lineWidth = 2;
   ctx.beginPath();
-  ctx.moveTo(0, 108);
-  ctx.lineTo(448, 108);
+  ctx.moveTo(0, 118);
+  ctx.lineTo(448, 118);
   ctx.stroke();
 
   // Live syntax-colored code preview lines (or abstract terminal lines while fetching)
   ctx.font = '500 16px "JetBrains Mono", ui-monospace, monospace';
   const linesToDraw =
     codeLines && codeLines.length > 0
-      ? codeLines.slice(0, 16)
+      ? codeLines.slice(0, 15)
       : [
           `// ${file.path}`,
           `// ${file.language} · ${metricLabel}`,
@@ -355,8 +481,8 @@ function createMonolithScreenTexture(
         ];
 
   linesToDraw.forEach((raw, idx) => {
-    const y = 136 + idx * 25;
-    if (y > 545) return;
+    const y = 144 + idx * 25;
+    if (y > 532) return;
     ctx.fillStyle = '#3f3f46';
     ctx.fillText(String(idx + 1).padStart(2, ' '), 16, y);
 
@@ -372,7 +498,7 @@ function createMonolithScreenTexture(
   });
 
   // Bottom prompt ribbon
-  ctx.fillStyle = `${file.languageColor}22`;
+  ctx.fillStyle = `${barColor}24`;
   ctx.fillRect(0, 536, 448, 40);
   ctx.fillStyle = '#e4e4e7';
   ctx.textAlign = 'center';
@@ -508,32 +634,6 @@ function buildEmblemMesh(emblem: GalleryPedestalEmblem, colorHex: string): THREE
   return grp;
 }
 
-function disposeObject3D(root: THREE.Object3D): void {
-  const geometries = new Set<THREE.BufferGeometry>();
-  const materials = new Set<THREE.Material>();
-  const textures = new Set<THREE.Texture>();
-
-  root.traverse((obj) => {
-    const mesh = obj as THREE.Mesh;
-    if (mesh.geometry) geometries.add(mesh.geometry);
-    const mat = mesh.material;
-    if (Array.isArray(mat)) {
-      for (const m of mat) materials.add(m);
-    } else if (mat) {
-      materials.add(mat);
-    }
-  });
-
-  for (const m of materials) {
-    const std = m as THREE.MeshStandardMaterial;
-    if (std.map) textures.add(std.map);
-    if (std.emissiveMap) textures.add(std.emissiveMap);
-    m.dispose();
-  }
-  for (const t of textures) t.dispose();
-  for (const g of geometries) g.dispose();
-}
-
 export default function CodeAtlasWalkCanvas({
   visibleRepos,
   reposByFullName,
@@ -541,6 +641,11 @@ export default function CodeAtlasWalkCanvas({
   metric,
   languageFilter,
   searchQuery,
+  heat,
+  heatActive = false,
+  heatLoading = false,
+  onToggleHeat,
+  tourTriggerSignal = 0,
   isFullscreen,
   inspectorOpen,
   onNavigateLocation,
@@ -559,6 +664,10 @@ export default function CodeAtlasWalkCanvas({
   const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
   const roomGroupRef = useRef<THREE.Group | null>(null);
   const minimapPlayerRef = useRef<SVGGElement | null>(null);
+  const soundRef = useRef<WalkSoundEngine | null>(null);
+  if (!soundRef.current) {
+    soundRef.current = new WalkSoundEngine();
+  }
 
   const [webglError, setWebglError] = useState<string | null>(null);
   const [pointerLocked, setPointerLocked] = useState(false);
@@ -566,6 +675,28 @@ export default function CodeAtlasWalkCanvas({
   const pendingFpsResumeRef = useRef(false);
   const [aimedTarget, setAimedTarget] = useState<WalkTarget | null>(null);
   const [fading, setFading] = useState(false);
+  const [lightMode, setLightMode] = useState<GalleryLightMode>(() => readStoredLightMode());
+  const [soundMuted, setSoundMuted] = useState(() => soundRef.current?.isMuted() ?? true);
+  const [aerialMode, setAerialMode] = useState(false);
+  const aerialModeRef = useRef(false);
+  aerialModeRef.current = aerialMode;
+
+  const [teleportOpen, setTeleportOpen] = useState(false);
+  const [mapOpen, setMapOpen] = useState(false);
+  const overlaysOpenRef = useRef(false);
+  overlaysOpenRef.current = teleportOpen || mapOpen;
+
+  // Guided Auto-Walk Tour state
+  const [tourStops, setTourStops] = useState<WalkTourStop[]>([]);
+  const [tourIndex, setTourIndex] = useState(-1);
+  const [tourPlaying, setTourPlaying] = useState(false);
+  const tourPlayingRef = useRef(false);
+  tourPlayingRef.current = tourPlaying;
+
+  const pendingFocusTargetIdRef = useRef<string | null>(null);
+  const lastLocationKeyRef = useRef<string | null>(null);
+  const glideTargetRef = useRef<{ x: number; z: number; yaw: number; pitch: number } | null>(null);
+  const pulsingHeatRef = useRef<Array<{ material: THREE.MeshStandardMaterial; base: number; phase: number }>>([]);
 
   const roomPlan: GalleryRoomPlan = useMemo(
     () =>
@@ -575,8 +706,14 @@ export default function CodeAtlasWalkCanvas({
         metric,
         languageFilter,
         searchQuery,
+        heat,
       }),
-    [visibleRepos, location, metric, languageFilter, searchQuery]
+    [visibleRepos, location, metric, languageFilter, searchQuery, heat]
+  );
+
+  const searchCatalog = useMemo(
+    () => (teleportOpen ? buildWalkSearchCatalog(visibleRepos, metric, heat) : []),
+    [teleportOpen, visibleRepos, metric, heat]
   );
 
   const roomPlanRef = useRef(roomPlan);
@@ -598,6 +735,43 @@ export default function CodeAtlasWalkCanvas({
     onToggleInspector,
     onEnterFpsFullscreen,
   };
+
+  useEffect(() => {
+    const engine = soundRef.current;
+    return () => {
+      engine?.dispose();
+    };
+  }, []);
+
+  const toggleLightMode = useCallback(() => {
+    setLightMode((prev) => {
+      const next: GalleryLightMode = prev === 'dark' ? 'light' : 'dark';
+      try {
+        localStorage.setItem(WALK_THEME_STORAGE_KEY, next);
+      } catch {
+        // Ignore storage failures
+      }
+      return next;
+    });
+  }, []);
+
+  const toggleSound = useCallback(() => {
+    const engine = soundRef.current;
+    if (!engine) return;
+    const nextMuted = !engine.isMuted();
+    engine.setMuted(nextMuted);
+    setSoundMuted(nextMuted);
+    if (!nextMuted) {
+      engine.playModalCue(true);
+    }
+  }, []);
+
+  const stopAutoTour = useCallback(() => {
+    setTourPlaying(false);
+    setTourIndex(-1);
+    setTourStops([]);
+    glideTargetRef.current = null;
+  }, []);
 
   const clearPendingFpsResume = useCallback(() => {
     pendingFpsResumeRef.current = false;
@@ -642,7 +816,10 @@ export default function CodeAtlasWalkCanvas({
 
   useEffect(() => {
     if (!resumeFpsRef) return;
-    resumeFpsRef.current = () => attemptPointerLock(true);
+    resumeFpsRef.current = () => {
+      soundRef.current?.playModalCue(false);
+      attemptPointerLock(true);
+    };
     return () => {
       resumeFpsRef.current = null;
     };
@@ -663,7 +840,12 @@ export default function CodeAtlasWalkCanvas({
     z: 4,
     yaw: 0,
     pitch: -0.04,
+    eyeY: EYE_HEIGHT,
+    jumpY: 0,
+    jumpVy: 0,
     bobPhase: 0,
+    lastStrideIdx: 0,
+    aerialSavedPitch: -0.04,
     spawnAtMs: 0,
   });
   const keysRef = useRef<Set<string>>(new Set());
@@ -688,22 +870,126 @@ export default function CodeAtlasWalkCanvas({
   const panelVisibleRef = useRef(panelVisible);
   panelVisibleRef.current = panelVisible;
 
-  const triggerRoomTransition = useCallback((destination: GalleryLocation) => {
-    if (transitioningRef.current) return;
-    transitioningRef.current = true;
-    setFading(true);
-    window.setTimeout(() => {
-      propsRef.current.onNavigateLocation(destination);
+  const triggerRoomTransition = useCallback(
+    (destination: GalleryLocation, focusTargetId?: string | null) => {
+      if (transitioningRef.current) return;
+      const sameRoom = galleryLocationKey(destination) === galleryLocationKey(roomPlanRef.current.location);
+      if (sameRoom) {
+        if (focusTargetId) {
+          glideTargetRef.current = computeApproachSpawn(roomPlanRef.current, focusTargetId);
+        }
+        return;
+      }
+      pendingFocusTargetIdRef.current = focusTargetId ?? null;
+      glideTargetRef.current = null;
+      setAerialMode(false);
+      soundRef.current?.playPortalWhoosh();
+      transitioningRef.current = true;
+      setFading(true);
       window.setTimeout(() => {
-        setFading(false);
-        transitioningRef.current = false;
-      }, 110);
-    }, 130);
+        propsRef.current.onNavigateLocation(destination);
+        window.setTimeout(() => {
+          setFading(false);
+          transitioningRef.current = false;
+        }, 110);
+      }, 130);
+    },
+    []
+  );
+
+  const toggleAerialMode = useCallback(() => {
+    setAerialMode((prev) => {
+      const next = !prev;
+      const p = playerRef.current;
+      if (next) {
+        p.aerialSavedPitch = p.pitch;
+      } else {
+        p.pitch = Math.max(-0.5, Math.min(0.4, p.aerialSavedPitch));
+      }
+      soundRef.current?.playLiftCue(next);
+      return next;
+    });
   }, []);
+
+  const openTeleportOverlay = useCallback(() => {
+    clearPendingFpsResume();
+    setMapOpen(false);
+    if (document.pointerLockElement) document.exitPointerLock?.();
+    setTeleportOpen(true);
+  }, [clearPendingFpsResume]);
+
+  const toggleMapOverlay = useCallback(() => {
+    clearPendingFpsResume();
+    setTeleportOpen(false);
+    if (document.pointerLockElement) document.exitPointerLock?.();
+    setMapOpen((v) => !v);
+  }, [clearPendingFpsResume]);
+
+  const applyWalkTourStop = useCallback(
+    (stop: WalkTourStop) => {
+      const sameRoom = galleryLocationKey(stop.location) === galleryLocationKey(roomPlanRef.current.location);
+      if (sameRoom) {
+        glideTargetRef.current = computeApproachSpawn(roomPlanRef.current, stop.targetId);
+      } else {
+        triggerRoomTransition(stop.location, stop.targetId);
+      }
+    },
+    [triggerRoomTransition]
+  );
+
+  const startAutoTour = useCallback(() => {
+    const stops = buildWalkTourStops({ visibleRepos, metric, heat, maxStops: 5 });
+    if (stops.length === 0) return;
+    setAerialMode(false);
+    setTeleportOpen(false);
+    setMapOpen(false);
+    setTourStops(stops);
+    setTourIndex(0);
+    setTourPlaying(true);
+    applyWalkTourStop(stops[0]);
+  }, [visibleRepos, metric, heat, applyWalkTourStop]);
+
+  const stepAutoTour = useCallback(
+    (delta: number) => {
+      if (tourStops.length === 0) return;
+      const nextIdx = (tourIndex + delta + tourStops.length) % tourStops.length;
+      setTourIndex(nextIdx);
+      applyWalkTourStop(tourStops[nextIdx]);
+    },
+    [tourStops, tourIndex, applyWalkTourStop]
+  );
+
+  // Sync top-bar Tour button click from CodeAtlasView when in Walk Mode
+  const lastTourTriggerRef = useRef(tourTriggerSignal);
+  useEffect(() => {
+    if (tourTriggerSignal === lastTourTriggerRef.current) return;
+    lastTourTriggerRef.current = tourTriggerSignal;
+    if (tourIndex >= 0) {
+      stopAutoTour();
+    } else {
+      startAutoTour();
+    }
+  }, [tourTriggerSignal, tourIndex, stopAutoTour, startAutoTour]);
+
+  // Auto-advance guided tour stops smoothly
+  useEffect(() => {
+    if (!tourPlaying || tourStops.length === 0 || tourIndex < 0) return;
+    const timer = window.setTimeout(() => {
+      if (tourIndex + 1 >= tourStops.length) {
+        setTourPlaying(false);
+      } else {
+        const nextIdx = tourIndex + 1;
+        setTourIndex(nextIdx);
+        applyWalkTourStop(tourStops[nextIdx]);
+      }
+    }, 3800);
+    return () => window.clearTimeout(timer);
+  }, [tourPlaying, tourStops, tourIndex, applyWalkTourStop]);
 
   const activateTarget = useCallback(
     (target: WalkTarget) => {
       if (target.kind === 'door') {
+        stopAutoTour();
         triggerRoomTransition(target.door.destination);
         return;
       }
@@ -717,10 +1003,11 @@ export default function CodeAtlasWalkCanvas({
       if (wasFpsLocked) {
         document.exitPointerLock?.();
       }
+      soundRef.current?.playModalCue(true);
       propsRef.current.onSelectFile?.(repo.fullName, file);
       propsRef.current.onOpenFile(repo, file, { wasFpsLocked });
     },
-    [triggerRoomTransition]
+    [triggerRoomTransition, stopAutoTour]
   );
 
   // Initialize Three.js WebGLRenderer, Scene, Camera & Event Listeners once
@@ -849,12 +1136,14 @@ export default function CodeAtlasWalkCanvas({
         const dy = e.clientY - dragLookRef.current.lastY;
         if (Math.hypot(e.clientX - dragLookRef.current.startX, e.clientY - dragLookRef.current.startY) > 5) {
           dragLookRef.current.moved = true;
+          glideTargetRef.current = null;
+          if (tourPlayingRef.current) stopAutoTour();
         }
         dragLookRef.current.lastX = e.clientX;
         dragLookRef.current.lastY = e.clientY;
         const p = playerRef.current;
         p.yaw -= dx * 0.0042;
-        p.pitch = Math.max(-1.18, Math.min(1.18, p.pitch - dy * 0.0038));
+        p.pitch = Math.max(-1.22, Math.min(1.18, p.pitch - dy * 0.0038));
       }
     };
 
@@ -891,6 +1180,17 @@ export default function CodeAtlasWalkCanvas({
     const onKeyDown = (e: KeyboardEvent) => {
       if (!panelVisibleRef.current || isInputFocused()) return;
       const code = e.code;
+
+      if (overlaysOpenRef.current) {
+        if (code === 'Escape') {
+          e.preventDefault();
+          e.stopPropagation();
+          setTeleportOpen(false);
+          setMapOpen(false);
+        }
+        return;
+      }
+
       if (
         code === 'KeyW' ||
         code === 'KeyA' ||
@@ -901,10 +1201,50 @@ export default function CodeAtlasWalkCanvas({
         code === 'ArrowLeft' ||
         code === 'ArrowRight' ||
         code === 'ShiftLeft' ||
-        code === 'ShiftRight'
+        code === 'ShiftRight' ||
+        code === 'KeyC'
       ) {
         keysRef.current.add(code);
+        if (code !== 'ShiftLeft' && code !== 'ShiftRight' && code !== 'KeyC') {
+          glideTargetRef.current = null;
+          if (tourPlayingRef.current) stopAutoTour();
+        }
         if (code.startsWith('Arrow')) e.preventDefault();
+        return;
+      }
+
+      if (code === 'Space' && !e.repeat) {
+        const p = playerRef.current;
+        if (!aerialModeRef.current && p.jumpY <= 0.01) {
+          e.preventDefault();
+          p.jumpVy = JUMP_IMPULSE;
+          soundRef.current?.playLiftCue(true);
+        }
+        return;
+      }
+
+      if (code === 'Tab' && !e.repeat) {
+        e.preventDefault();
+        glideTargetRef.current = null;
+        toggleAerialMode();
+        return;
+      }
+
+      if (code === 'KeyT' && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault();
+        openTeleportOverlay();
+        return;
+      }
+
+      if (code === 'KeyM' && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault();
+        toggleMapOverlay();
+        return;
+      }
+
+      if (code === 'KeyL' && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault();
+        toggleLightMode();
         return;
       }
 
@@ -936,6 +1276,7 @@ export default function CodeAtlasWalkCanvas({
         );
         if (parentDoor) {
           e.preventDefault();
+          stopAutoTour();
           triggerRoomTransition(parentDoor.destination);
         }
       }
@@ -998,21 +1339,50 @@ export default function CodeAtlasWalkCanvas({
       const p = playerRef.current;
       const plan = roomPlanRef.current;
 
-      // 1. Walk movement with axis-separated wall & exhibit sliding
+      // 1A. Smooth automatic glide (Auto-Walk Tour or in-room Map approach)
+      const glide = glideTargetRef.current;
+      let moving = false;
+      if (glide && !transitioningRef.current) {
+        const k = 1 - Math.exp(-dt * 4.8);
+        p.x += (glide.x - p.x) * k;
+        p.z += (glide.z - p.z) * k;
+        p.yaw += wrapAngleDiff(glide.yaw - p.yaw) * k;
+        p.pitch += (glide.pitch - p.pitch) * k;
+        const dist = Math.hypot(glide.x - p.x, glide.z - p.z);
+        const aDiff = Math.abs(wrapAngleDiff(glide.yaw - p.yaw)) + Math.abs(glide.pitch - p.pitch);
+        if (dist > 0.14) {
+          moving = true;
+          p.bobPhase += dt * 7.5;
+        }
+        if (dist < 0.04 && aDiff < 0.025) {
+          p.x = glide.x;
+          p.z = glide.z;
+          p.yaw = glide.yaw;
+          p.pitch = glide.pitch;
+          glideTargetRef.current = null;
+        }
+      }
+
+      // 1B. Manual Walk / Sprint / Crouch / Jump / Aerial movement
       const keys = keysRef.current;
       let moveF = 0;
       let moveR = 0;
-      if (keys.has('KeyW') || keys.has('ArrowUp')) moveF += 1;
-      if (keys.has('KeyS') || keys.has('ArrowDown')) moveF -= 1;
-      if (keys.has('KeyD') || keys.has('ArrowRight')) moveR += 1;
-      if (keys.has('KeyA') || keys.has('ArrowLeft')) moveR -= 1;
+      if (!overlaysOpenRef.current) {
+        if (keys.has('KeyW') || keys.has('ArrowUp')) moveF += 1;
+        if (keys.has('KeyS') || keys.has('ArrowDown')) moveF -= 1;
+        if (keys.has('KeyD') || keys.has('ArrowRight')) moveR += 1;
+        if (keys.has('KeyA') || keys.has('ArrowLeft')) moveR -= 1;
+      }
 
-      const moving = moveF !== 0 || moveR !== 0;
-      if (moving && !transitioningRef.current) {
+      const manualMoving = moveF !== 0 || moveR !== 0;
+      if (manualMoving && !transitioningRef.current) {
+        moving = true;
         const len = Math.hypot(moveF, moveR);
         moveF /= len;
         moveR /= len;
-        const speed = keys.has('ShiftLeft') || keys.has('ShiftRight') ? SPRINT_SPEED : WALK_SPEED;
+        const crouching = keys.has('KeyC') && !aerialModeRef.current;
+        const sprinting = !crouching && (keys.has('ShiftLeft') || keys.has('ShiftRight'));
+        const speed = crouching ? WALK_SPEED * 0.58 : sprinting ? SPRINT_SPEED : WALK_SPEED;
 
         // Forward vector in XZ plane for YXZ Euler yaw (yaw=0 looks along -Z)
         forwardVec.set(-Math.sin(p.yaw), 0, -Math.cos(p.yaw));
@@ -1023,10 +1393,19 @@ export default function CodeAtlasWalkCanvas({
         const resolved = resolveWalkMovement({ x: p.x, z: p.z }, { x: targetX, z: targetZ }, plan);
         p.x = resolved.x;
         p.z = resolved.z;
-        p.bobPhase += dt * (speed > 5 ? 11.5 : 8.2);
+        p.bobPhase += dt * (sprinting ? 11.5 : crouching ? 5.6 : 8.2);
 
-        // Automatic walk-through doorway trigger after brief spawn grace period
-        if (ts - p.spawnAtMs > 850) {
+        // Stride-synced subtle footsteps when grounded
+        if (!aerialModeRef.current && p.jumpY <= 0.02) {
+          const strideIdx = Math.floor(p.bobPhase / Math.PI);
+          if (strideIdx !== p.lastStrideIdx) {
+            p.lastStrideIdx = strideIdx;
+            soundRef.current?.playFootstep(sprinting);
+          }
+        }
+
+        // Automatic walk-through doorway trigger (disabled in aerial overview)
+        if (!aerialModeRef.current && ts - p.spawnAtMs > 850) {
           for (const door of plan.doors) {
             const dx = p.x - door.x;
             const dz = p.z - door.z;
@@ -1038,12 +1417,35 @@ export default function CodeAtlasWalkCanvas({
         }
       }
 
-      const bobOffset = !reducedMotion && moving ? Math.sin(p.bobPhase) * 0.032 : 0;
-      camera.position.set(p.x, EYE_HEIGHT + bobOffset, p.z);
+      // Vertical physics: jump gravity + smooth crouch + Tab aerial overview
+      if (p.jumpY > 0 || p.jumpVy > 0) {
+        p.jumpY += p.jumpVy * dt;
+        p.jumpVy -= GRAVITY * dt;
+        if (p.jumpY <= 0) {
+          p.jumpY = 0;
+          p.jumpVy = 0;
+        }
+      }
+
+      const targetEyeY = aerialModeRef.current
+        ? Math.max(EYE_HEIGHT + 1.4, plan.roomHeight - 0.58)
+        : keys.has('KeyC')
+          ? CROUCH_HEIGHT
+          : EYE_HEIGHT;
+      p.eyeY += (targetEyeY - p.eyeY) * (1 - Math.exp(-dt * 9.5));
+
+      if (aerialModeRef.current && !dragLookRef.current.active && document.pointerLockElement !== renderer.domElement) {
+        p.pitch += (-1.12 - p.pitch) * (1 - Math.exp(-dt * 7.5));
+      }
+
+      const bobOffset = !reducedMotion && moving && !aerialModeRef.current && p.jumpY <= 0.01
+        ? Math.sin(p.bobPhase) * 0.032
+        : 0;
+      camera.position.set(p.x, p.eyeY + p.jumpY + bobOffset, p.z);
       camera.rotation.y = p.yaw;
       camera.rotation.x = p.pitch;
 
-      // 2. Gentle levitation & rotation for pedestal emblems
+      // 2. Gentle levitation & rotation for pedestal emblems + 30-day Heat thermal pulsing
       const tSec = ts * 0.001;
       for (const item of animatedEmblemsRef.current) {
         if (!reducedMotion) {
@@ -1051,14 +1453,21 @@ export default function CodeAtlasWalkCanvas({
           item.mesh.position.y = item.baseY + Math.sin(tSec * 2.0 + item.phase) * 0.055;
         }
       }
+      if (!reducedMotion) {
+        for (const h of pulsingHeatRef.current) {
+          h.material.emissiveIntensity = h.base + Math.sin(tSec * 3.1 + h.phase) * 0.28;
+        }
+      }
 
       // 3. Interactive raycast highlight (center reticle in Pointer Lock, cursor otherwise)
       const isLocked = document.pointerLockElement === renderer.domElement;
-      const hitEntry = isLocked
-        ? pickTargetAt(0, 0)
-        : pointerNdcRef.current.inside && !dragLookRef.current.active
-          ? pickTargetAt(pointerNdcRef.current.x, pointerNdcRef.current.y)
-          : null;
+      const hitEntry = overlaysOpenRef.current
+        ? null
+        : isLocked
+          ? pickTargetAt(0, 0)
+          : pointerNdcRef.current.inside && !dragLookRef.current.active
+            ? pickTargetAt(pointerNdcRef.current.x, pointerNdcRef.current.y)
+            : null;
 
       const nextAimId = hitEntry?.target.id ?? null;
       if (nextAimId !== aimedIdRef.current) {
@@ -1073,6 +1482,7 @@ export default function CodeAtlasWalkCanvas({
           for (const m of hitEntry.highlightMaterials) {
             m.emissiveIntensity = Math.max(0.95, hitEntry.baseEmissiveIntensity * 2.1);
           }
+          soundRef.current?.playHoverTick();
         }
         setAimedTarget(hitEntry?.target ?? null);
         renderer.domElement.style.cursor = hitEntry
@@ -1112,7 +1522,7 @@ export default function CodeAtlasWalkCanvas({
         document.exitPointerLock?.();
       }
       if (roomGroupRef.current) {
-        disposeObject3D(roomGroupRef.current);
+        disposeThreeSubtree(roomGroupRef.current);
       }
       renderer.dispose();
       if (renderer.domElement.parentNode) {
@@ -1123,33 +1533,66 @@ export default function CodeAtlasWalkCanvas({
       cameraRef.current = null;
       roomGroupRef.current = null;
     };
-  }, [activateTarget, triggerRoomTransition, attemptPointerLock, clearPendingFpsResume]);
+  }, [
+    activateTarget,
+    triggerRoomTransition,
+    attemptPointerLock,
+    clearPendingFpsResume,
+    toggleAerialMode,
+    openTeleportOverlay,
+    toggleMapOverlay,
+    toggleLightMode,
+    stopAutoTour,
+  ]);
 
-  // Rebuild 3D architectural room whenever roomPlan changes (disposing previous room cleanly!)
+  // Rebuild 3D architectural room whenever roomPlan or lightMode changes (disposing previous room cleanly!)
   useEffect(() => {
     const roomGroup = roomGroupRef.current;
-    if (!roomGroup) return;
+    const scene = sceneRef.current;
+    if (!roomGroup || !scene) return;
 
     const controller = new AbortController();
     const extraTextures: THREE.Texture[] = [];
+    const isLight = lightMode === 'light';
+
+    // Update scene backdrop & fog to match Day/Night museum lighting
+    scene.background = new THREE.Color(isLight ? '#e4e0d8' : '#07070d');
+    scene.fog = new THREE.FogExp2(isLight ? '#e4e0d8' : '#07070d', isLight ? 0.008 : 0.018);
 
     // Dispose old room GPU assets completely
-    disposeObject3D(roomGroup);
+    disposeThreeSubtree(roomGroup);
     roomGroup.clear();
     interactiveMapRef.current.clear();
     animatedEmblemsRef.current = [];
+    pulsingHeatRef.current = [];
     aimedIdRef.current = null;
     setAimedTarget(null);
 
-    // Position player cleanly at South spawn facing North into the gallery
-    playerRef.current = {
-      x: roomPlan.spawn.x,
-      z: roomPlan.spawn.z,
-      yaw: roomPlan.spawn.yaw,
-      pitch: -0.04,
-      bobPhase: 0,
-      spawnAtMs: performance.now(),
-    };
+    // Preserve standing pose if rebuilding the SAME room (e.g. toggling Light/Dark or Calor 30d)
+    const nextLocKey = galleryLocationKey(roomPlan.location);
+    const sameRoom = lastLocationKeyRef.current === nextLocKey;
+    lastLocationKeyRef.current = nextLocKey;
+    const pendingFocus = pendingFocusTargetIdRef.current;
+    pendingFocusTargetIdRef.current = null;
+
+    if (!sameRoom || pendingFocus) {
+      const pose = pendingFocus
+        ? computeApproachSpawn(roomPlan, pendingFocus)
+        : { x: roomPlan.spawn.x, z: roomPlan.spawn.z, yaw: roomPlan.spawn.yaw, pitch: -0.04 };
+      playerRef.current = {
+        x: pose.x,
+        z: pose.z,
+        yaw: pose.yaw,
+        pitch: pose.pitch,
+        eyeY: EYE_HEIGHT,
+        jumpY: 0,
+        jumpVy: 0,
+        bobPhase: 0,
+        lastStrideIdx: 0,
+        aerialSavedPitch: pose.pitch,
+        spawnAtMs: performance.now(),
+      };
+    }
 
     const { roomWidth: W, roomDepth: D, roomHeight: H, accentColor } = roomPlan;
     const halfW = W / 2;
@@ -1157,8 +1600,12 @@ export default function CodeAtlasWalkCanvas({
     const accent = new THREE.Color(accentColor);
 
     // ---- Lighting ----
-    const hemi = new THREE.HemisphereLight('#dbeafe', '#13131f', 1.25);
-    const dirLight = new THREE.DirectionalLight('#f8fafc', 0.85);
+    const hemi = isLight
+      ? new THREE.HemisphereLight('#ffffff', '#d6d3cb', 1.65)
+      : new THREE.HemisphereLight('#dbeafe', '#13131f', 1.25);
+    const dirLight = isLight
+      ? new THREE.DirectionalLight('#fffdf8', 1.15)
+      : new THREE.DirectionalLight('#f8fafc', 0.85);
     dirLight.position.set(4, H + 4, 5);
     roomGroup.add(hemi, dirLight);
 
@@ -1166,31 +1613,31 @@ export default function CodeAtlasWalkCanvas({
     const lightCount = Math.max(2, Math.min(4, Math.ceil(D / 8)));
     for (let i = 0; i < lightCount; i += 1) {
       const lz = -halfD + ((i + 0.5) / lightCount) * D;
-      const pt = new THREE.PointLight('#eef2ff', 8.5, 22, 1.5);
+      const pt = new THREE.PointLight(isLight ? '#ffffff' : '#eef2ff', isLight ? 11.5 : 8.5, 24, 1.4);
       pt.position.set(0, H - 0.65, lz);
       roomGroup.add(pt);
     }
 
     // ---- Architectural Shell (Floor, Ceiling, Walls, Pilasters & LED Strips) ----
-    const floorTex = createFloorGridTexture(accentColor);
+    const floorTex = createFloorGridTexture(accentColor, isLight);
     floorTex.repeat.set(Math.max(4, Math.round(W / 1.6)), Math.max(4, Math.round(D / 1.6)));
     const floor = new THREE.Mesh(
       new THREE.PlaneGeometry(W, D),
       new THREE.MeshStandardMaterial({
         map: floorTex,
-        roughness: 0.42,
-        metalness: 0.22,
+        roughness: isLight ? 0.68 : 0.42,
+        metalness: isLight ? 0.06 : 0.22,
       })
     );
     floor.rotation.x = -Math.PI / 2;
     floor.userData.blocksRaycast = true;
     roomGroup.add(floor);
 
-    // Glowing central promenade guide rails on the floor
+    // Central promenade guide rails on the floor
     const railMat = new THREE.MeshStandardMaterial({
       color: accent,
       emissive: accent,
-      emissiveIntensity: 0.72,
+      emissiveIntensity: isLight ? 0.35 : 0.72,
       roughness: 0.3,
     });
     for (const rx of [-1.25, 1.25]) {
@@ -1202,27 +1649,31 @@ export default function CodeAtlasWalkCanvas({
     // Ceiling + luminous skylight coves
     const ceiling = new THREE.Mesh(
       new THREE.PlaneGeometry(W, D),
-      new THREE.MeshStandardMaterial({ color: '#0b0b12', roughness: 0.9, metalness: 0.08 })
+      new THREE.MeshStandardMaterial({
+        color: isLight ? '#f4f2ec' : '#0b0b12',
+        roughness: 0.9,
+        metalness: 0.05,
+      })
     );
     ceiling.rotation.x = Math.PI / 2;
     ceiling.position.y = H;
     roomGroup.add(ceiling);
 
     const skylightMat = new THREE.MeshStandardMaterial({
-      color: '#e2e8f0',
-      emissive: '#c7d2fe',
-      emissiveIntensity: 0.95,
+      color: '#ffffff',
+      emissive: isLight ? '#fffdf8' : '#c7d2fe',
+      emissiveIntensity: isLight ? 1.15 : 0.95,
       roughness: 0.2,
     });
     const skylightStrip = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.06, Math.max(4, D - 3.2)), skylightMat);
     skylightStrip.position.set(0, H - 0.04, 0);
     roomGroup.add(skylightStrip);
 
-    // Four matte obsidian walls
+    // Four matte museum walls
     const wallMat = new THREE.MeshStandardMaterial({
-      color: '#12121c',
-      roughness: 0.82,
-      metalness: 0.14,
+      color: isLight ? '#ece9e1' : '#12121c',
+      roughness: isLight ? 0.9 : 0.82,
+      metalness: isLight ? 0.04 : 0.14,
     });
     const northWall = new THREE.Mesh(new THREE.PlaneGeometry(W, H), wallMat);
     northWall.position.set(0, H / 2, -halfD);
@@ -1245,11 +1696,11 @@ export default function CodeAtlasWalkCanvas({
 
     roomGroup.add(northWall, southWall, westWall, eastWall);
 
-    // Baseboard & upper cornice LED strips tinted in room depth level color
+    // Baseboard & upper cornice architectural strips
     const ledMat = new THREE.MeshStandardMaterial({
       color: accent,
       emissive: accent,
-      emissiveIntensity: 0.85,
+      emissiveIntensity: isLight ? 0.32 : 0.85,
       roughness: 0.25,
     });
     const addPerimeterStrips = (y: number, thickness: number) => {
@@ -1268,9 +1719,9 @@ export default function CodeAtlasWalkCanvas({
 
     // Architectural pilasters along West & East walls
     const pilasterMat = new THREE.MeshStandardMaterial({
-      color: '#181825',
-      roughness: 0.65,
-      metalness: 0.25,
+      color: isLight ? '#d8d4ca' : '#181825',
+      roughness: 0.72,
+      metalness: isLight ? 0.06 : 0.25,
     });
     const pilasterCount = Math.max(2, Math.floor(D / 5.5));
     for (let i = 0; i <= pilasterCount; i += 1) {
@@ -1297,20 +1748,22 @@ export default function CodeAtlasWalkCanvas({
 
     // ---- 1. Doors / Glowing Portals (Subfolders, Repos, Parent Exit & Wings) ----
     const frameDarkMat = new THREE.MeshStandardMaterial({
-      color: '#171723',
+      color: isLight ? '#2c2d38' : '#171723',
       roughness: 0.45,
-      metalness: 0.45,
+      metalness: 0.4,
     });
 
-    for (const door of roomPlan.doors) {
+    for (let dIdx = 0; dIdx < roomPlan.doors.length; dIdx += 1) {
+      const door = roomPlan.doors[dIdx];
       const doorGrp = new THREE.Group();
       doorGrp.position.set(door.x, 0, door.z);
       doorGrp.rotation.y = door.yaw;
       doorGrp.userData.walkTargetId = door.id;
 
       const dimmed = roomPlan.hasActiveFilter && !door.matched;
-      const dColor = new THREE.Color(door.accentColor);
-      const baseEmissive = dimmed ? 0.14 : 0.78;
+      const doorAccentHex = door.heatColor ?? door.accentColor;
+      const dColor = new THREE.Color(doorAccentHex);
+      const baseEmissive = dimmed ? 0.14 : door.heatCount > 0 ? 0.95 : 0.78;
       const rimMat = new THREE.MeshStandardMaterial({
         color: dColor,
         emissive: dColor,
@@ -1319,10 +1772,13 @@ export default function CodeAtlasWalkCanvas({
         metalness: 0.35,
       });
 
+      if (door.heatCount > 0 && !dimmed) {
+        pulsingHeatRef.current.push({ material: rimMat, base: baseEmissive, phase: dIdx * 0.8 });
+      }
+
       const dw = door.width;
       const dh = door.height;
 
-      // Dark outer casing
       const leftPost = new THREE.Mesh(new THREE.BoxGeometry(0.16, dh, 0.24), frameDarkMat);
       leftPost.position.set(-dw / 2, dh / 2, 0.06);
       const rightPost = new THREE.Mesh(new THREE.BoxGeometry(0.16, dh, 0.24), frameDarkMat);
@@ -1330,7 +1786,6 @@ export default function CodeAtlasWalkCanvas({
       const topBeam = new THREE.Mesh(new THREE.BoxGeometry(dw + 0.16, 0.18, 0.26), frameDarkMat);
       topBeam.position.set(0, dh + 0.06, 0.06);
 
-      // Luminous inner arch strips
       const leftNeon = new THREE.Mesh(new THREE.BoxGeometry(0.045, dh - 0.04, 0.06), rimMat);
       leftNeon.position.set(-dw / 2 + 0.09, dh / 2, 0.16);
       const rightNeon = new THREE.Mesh(new THREE.BoxGeometry(0.045, dh - 0.04, 0.06), rimMat);
@@ -1338,8 +1793,7 @@ export default function CodeAtlasWalkCanvas({
       const topNeon = new THREE.Mesh(new THREE.BoxGeometry(dw - 0.14, 0.05, 0.06), rimMat);
       topNeon.position.set(0, dh - 0.02, 0.16);
 
-      // Recessed depth portal panel
-      const portalTex = createPortalInteriorTexture(door.accentColor);
+      const portalTex = createPortalInteriorTexture(doorAccentHex);
       const portalPane = new THREE.Mesh(
         new THREE.PlaneGeometry(dw - 0.2, dh - 0.06),
         new THREE.MeshBasicMaterial({
@@ -1350,19 +1804,17 @@ export default function CodeAtlasWalkCanvas({
       );
       portalPane.position.set(0, dh / 2, 0.08);
 
-      // Overhead luminous door signboard
-      const signTex = createDoorSignTexture(door);
+      const signTex = createDoorSignTexture(door, isLight);
       const signMesh = new THREE.Mesh(
-        new THREE.PlaneGeometry(dw + 0.36, 0.82),
+        new THREE.PlaneGeometry(dw + 0.42, 0.92),
         new THREE.MeshBasicMaterial({
           map: signTex,
           transparent: dimmed,
           opacity: dimmed ? 0.35 : 1,
         })
       );
-      signMesh.position.set(0, dh + 0.58, 0.16);
+      signMesh.position.set(0, dh + 0.62, 0.16);
 
-      // Floor welcome threshold strip
       const threshold = new THREE.Mesh(new THREE.BoxGeometry(dw - 0.18, 0.015, 0.65), rimMat);
       threshold.position.set(0, 0.009, 0.42);
 
@@ -1395,8 +1847,9 @@ export default function CodeAtlasWalkCanvas({
       fGrp.userData.walkTargetId = frame.id;
 
       const dimmed = roomPlan.hasActiveFilter && !frame.matched;
-      const fColor = new THREE.Color(frame.file.languageColor);
-      const baseEmissive = dimmed ? 0.1 : 0.62;
+      const frameAccentHex = frame.heatColor ?? frame.file.languageColor;
+      const fColor = new THREE.Color(frameAccentHex);
+      const baseEmissive = dimmed ? 0.1 : frame.heatCount > 0 ? 0.92 : 0.62;
       const trimMat = new THREE.MeshStandardMaterial({
         color: fColor,
         emissive: fColor,
@@ -1407,17 +1860,14 @@ export default function CodeAtlasWalkCanvas({
       const fw = frame.width;
       const fh = frame.height;
 
-      // Gallery dark beveled frame backing
       const backing = new THREE.Mesh(new THREE.BoxGeometry(fw + 0.18, fh + 0.18, 0.1), frameDarkMat);
       backing.position.set(0, 0, 0.04);
 
-      // Glowing outer accent border
       const topTrim = new THREE.Mesh(new THREE.BoxGeometry(fw + 0.2, 0.035, 0.12), trimMat);
       topTrim.position.set(0, fh / 2 + 0.095, 0.05);
       const botTrim = new THREE.Mesh(new THREE.BoxGeometry(fw + 0.2, 0.035, 0.12), trimMat);
       botTrim.position.set(0, -fh / 2 - 0.095, 0.05);
 
-      // Gallery lamp bar above the painting
       const lamp = new THREE.Mesh(
         new THREE.BoxGeometry(fw * 0.55, 0.04, 0.22),
         new THREE.MeshStandardMaterial({
@@ -1428,7 +1878,6 @@ export default function CodeAtlasWalkCanvas({
       );
       lamp.position.set(0, fh / 2 + 0.24, 0.18);
 
-      // Artwork canvas plane (starts with crisp placeholder, upgrades asynchronously with real image!)
       const placeholderTex = createArtworkPlaceholderTexture(frame.file);
       const artMat = new THREE.MeshBasicMaterial({
         map: placeholderTex,
@@ -1438,12 +1887,11 @@ export default function CodeAtlasWalkCanvas({
       const artMesh = new THREE.Mesh(new THREE.PlaneGeometry(fw, fh), artMat);
       artMesh.position.set(0, 0, 0.105);
 
-      // Museum placard underneath
       const placardTex = createPlacardTexture(
         frame.file.name,
         frame.file.language,
-        frame.metricLabel,
-        frame.file.languageColor
+        frame.heatCount > 0 ? `${frame.metricLabel} · 🔥 ${frame.heatCount}` : frame.metricLabel,
+        frameAccentHex
       );
       const placard = new THREE.Mesh(
         new THREE.PlaneGeometry(1.55, 0.38),
@@ -1465,7 +1913,6 @@ export default function CodeAtlasWalkCanvas({
         baseEmissiveIntensity: baseEmissive,
       });
 
-      // Progressive lazy texture fetch ONLY for frames in this current wing
       const repo = propsRef.current.reposByFullName.get(frame.repoFullName.toLowerCase());
       if (repo) {
         void fetchAtlasFileImage(repo, frame.file, controller.signal)
@@ -1483,7 +1930,6 @@ export default function CodeAtlasWalkCanvas({
                 tex.needsUpdate = true;
                 extraTextures.push(tex);
 
-                // Fit image cleanly inside frame preserving exact aspect ratio (never stretched!)
                 if (img.naturalWidth > 0 && img.naturalHeight > 0) {
                   const imgAspect = img.naturalWidth / img.naturalHeight;
                   const frameAspect = fw / fh;
@@ -1505,13 +1951,13 @@ export default function CodeAtlasWalkCanvas({
             };
             loadUrl(res.url, true);
           })
-          .catch(() => {
-            // Keep clean placeholder silently
-          });
+          .catch(() => {});
       }
     }
 
-    // ---- 3. Floor Exhibits (Height-Scaled Code Monoliths & Illuminated Pedestals) ----
+    // ---- 3. Floor Exhibits (Monoliths with Heat/Giant/Leader cues & Live GLB/HDRI Pedestals) ----
+    let glbPedestalsLoaded = 0;
+
     for (let idx = 0; idx < roomPlan.exhibits.length; idx += 1) {
       const ex = roomPlan.exhibits[idx];
       const exGrp = new THREE.Group();
@@ -1520,8 +1966,9 @@ export default function CodeAtlasWalkCanvas({
       exGrp.userData.walkTargetId = ex.id;
 
       const dimmed = roomPlan.hasActiveFilter && !ex.matched;
-      const eColor = new THREE.Color(ex.file.languageColor);
-      const baseEmissive = dimmed ? 0.1 : 0.58;
+      const exAccentHex = ex.heatColor ?? ex.file.languageColor;
+      const eColor = new THREE.Color(exAccentHex);
+      const baseEmissive = dimmed ? 0.1 : ex.heatCount > 0 ? 0.92 : 0.58;
       const glowMat = new THREE.MeshStandardMaterial({
         color: eColor,
         emissive: eColor,
@@ -1530,12 +1977,31 @@ export default function CodeAtlasWalkCanvas({
         metalness: 0.35,
       });
 
+      // Warm thermal floor aura ring when 30-day Heat is active on this file
+      if (ex.heatCount > 0 && !dimmed) {
+        const heatRingMat = new THREE.MeshStandardMaterial({
+          color: eColor,
+          emissive: eColor,
+          emissiveIntensity: 0.95,
+          transparent: true,
+          opacity: 0.72,
+          side: THREE.DoubleSide,
+        });
+        const heatRing = new THREE.Mesh(
+          new THREE.RingGeometry(Math.max(ex.width, ex.depth) * 0.62, Math.max(ex.width, ex.depth) * 0.82, 32),
+          heatRingMat
+        );
+        heatRing.rotation.x = -Math.PI / 2;
+        heatRing.position.y = 0.014;
+        exGrp.add(heatRing);
+        pulsingHeatRef.current.push({ material: heatRingMat, base: 0.95, phase: idx * 0.65 });
+      }
+
       if (ex.kind === 'monolith') {
         const mw = ex.width;
         const md = ex.depth;
         const mh = ex.height;
 
-        // Stepped obsidian base
         const plinth = new THREE.Mesh(
           new THREE.BoxGeometry(mw + 0.24, 0.24, md + 0.24),
           frameDarkMat
@@ -1545,13 +2011,12 @@ export default function CodeAtlasWalkCanvas({
         const collar = new THREE.Mesh(new THREE.BoxGeometry(mw + 0.12, 0.04, md + 0.12), glowMat);
         collar.position.set(0, 0.26, 0);
 
-        // Tall luminous prism stele (height encodes LOC / bytes!)
         const bodyMat = new THREE.MeshStandardMaterial({
-          color: '#10111c',
+          color: isLight ? '#161824' : '#10111c',
           emissive: eColor,
-          emissiveIntensity: dimmed ? 0.04 : 0.14,
-          roughness: 0.3,
-          metalness: 0.45,
+          emissiveIntensity: dimmed ? 0.03 : isLight ? 0.06 : ex.heatCount > 0 ? 0.22 : 0.12,
+          roughness: isLight ? 0.42 : 0.3,
+          metalness: isLight ? 0.38 : 0.45,
           transparent: dimmed,
           opacity: dimmed ? 0.3 : 0.96,
         });
@@ -1568,10 +2033,43 @@ export default function CodeAtlasWalkCanvas({
         );
         edges.position.copy(body.position);
 
-        // Front holographic terminal screen
-        const screenH = Math.min(1.38, Math.max(0.95, mh - 0.55));
+        // Giant file vertical luminous corner ribs (>= 1,000 lines or >= 1 MiB)
+        if (ex.isGiantFile && !dimmed) {
+          const ribGeo = new THREE.BoxGeometry(0.032, mh - 0.34, 0.032);
+          for (const sx of [-1, 1]) {
+            for (const sz of [-1, 1]) {
+              const rib = new THREE.Mesh(ribGeo, glowMat);
+              rib.position.set(sx * (mw / 2 + 0.016), 0.28 + (mh - 0.28) / 2, sz * (md / 2 + 0.016));
+              exGrp.add(rib);
+            }
+          }
+        }
+
+        // Largest-in-room golden floating crown ring
+        if (ex.isLargestInRoom && !dimmed) {
+          const crownMat = new THREE.MeshStandardMaterial({
+            color: '#fbbf24',
+            emissive: '#f59e0b',
+            emissiveIntensity: 0.9,
+            roughness: 0.2,
+            metalness: 0.8,
+          });
+          const crown = new THREE.Mesh(new THREE.TorusGeometry(Math.max(mw, md) * 0.42, 0.025, 12, 36), crownMat);
+          crown.rotation.x = Math.PI / 2;
+          crown.position.set(0, mh + 0.24, 0);
+          exGrp.add(crown);
+          animatedEmblemsRef.current.push({ mesh: crown, baseY: mh + 0.24, phase: idx * 0.7 });
+        }
+
+        const screenMeta = {
+          isLargestInRoom: ex.isLargestInRoom,
+          isGiantFile: ex.isGiantFile,
+          heatCount: ex.heatCount,
+          heatColor: ex.heatColor,
+        };
+        const screenH = Math.min(1.42, Math.max(0.95, mh - 0.55));
         const screenW = mw - 0.12;
-        const screenTex = createMonolithScreenTexture(ex.file, ex.metricLabel);
+        const screenTex = createMonolithScreenTexture(ex.file, ex.metricLabel, undefined, screenMeta);
         const screenMat = new THREE.MeshBasicMaterial({
           map: screenTex,
           transparent: dimmed,
@@ -1580,7 +2078,6 @@ export default function CodeAtlasWalkCanvas({
         const screen = new THREE.Mesh(new THREE.PlaneGeometry(screenW, screenH), screenMat);
         screen.position.set(0, Math.min(mh - screenH / 2 - 0.14, 1.58), md / 2 + 0.012);
 
-        // Top glowing beacon cap
         const cap = new THREE.Mesh(new THREE.BoxGeometry(mw + 0.04, 0.045, md + 0.04), glowMat);
         cap.position.set(0, mh + 0.02, 0);
 
@@ -1590,27 +2087,24 @@ export default function CodeAtlasWalkCanvas({
         interactiveMapRef.current.set(ex.id, {
           target: { kind: 'exhibit', id: ex.id, exhibit: ex },
           group: exGrp,
-          highlightMaterials: [glowMat, bodyMat],
+          highlightMaterials: [glowMat],
           baseEmissiveIntensity: baseEmissive,
         });
 
-        // Lazily hydrate monolith terminal screen with actual source lines (0 quota CDN / demo!)
         const repo = propsRef.current.reposByFullName.get(ex.repoFullName.toLowerCase());
         if (repo && idx < 12) {
           void fetchAtlasFileCode(repo, ex.file, controller.signal)
             .then((res) => {
               if (controller.signal.aborted || res.status !== 'ready') return;
-              const liveTex = createMonolithScreenTexture(ex.file, ex.metricLabel, res.lines);
+              const liveTex = createMonolithScreenTexture(ex.file, ex.metricLabel, res.lines, screenMeta);
               extraTextures.push(liveTex);
               screenMat.map = liveTex;
               screenMat.needsUpdate = true;
             })
-            .catch(() => {
-              // Keep base monolith telemetry screen
-            });
+            .catch(() => {});
         }
       } else {
-        // Illuminated Museum Pedestal + Vitrine + Floating 3D Emblem
+        // Illuminated Museum Pedestal + Vitrine + Live 3D Model / HDRI Orb / Floating Emblem
         const plinth = new THREE.Mesh(new THREE.BoxGeometry(0.92, 1.04, 0.92), frameDarkMat);
         plinth.position.set(0, 0.52, 0);
 
@@ -1620,9 +2114,9 @@ export default function CodeAtlasWalkCanvas({
         const vitrine = new THREE.Mesh(
           new THREE.BoxGeometry(0.84, 0.96, 0.84),
           new THREE.MeshPhysicalMaterial({
-            color: '#e2e8f0',
+            color: isLight ? '#ffffff' : '#e2e8f0',
             transparent: true,
-            opacity: dimmed ? 0.06 : 0.14,
+            opacity: dimmed ? 0.06 : isLight ? 0.18 : 0.14,
             roughness: 0.08,
             metalness: 0.1,
           })
@@ -1634,15 +2128,17 @@ export default function CodeAtlasWalkCanvas({
           new THREE.LineBasicMaterial({
             color: eColor,
             transparent: true,
-            opacity: dimmed ? 0.18 : 0.7,
+            opacity: dimmed ? 0.18 : 0.72,
           })
         );
         vitrineEdges.position.copy(vitrine.position);
 
-        const emblem = buildEmblemMesh(ex.emblem ?? 'binary', ex.file.languageColor);
-        emblem.position.set(0, 1.56, 0);
+        const emblemHolder = new THREE.Group();
+        emblemHolder.position.set(0, 1.56, 0);
+        const initialEmblem = buildEmblemMesh(ex.emblem ?? 'binary', ex.file.languageColor);
+        emblemHolder.add(initialEmblem);
         animatedEmblemsRef.current.push({
-          mesh: emblem,
+          mesh: emblemHolder,
           baseY: 1.56,
           phase: idx * 0.9,
         });
@@ -1650,8 +2146,8 @@ export default function CodeAtlasWalkCanvas({
         const placardTex = createPlacardTexture(
           ex.file.name,
           ex.file.language,
-          formatBytes(ex.file.size),
-          ex.file.languageColor
+          ex.heatCount > 0 ? `${formatBytes(ex.file.size)} · 🔥 ${ex.heatCount}` : formatBytes(ex.file.size),
+          exAccentHex
         );
         const placard = new THREE.Mesh(
           new THREE.PlaneGeometry(0.84, 0.24),
@@ -1663,7 +2159,7 @@ export default function CodeAtlasWalkCanvas({
         );
         placard.position.set(0, 0.72, 0.468);
 
-        exGrp.add(plinth, collar, vitrine, vitrineEdges, emblem, placard);
+        exGrp.add(plinth, collar, vitrine, vitrineEdges, emblemHolder, placard);
         roomGroup.add(exGrp);
 
         interactiveMapRef.current.set(ex.id, {
@@ -1672,6 +2168,88 @@ export default function CodeAtlasWalkCanvas({
           highlightMaterials: [glowMat],
           baseEmissiveIntensity: baseEmissive,
         });
+
+        const repo = propsRef.current.reposByFullName.get(ex.repoFullName.toLowerCase());
+        // Live real .glb / .gltf 3D model inside the vitrine (capped at 4/wing & <=15 MB)
+        if (repo && isGltfModelPath(ex.file.path) && glbPedestalsLoaded < MAX_PEDESTAL_GLB_PER_WING) {
+          glbPedestalsLoaded += 1;
+          if (repo.isDemo) {
+            disposeThreeSubtree(emblemHolder);
+            emblemHolder.clear();
+            emblemHolder.add(buildDemoSculptureGroup(ex.file.languageColor, 0.68).group);
+          } else if (ex.file.size <= MAX_PEDESTAL_GLB_BYTES) {
+            void fetchAtlasFileMedia(repo, ex.file, controller.signal, {}, MAX_PEDESTAL_GLB_BYTES)
+              .then((res) => {
+                if (controller.signal.aborted || res.status !== 'ready') return;
+                const tryLoad = (targetUrl: string, allowFallback: boolean) => {
+                  const loader = new GLTFLoader();
+                  loader.setCrossOrigin('anonymous');
+                  loader.load(
+                    targetUrl,
+                    (gltf) => {
+                      if (controller.signal.aborted) {
+                        disposeThreeSubtree(gltf.scene);
+                        return;
+                      }
+                      const { group } = normalizeGltfToExtent(gltf.scene, 0.68);
+                      disposeThreeSubtree(emblemHolder);
+                      emblemHolder.clear();
+                      emblemHolder.add(group);
+                    },
+                    undefined,
+                    () => {
+                      if (!controller.signal.aborted && allowFallback && res.fallbackUrl) {
+                        tryLoad(res.fallbackUrl, false);
+                      }
+                    }
+                  );
+                };
+                tryLoad(res.url, true);
+              })
+              .catch(() => {});
+          }
+        } else if (repo && isHdriPath(ex.file.path)) {
+          // Live .hdr equirectangular preview orb inside the vitrine
+          const mountHdrOrb = (tex: THREE.Texture) => {
+            if (controller.signal.aborted) {
+              tex.dispose();
+              return;
+            }
+            extraTextures.push(tex);
+            disposeThreeSubtree(emblemHolder);
+            emblemHolder.clear();
+            const orb = new THREE.Mesh(
+              new THREE.SphereGeometry(0.32, 32, 24),
+              new THREE.MeshBasicMaterial({ map: tex })
+            );
+            emblemHolder.add(orb);
+          };
+
+          if (repo.isDemo) {
+            mountHdrOrb(createDemoHdriEquirectTexture());
+          } else if (ex.file.size <= MAX_PEDESTAL_HDR_BYTES) {
+            void fetchAtlasFileMedia(repo, ex.file, controller.signal, {}, MAX_PEDESTAL_HDR_BYTES)
+              .then((res) => {
+                if (controller.signal.aborted || res.status !== 'ready') return;
+                const tryHdr = (targetUrl: string, allowFallback: boolean) => {
+                  const loader = new HDRLoader();
+                  loader.setCrossOrigin('anonymous');
+                  loader.load(
+                    targetUrl,
+                    (tex) => mountHdrOrb(tex),
+                    undefined,
+                    () => {
+                      if (!controller.signal.aborted && allowFallback && res.fallbackUrl) {
+                        tryHdr(res.fallbackUrl, false);
+                      }
+                    }
+                  );
+                };
+                tryHdr(res.url, true);
+              })
+              .catch(() => {});
+          }
+        }
       }
     }
 
@@ -1679,7 +2257,7 @@ export default function CodeAtlasWalkCanvas({
       controller.abort();
       for (const tex of extraTextures) tex.dispose();
     };
-  }, [roomPlan]);
+  }, [roomPlan, lightMode]);
 
   const requestFpsLock = () => {
     const el = rendererRef.current?.domElement;
@@ -1752,7 +2330,7 @@ export default function CodeAtlasWalkCanvas({
         <button
           type="button"
           onClick={() => attemptPointerLock(false)}
-          className="pointer-events-auto absolute left-1/2 top-14 z-20 inline-flex -translate-x-1/2 items-center gap-1.5 rounded-full border border-indigo-400/50 bg-[#0d0d17]/92 px-3 py-1.5 text-[11px] font-medium text-indigo-100 shadow-xl backdrop-blur-md transition-colors hover:bg-indigo-500/25"
+          className="pointer-events-auto absolute left-1/2 top-14 z-20 inline-flex -translate-x-1/2 items-center gap-1.5 rounded-full border border-indigo-400/50 bg-[#0d0d17]/95 px-3 py-1.5 text-[11px] font-medium text-indigo-100 shadow-xl backdrop-blur-md transition-colors hover:bg-indigo-500/25"
         >
           <Crosshair className="h-3.5 w-3.5 text-indigo-300" />
           Haz clic en la escena para retomar cámara FPS
@@ -1760,11 +2338,14 @@ export default function CodeAtlasWalkCanvas({
       )}
 
       {/* Top-Left: Interactive Breadcrumb Navigation & Wing Switcher */}
-      <div className="pointer-events-auto absolute left-3 top-3 z-20 flex max-w-[calc(100%-290px)] flex-wrap items-center gap-1.5">
+      <div className="pointer-events-auto absolute left-3 top-3 z-20 flex max-w-[calc(100%-520px)] flex-wrap items-center gap-1.5">
         {parentDoor && (
           <button
             type="button"
-            onClick={() => triggerRoomTransition(parentDoor.destination)}
+            onClick={() => {
+              stopAutoTour();
+              triggerRoomTransition(parentDoor.destination);
+            }}
             title="Subir a la sala anterior (tecla B)"
             className="inline-flex items-center gap-1 rounded-lg border border-zinc-700/90 bg-[#0d0d16]/90 px-2 py-1 text-[11px] font-medium text-zinc-200 backdrop-blur-md hover:border-indigo-400/60 hover:text-white"
           >
@@ -1775,7 +2356,7 @@ export default function CodeAtlasWalkCanvas({
 
         <nav
           aria-label="Ruta actual en la galería 3D"
-          className="flex flex-wrap items-center gap-0.5 rounded-lg border border-zinc-800/90 bg-[#0d0d16]/88 px-2.5 py-1 font-mono text-[11px] text-zinc-300 shadow-lg backdrop-blur-md"
+          className="flex flex-wrap items-center gap-0.5 rounded-lg border border-zinc-800/90 bg-[#0d0d16]/90 px-2.5 py-1 font-mono text-[11px] text-zinc-300 shadow-lg backdrop-blur-md"
         >
           <span
             className="mr-1.5 h-2 w-2 shrink-0 rounded-full"
@@ -1788,7 +2369,12 @@ export default function CodeAtlasWalkCanvas({
                 {idx > 0 && <ChevronRight className="h-3 w-3 text-zinc-600" />}
                 <button
                   type="button"
-                  onClick={() => !isCurrent && triggerRoomTransition(crumb.location)}
+                  onClick={() => {
+                    if (!isCurrent) {
+                      stopAutoTour();
+                      triggerRoomTransition(crumb.location);
+                    }
+                  }}
                   disabled={isCurrent}
                   className={`rounded px-1 py-0.5 transition-colors ${
                     isCurrent
@@ -1803,8 +2389,20 @@ export default function CodeAtlasWalkCanvas({
           })}
         </nav>
 
+        {aerialMode && (
+          <button
+            type="button"
+            onClick={toggleAerialMode}
+            title="Volver a la altura de ojos (Tab)"
+            className="inline-flex items-center gap-1 rounded-lg border border-sky-400/50 bg-sky-500/20 px-2 py-1 font-mono text-[10px] font-medium text-sky-100 backdrop-blur-md hover:bg-sky-500/30"
+          >
+            <Eye className="h-3 w-3" />
+            Vista aérea · Tab
+          </button>
+        )}
+
         {roomPlan.totalWings > 1 && roomPlan.location.kind === 'dir' && (
-          <div className="inline-flex items-center gap-1 rounded-lg border border-indigo-500/40 bg-[#0e0e19]/92 px-2 py-1 font-mono text-[10px] text-indigo-200 backdrop-blur-md">
+          <div className="inline-flex items-center gap-1 rounded-lg border border-indigo-500/40 bg-[#0e0e19]/90 px-2 py-1 font-mono text-[10px] text-indigo-200 backdrop-blur-md">
             <Layers className="h-3 w-3" />
             <button
               type="button"
@@ -1837,9 +2435,9 @@ export default function CodeAtlasWalkCanvas({
         )}
       </div>
 
-      {/* Top-Right: Live Overhead Room Minimap + FPS Lock + Inspector + Fullscreen */}
+      {/* Top-Right: Compact Walk Controls + Live Overhead Room Minimap */}
       <div className="pointer-events-auto absolute right-3 top-3 z-20 flex flex-col items-end gap-2">
-        <div className="flex items-center gap-1 rounded-xl border border-zinc-800/90 bg-zinc-950/88 p-1 backdrop-blur-md">
+        <div className="flex flex-wrap items-center justify-end gap-1 rounded-xl border border-zinc-800/90 bg-[#0b0b13]/90 p-1 shadow-xl backdrop-blur-md">
           <button
             type="button"
             onClick={requestFpsLock}
@@ -1858,6 +2456,118 @@ export default function CodeAtlasWalkCanvas({
             <Crosshair className="h-3.5 w-3.5" />
             {pointerLocked ? 'FPS activo' : 'Cámara FPS'}
           </button>
+
+          <button
+            type="button"
+            onClick={openTeleportOverlay}
+            title="Teletransporte rápido a cualquier archivo o sala (tecla T)"
+            aria-label="Teletransporte rápido (T)"
+            className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium text-zinc-300 transition-colors hover:bg-zinc-800 hover:text-white"
+          >
+            <Search className="h-3.5 w-3.5" />
+            <span className="hidden xl:inline">Ir a</span>
+            <kbd className="rounded bg-zinc-800/90 px-1 font-mono text-[9px] text-zinc-400">T</kbd>
+          </button>
+
+          <button
+            type="button"
+            onClick={toggleMapOverlay}
+            aria-pressed={mapOpen}
+            title="Abrir mapa ampliado de la sala y árbol del repo (tecla M)"
+            aria-label="Mapa ampliado (M)"
+            className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium transition-colors ${
+              mapOpen
+                ? 'bg-indigo-500/25 text-indigo-100'
+                : 'text-zinc-300 hover:bg-zinc-800 hover:text-white'
+            }`}
+          >
+            <MapIcon className="h-3.5 w-3.5" />
+            <kbd className="rounded bg-zinc-800/90 px-1 font-mono text-[9px] text-zinc-400">M</kbd>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => (tourIndex >= 0 ? stopAutoTour() : startAutoTour())}
+            aria-pressed={tourIndex >= 0}
+            title="Piloto automático: recorrido guiado por los archivos más grandes o calientes"
+            className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium transition-colors ${
+              tourIndex >= 0
+                ? 'bg-violet-500/25 text-violet-100'
+                : 'text-zinc-300 hover:bg-zinc-800 hover:text-white'
+            }`}
+          >
+            <Sparkles className="h-3.5 w-3.5" />
+            <span className="hidden xl:inline">Tour</span>
+          </button>
+
+          {onToggleHeat && (
+            <button
+              type="button"
+              onClick={onToggleHeat}
+              disabled={heatLoading}
+              aria-pressed={heatActive}
+              title="Activar/desactivar Calor · 30 días en monolitos y puertas"
+              aria-label="Calor 30 días"
+              className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium transition-colors ${
+                heatActive
+                  ? 'bg-orange-500/25 text-orange-100'
+                  : 'text-zinc-300 hover:bg-zinc-800 hover:text-white'
+              }`}
+            >
+              <Flame className="h-3.5 w-3.5" />
+              <span className="hidden 2xl:inline">Calor</span>
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={toggleAerialMode}
+            aria-pressed={aerialMode}
+            title="Vista aérea rápida de la sala (tecla Tab)"
+            aria-label="Vista aérea (Tab)"
+            className={`rounded-lg p-1.5 transition-colors ${
+              aerialMode
+                ? 'bg-sky-500/25 text-sky-100'
+                : 'text-zinc-300 hover:bg-zinc-800 hover:text-white'
+            }`}
+          >
+            <Eye className="h-3.5 w-3.5" />
+          </button>
+
+          <button
+            type="button"
+            onClick={toggleLightMode}
+            aria-pressed={lightMode === 'light'}
+            title={
+              lightMode === 'light'
+                ? 'Cambiar a Noche neón (tecla L)'
+                : 'Cambiar a Galería clara de museo (tecla L)'
+            }
+            aria-label="Cambiar iluminación de galería (L)"
+            className={`rounded-lg p-1.5 transition-colors ${
+              lightMode === 'light'
+                ? 'bg-amber-400/25 text-amber-100'
+                : 'text-zinc-300 hover:bg-zinc-800 hover:text-white'
+            }`}
+          >
+            {lightMode === 'light' ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
+          </button>
+
+          <button
+            type="button"
+            onClick={toggleSound}
+            aria-pressed={!soundMuted}
+            title={soundMuted ? 'Activar sonido ambiental (pasos y portales)' : 'Silenciar sonido ambiental'}
+            aria-label={soundMuted ? 'Activar sonido' : 'Silenciar sonido'}
+            className={`rounded-lg p-1.5 transition-colors ${
+              !soundMuted
+                ? 'bg-emerald-500/25 text-emerald-100'
+                : 'text-zinc-400 hover:bg-zinc-800 hover:text-white'
+            }`}
+          >
+            {soundMuted ? <VolumeX className="h-3.5 w-3.5" /> : <Volume2 className="h-3.5 w-3.5" />}
+          </button>
+
           <button
             type="button"
             onClick={handleToggleInspectorClick}
@@ -1878,8 +2588,9 @@ export default function CodeAtlasWalkCanvas({
             ) : (
               <PanelRightOpen className="h-3.5 w-3.5" />
             )}
-            <span>Inspector</span>
+            <span className="hidden lg:inline">Inspector</span>
           </button>
+
           <button
             type="button"
             onClick={onToggleFullscreen}
@@ -1902,19 +2613,24 @@ export default function CodeAtlasWalkCanvas({
           </button>
         </div>
 
-        {/* Live 2D Overhead Architectural Minimap */}
+        {/* Live 2D Overhead Architectural Minimap (clickable to open Expanded Map M) */}
         <div className="overflow-hidden rounded-xl border border-zinc-800/90 bg-[#0b0b13]/90 p-1.5 shadow-xl backdrop-blur-md">
-          <div className="mb-1 flex items-center justify-between px-1 font-mono text-[9px] text-zinc-400">
+          <button
+            type="button"
+            onClick={toggleMapOverlay}
+            title="Ampliar mapa y árbol del repositorio (tecla M)"
+            className="mb-1 flex w-full items-center justify-between gap-2 rounded px-1 py-0.5 font-mono text-[9px] text-zinc-400 hover:bg-zinc-800/70 hover:text-zinc-100"
+          >
             <span className="inline-flex items-center gap-1">
               <Compass className="h-2.5 w-2.5 text-indigo-400" />
-              PLANO
+              <span>PLANO</span>
+              <kbd className="rounded bg-zinc-800 px-1 text-[8px] text-zinc-300">M</kbd>
             </span>
-            <span>
+            <span className="shrink-0">
               {roomPlan.frames.length + roomPlan.exhibits.length} obj · {roomPlan.doors.length} pta
             </span>
-          </div>
+          </button>
           <svg width="140" height="140" viewBox="0 0 140 140" className="block rounded-lg bg-[#07070d]">
-            {/* Room outline */}
             <rect
               x="16"
               y="16"
@@ -1926,7 +2642,6 @@ export default function CodeAtlasWalkCanvas({
               strokeOpacity="0.45"
               strokeWidth="1.5"
             />
-            {/* Central promenade lane */}
             <line
               x1="70"
               y1="22"
@@ -1937,7 +2652,6 @@ export default function CodeAtlasWalkCanvas({
               strokeDasharray="3 3"
               strokeWidth="1"
             />
-            {/* Wall paintings */}
             {roomPlan.frames.map((f) => {
               const mx = f.wall === 'west' ? 18 : 122;
               const my = 70 + (f.z / Math.max(1, roomPlan.roomDepth)) * 108;
@@ -1949,12 +2663,11 @@ export default function CodeAtlasWalkCanvas({
                   width="3"
                   height="8"
                   rx="1"
-                  fill={f.file.languageColor}
+                  fill={f.heatColor ?? f.file.languageColor}
                   opacity={roomPlan.hasActiveFilter && !f.matched ? 0.2 : 0.95}
                 />
               );
             })}
-            {/* Floor monoliths & pedestals */}
             {roomPlan.exhibits.map((ex) => {
               const mx = 70 + (ex.x / Math.max(1, roomPlan.roomWidth)) * 108;
               const my = 70 + (ex.z / Math.max(1, roomPlan.roomDepth)) * 108;
@@ -1966,12 +2679,11 @@ export default function CodeAtlasWalkCanvas({
                   width="6"
                   height="6"
                   rx={ex.kind === 'pedestal' ? 3 : 1}
-                  fill={ex.file.languageColor}
+                  fill={ex.heatColor ?? ex.file.languageColor}
                   opacity={roomPlan.hasActiveFilter && !ex.matched ? 0.2 : 0.95}
                 />
               );
             })}
-            {/* Doors (clickable teleport right from the minimap!) */}
             {roomPlan.doors.map((d) => {
               const mx = 70 + (d.x / Math.max(1, roomPlan.roomWidth)) * 108;
               const my = d.wall === 'north' ? 16 : 124;
@@ -1983,15 +2695,17 @@ export default function CodeAtlasWalkCanvas({
                   width="12"
                   height="5"
                   rx="1.5"
-                  fill={d.accentColor}
+                  fill={d.heatColor ?? d.accentColor}
                   className="cursor-pointer"
-                  onClick={() => triggerRoomTransition(d.destination)}
+                  onClick={() => {
+                    stopAutoTour();
+                    triggerRoomTransition(d.destination);
+                  }}
                 >
                   <title>{`${d.label} — Clic para ir`}</title>
                 </rect>
               );
             })}
-            {/* Live Player Position + View Cone */}
             <g ref={minimapPlayerRef} transform="translate(70, 108) rotate(0)">
               <path d="M 0 0 L -8 -16 L 8 -16 Z" fill="#818cf8" fillOpacity="0.28" />
               <circle cx="0" cy="0" r="3.5" fill="#ffffff" stroke="#818cf8" strokeWidth="1.5" />
@@ -2001,18 +2715,27 @@ export default function CodeAtlasWalkCanvas({
       </div>
 
       {/* Center-Bottom: Dynamic Aimed Object Inspection Prompt */}
-      {aimedTarget && (
+      {aimedTarget && tourIndex < 0 && (
         <div
-          className={`pointer-events-none absolute left-1/2 z-20 flex -translate-x-1/2 items-center gap-2.5 rounded-xl border border-indigo-400/45 bg-[#0e0e18]/94 px-3.5 py-2 text-xs shadow-2xl backdrop-blur-md ${
-            isFullscreen ? 'bottom-5' : 'bottom-14'
+          className={`pointer-events-none absolute left-1/2 z-20 flex -translate-x-1/2 items-center gap-2.5 rounded-xl border border-indigo-400/45 bg-[#0e0e18]/95 px-3.5 py-2 text-xs shadow-2xl backdrop-blur-md ${
+            isFullscreen ? 'bottom-11' : 'bottom-14'
           }`}
         >
           {aimedTarget.kind === 'door' ? (
             <>
-              <DoorOpen className="h-4 w-4 shrink-0" style={{ color: aimedTarget.door.accentColor }} />
+              <DoorOpen className="h-4 w-4 shrink-0" style={{ color: aimedTarget.door.heatColor ?? aimedTarget.door.accentColor }} />
               <div>
-                <div className="font-mono font-semibold text-white">{aimedTarget.door.label}</div>
-                <div className="text-[10px] text-zinc-400">{aimedTarget.door.subtitle}</div>
+                <div className="font-mono font-semibold text-white">
+                  {aimedTarget.door.label}
+                  {aimedTarget.door.heatCount > 0 && (
+                    <span className="ml-1.5 text-[10px] text-orange-300">
+                      🔥 {aimedTarget.door.heatCount}
+                    </span>
+                  )}
+                </div>
+                <div className="text-[10px] text-zinc-400">
+                  {aimedTarget.door.previewSummary || aimedTarget.door.subtitle}
+                </div>
               </div>
               <span className="ml-1 rounded-md border border-indigo-400/40 bg-indigo-500/20 px-2 py-0.5 font-mono text-[10px] font-semibold text-indigo-100">
                 Clic / E → Entrar
@@ -2033,35 +2756,100 @@ export default function CodeAtlasWalkCanvas({
             </>
           ) : (
             <>
-              <FileCode2 className="h-4 w-4 shrink-0" style={{ color: aimedTarget.exhibit.file.languageColor }} />
+              <FileCode2 className="h-4 w-4 shrink-0" style={{ color: aimedTarget.exhibit.heatColor ?? aimedTarget.exhibit.file.languageColor }} />
               <div>
-                <div className="font-mono font-semibold text-white">{aimedTarget.exhibit.file.name}</div>
+                <div className="font-mono font-semibold text-white">
+                  {aimedTarget.exhibit.file.name}
+                  {aimedTarget.exhibit.isLargestInRoom && (
+                    <span className="ml-1.5 text-[10px] text-amber-300">★ Mayor</span>
+                  )}
+                  {aimedTarget.exhibit.heatCount > 0 && (
+                    <span className="ml-1.5 text-[10px] text-orange-300">
+                      🔥 {aimedTarget.exhibit.heatCount}
+                    </span>
+                  )}
+                </div>
                 <div className="text-[10px] text-zinc-400">
                   {aimedTarget.exhibit.file.language} · {aimedTarget.exhibit.metricLabel} ·{' '}
                   {formatBytes(aimedTarget.exhibit.file.size)}
                 </div>
               </div>
               <span className="ml-1 rounded-md border border-indigo-400/40 bg-indigo-500/20 px-2 py-0.5 font-mono text-[10px] font-semibold text-indigo-100">
-                {isPreviewableImagePath(aimedTarget.exhibit.file.path)
-                  ? 'Clic / E → Ver imagen'
-                  : 'Clic / E → Abrir'}
+                {isGltfModelPath(aimedTarget.exhibit.file.path)
+                  ? 'Clic / E → Inspeccionar 3D'
+                  : isHdriPath(aimedTarget.exhibit.file.path)
+                    ? 'Clic / E → Ver entorno 360°'
+                    : isPlayableAudioPath(aimedTarget.exhibit.file.path)
+                      ? 'Clic / E → Reproducir audio'
+                      : isPlayableVideoPath(aimedTarget.exhibit.file.path)
+                        ? 'Clic / E → Reproducir vídeo'
+                        : isPreviewableImagePath(aimedTarget.exhibit.file.path)
+                          ? 'Clic / E → Ver imagen'
+                          : 'Clic / E → Abrir'}
               </span>
             </>
           )}
         </div>
       )}
 
+      {/* Guided Auto-Walk Tour Control Bar */}
+      {tourIndex >= 0 && tourStops[tourIndex] && (
+        <WalkAutoTourBar
+          stop={tourStops[tourIndex]}
+          index={tourIndex}
+          total={tourStops.length}
+          playing={tourPlaying}
+          isFullscreen={isFullscreen}
+          onStep={stepAutoTour}
+          onTogglePlay={() => setTourPlaying((p) => !p)}
+          onStop={stopAutoTour}
+        />
+      )}
+
       {/* Bottom-Left: Subtle Controls Legend */}
       <div
-        className={`pointer-events-none absolute left-3 z-10 hidden items-center gap-1.5 rounded-lg border border-zinc-800/80 bg-[#0b0b12]/80 px-2.5 py-1 font-mono text-[10px] text-zinc-400 backdrop-blur-sm md:inline-flex ${
+        className={`pointer-events-none absolute left-3 z-10 hidden items-center gap-1.5 rounded-lg border border-zinc-800/80 bg-[#0b0b12]/90 px-2.5 py-1 font-mono text-[10px] text-zinc-300 backdrop-blur-sm md:inline-flex ${
           isFullscreen ? 'bottom-3' : 'bottom-14'
         }`}
       >
         <MousePointerClick className="h-3 w-3 text-indigo-400" />
         <span>
-          WASD / Flechas: caminar · Shift: correr · Arrastrar: mirar · Clic / E: abrir · B: subir · I: inspector
+          WASD: caminar · Espacio/C: saltar/agachar · Tab: aérea · T: buscar · M: mapa · L: luz · E: abrir · I: inspector
         </span>
       </div>
+
+      {/* Quick-Teleport Search Modal (`T`) */}
+      {teleportOpen && (
+        <WalkTeleportModal
+          entries={searchCatalog}
+          onSelect={(entry: WalkSearchEntry) => {
+            setTeleportOpen(false);
+            stopAutoTour();
+            triggerRoomTransition(entry.location, entry.targetId);
+          }}
+          onClose={() => setTeleportOpen(false)}
+        />
+      )}
+
+      {/* Expanded Room Floorplan & Repo Tree Map Modal (`M`) */}
+      {mapOpen && (
+        <WalkExpandedMapModal
+          roomPlan={roomPlan}
+          visibleRepos={visibleRepos}
+          heat={heat}
+          playerPos={{ x: playerRef.current.x, z: playerRef.current.z, yaw: playerRef.current.yaw }}
+          onTeleportLocation={(dest) => {
+            stopAutoTour();
+            triggerRoomTransition(dest);
+          }}
+          onApproachInRoom={(targetId) => {
+            stopAutoTour();
+            setAerialMode(false);
+            glideTargetRef.current = computeApproachSpawn(roomPlan, targetId);
+          }}
+          onClose={() => setMapOpen(false)}
+        />
+      )}
 
       {/* Empty Room Friendly Notice */}
       {roomPlan.doors.filter((d) => d.role === 'child' || d.role === 'repo').length === 0 &&

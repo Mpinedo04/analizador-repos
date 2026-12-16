@@ -10,6 +10,11 @@ import {
   countLines,
   detectLanguage,
   getLanguageBreakdown,
+  getMediaMimeType,
+  isGltfModelPath,
+  isHdriPath,
+  isPlayableAudioPath,
+  isPlayableVideoPath,
   isPreviewableImagePath,
   isRasterImagePath,
   isSvgPath,
@@ -137,12 +142,23 @@ describe('codeAtlas domain engine (userscript exact parity)', () => {
     expect(isTextCandidate('Content/Hero.uasset', 50_000)).toBe(false);
     expect(isTextCandidate('Assets/Main.unity', 50_000)).toBe(true);
 
-    // Previewable image helpers
+    // Previewable image & interactive 3D/HDRI/Audio/Video helpers
     expect(isRasterImagePath('renders/foto.JPG')).toBe(true);
     expect(isRasterImagePath('Alzado.svg')).toBe(false);
     expect(isSvgPath('Alzado.svg')).toBe(true);
     expect(isPreviewableImagePath('Alzado.svg')).toBe(true);
     expect(isPreviewableImagePath('dist/Chair.glb')).toBe(false);
+    expect(isGltfModelPath('dist/Chair.glb')).toBe(true);
+    expect(isGltfModelPath('scene/villa.gltf')).toBe(true);
+    expect(isHdriPath('env/night.hdr')).toBe(true);
+    expect(isPlayableAudioPath('sfx/chime.wav')).toBe(true);
+    expect(isPlayableAudioPath('music/theme.mp3')).toBe(true);
+    expect(isPlayableVideoPath('clips/demo.mp4')).toBe(true);
+    expect(isPlayableVideoPath('clips/capture.webm')).toBe(true);
+    expect(getMediaMimeType('dist/Chair.glb')).toBe('model/gltf-binary');
+    expect(getMediaMimeType('env/night.hdr')).toBe('image/vnd.radiance');
+    expect(getMediaMimeType('sfx/chime.wav')).toBe('audio/wav');
+    expect(getMediaMimeType('clips/demo.mp4')).toBe('video/mp4');
 
     // Mixed render + 3D + code repository: verify 'files' metric (% of total elements) and asset-only folder fallback
     const tree: CachedGitTree = {

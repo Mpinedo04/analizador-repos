@@ -60,6 +60,28 @@ const IMAGE_MIME_BY_EXT: Record<string, string> = {
   svg: 'image/svg+xml',
 };
 
+export const GLTF_MODEL_EXT = new Set(['glb', 'gltf']);
+export const HDRI_EXT = new Set(['hdr']);
+export const PLAYABLE_AUDIO_EXT = new Set(['mp3', 'wav', 'ogg', 'm4a', 'aac', 'opus', 'flac']);
+export const PLAYABLE_VIDEO_EXT = new Set(['mp4', 'webm', 'mov', 'm4v']);
+
+const MEDIA_MIME_BY_EXT: Record<string, string> = {
+  glb: 'model/gltf-binary',
+  gltf: 'model/gltf+json',
+  hdr: 'image/vnd.radiance',
+  mp3: 'audio/mpeg',
+  wav: 'audio/wav',
+  ogg: 'audio/ogg',
+  m4a: 'audio/mp4',
+  aac: 'audio/aac',
+  opus: 'audio/opus',
+  flac: 'audio/flac',
+  mp4: 'video/mp4',
+  webm: 'video/webm',
+  mov: 'video/quicktime',
+  m4v: 'video/mp4',
+};
+
 export function getFileExtension(path: string): string {
   const name = (path.split('/').pop() ?? '').toLowerCase();
   const dot = name.lastIndexOf('.');
@@ -79,8 +101,29 @@ export function isPreviewableImagePath(path: string): boolean {
   return ext === 'svg' || RASTER_IMAGE_EXT.has(ext);
 }
 
+export function isGltfModelPath(path: string): boolean {
+  return GLTF_MODEL_EXT.has(getFileExtension(path));
+}
+
+export function isHdriPath(path: string): boolean {
+  return HDRI_EXT.has(getFileExtension(path));
+}
+
+export function isPlayableAudioPath(path: string): boolean {
+  return PLAYABLE_AUDIO_EXT.has(getFileExtension(path));
+}
+
+export function isPlayableVideoPath(path: string): boolean {
+  return PLAYABLE_VIDEO_EXT.has(getFileExtension(path));
+}
+
 export function getImageMimeType(path: string): string {
   return IMAGE_MIME_BY_EXT[getFileExtension(path)] ?? 'application/octet-stream';
+}
+
+export function getMediaMimeType(path: string): string {
+  const ext = getFileExtension(path);
+  return MEDIA_MIME_BY_EXT[ext] ?? IMAGE_MIME_BY_EXT[ext] ?? 'application/octet-stream';
 }
 
 /** Distinct semantic palette for folder/repo spheres by depth level */

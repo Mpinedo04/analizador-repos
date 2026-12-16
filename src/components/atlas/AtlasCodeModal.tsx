@@ -1,5 +1,6 @@
 import {
   AlertTriangle,
+  Box,
   Check,
   ChevronDown,
   ChevronUp,
@@ -9,25 +10,34 @@ import {
   ExternalLink,
   Eye,
   FileCode2,
+  Film,
   Image as ImageIcon,
   Loader2,
   Maximize2,
+  Music,
   Search,
+  Sun,
   WrapText,
   X,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, lazy, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { AtlasFileEntry, AtlasRepoModel } from '../../types/github';
 import {
+  detectAtlasMediaKind,
   fetchAtlasFileCode,
   fetchAtlasFileImage,
+  fetchAtlasFileMedia,
   getCachedAtlasFileCode,
   getCachedAtlasFileImage,
+  getCachedAtlasFileMedia,
   type AtlasCodeFetchResult,
   type AtlasImageFetchResult,
+  type AtlasMediaFetchResult,
 } from '../../services/atlasCodeFetcher';
+
+const AtlasMediaViewer = lazy(() => import('./AtlasMediaViewer'));
 import { buildRawGitHubUrl } from '../../services/githubApi';
 import {
   formatBytes,
@@ -78,6 +88,8 @@ export function AtlasCodeModal({ repo, file, closeOnKeyE = false, onClose }: Atl
   const isRaster = isRasterImagePath(file.path) && !file.symlink;
   const isSvg = isSvgPath(file.path) && !file.symlink;
   const isImageCapable = isRaster || isSvg;
+  const mediaKind = !file.symlink ? detectAtlasMediaKind(file.path) : null;
+  const isInteractiveMedia = mediaKind !== null;
 
   const [svgTab, setSvgTab] = useState<SvgViewTab>('preview');
   const [imageBackdrop, setImageBackdrop] = useState<ImageBackdrop>('checker');
@@ -87,6 +99,25 @@ export function AtlasCodeModal({ repo, file, closeOnKeyE = false, onClose }: Atl
   const [imgLoading, setImgLoading] = useState(true);
   const [imgDecodeError, setImgDecodeError] = useState(false);
   const [usedFallbackUrl, setUsedFallbackUrl] = useState(false);
+  const [mediaUsedFallback, setMediaUsedFallback] = useState(false);
+  const [mediaPlayError, setMediaPlayError] = useState(false);
+  const [playbackRate, setPlaybackRate] = useState(1);
+  const [audioPlaying, setAudioPlaying] = useState(false);
+  const audioElRef = useRef<HTMLAudioElement | null>(null);
+
+  const [mediaState, setMediaState] = useState<
+    { loading: true; result: null } | { loading: false; result: AtlasMediaFetchResult }
+  >(() => {
+    if (!mediaKind) {
+      return {
+        loading: false,
+        result: { status: 'unsupported', message: 'Sin vista previa multimedia.' },
+      };
+    }
+    const cached = getCachedAtlasFileMedia(repo, file);
+    if (cached) return { loading: false, result: cached };
+    return { loading: true, result: null };
+  });
 
   const [imageState, setImageState] = useState<
     { loading: true; result: null } | { loading: false; result: AtlasImageFetchResult }
@@ -105,10 +136,10 @@ export function AtlasCodeModal({ repo, file, closeOnKeyE = false, onClose }: Atl
   const [codeState, setCodeState] = useState<
     { loading: true; result: null } | { loading: false; result: AtlasCodeFetchResult }
   >(() => {
-    if (isRaster) {
+    if (isRaster || isInteractiveMedia) {
       return {
         loading: false,
-        result: { status: 'binary', message: 'Imagen rasterizada.' },
+        result: { status: 'binary', message: 'Archivo multimedia / 3D.' },
       };
     }
     const cached = getCachedAtlasFileCode(repo, file);
@@ -201,16 +232,57 @@ export function AtlasCodeModal({ repo, file, closeOnKeyE = false, onClose }: Atl
     return () => controller.abort();
   }, [repo, file, isImageCapable]);
 
+  // Load interactive 3D (.glb/.gltf), HDRI (.hdr), Audio & Video media URLs
+  useEffect(() => {
+    setMediaUsedFallback(false);
+    setMediaPlayError(false);
+    setPlaybackRate(1);
+    setAudioPlaying(false);
+
+    if (!mediaKind) {
+      setMediaState({
+        loading: false,
+        result: { status: 'unsupported', message: 'Sin vista previa multimedia.' },
+      });
+      return;
+    }
+
+    const cached = getCachedAtlasFileMedia(repo, file);
+    if (cached) {
+      setMediaState({ loading: false, result: cached });
+      return;
+    }
+
+    const controller = new AbortController();
+    setMediaState({ loading: true, result: null });
+
+    fetchAtlasFileMedia(repo, file, controller.signal)
+      .then((res) => {
+        if (!controller.signal.aborted) {
+          setMediaState({ loading: false, result: res });
+        }
+      })
+      .catch((err) => {
+        if (controller.signal.aborted || (err as Error)?.name === 'AbortError') return;
+        setMediaState({
+          loading: false,
+          result: { status: 'error', message: 'No se pudo cargar el recurso multimedia.' },
+        });
+      });
+
+    return () => controller.abort();
+  }, [repo, file, mediaKind]);
+
   // Load source code for text files & SVGs
   useEffect(() => {
     setShowAllLines(false);
     setSearch('');
     setMatchCursor(0);
 
-    if (isRaster) {
+    if (isRaster || isInteractiveMedia) {
       setCodeState({
         loading: false,
-        result: { status: 'binary', message: 'Imagen rasterizada.' },
+        result: { status: 'binary', message: isInteractiveMedia ? 'Recurso 3D / multimedia.' : 'Imagen rasterizada.' },
       });
       return;
     }
@@ -242,7 +314,7 @@ export function AtlasCodeModal({ repo, file, closeOnKeyE = false, onClose }: Atl
       });
 
     return () => controller.abort();
-  }, [repo, file, isRaster]);
+  }, [repo, file, isRaster, isInteractiveMedia]);
 
   const showingImageView = isRaster || (isSvg && svgTab === 'preview');
 
@@ -316,17 +388,28 @@ export function AtlasCodeModal({ repo, file, closeOnKeyE = false, onClose }: Atl
         : imageState.result.url
       : null;
 
-  const activeSource = showingImageView
-    ? imageState.result?.status === 'ready'
-      ? imageState.result.source
-      : null
-    : codeState.result?.status === 'ready'
-      ? codeState.result.source
+  const activeMediaSrc =
+    mediaState.result?.status === 'ready'
+      ? mediaUsedFallback && mediaState.result.fallbackUrl
+        ? mediaState.result.fallbackUrl
+        : mediaState.result.url
       : null;
+
+  const activeSource = isInteractiveMedia
+    ? mediaState.result?.status === 'ready'
+      ? mediaState.result.source
+      : null
+    : showingImageView
+      ? imageState.result?.status === 'ready'
+        ? imageState.result.source
+        : null
+      : codeState.result?.status === 'ready'
+        ? codeState.result.source
+        : null;
 
   const sourceBadge =
     activeSource === 'demo'
-      ? isImageCapable
+      ? isImageCapable || isInteractiveMedia
         ? 'Vista demo offline'
         : 'Código demo offline'
       : activeSource === 'raw_cdn'
@@ -370,6 +453,14 @@ export function AtlasCodeModal({ repo, file, closeOnKeyE = false, onClose }: Atl
           >
             {isImageCapable ? (
               <ImageIcon className="h-4 w-4" style={{ color: file.languageColor }} />
+            ) : mediaKind === 'gltf' ? (
+              <Box className="h-4 w-4" style={{ color: file.languageColor }} />
+            ) : mediaKind === 'hdr' ? (
+              <Sun className="h-4 w-4" style={{ color: file.languageColor }} />
+            ) : mediaKind === 'audio' ? (
+              <Music className="h-4 w-4" style={{ color: file.languageColor }} />
+            ) : mediaKind === 'video' ? (
+              <Film className="h-4 w-4" style={{ color: file.languageColor }} />
             ) : (
               <FileCode2 className="h-4 w-4" style={{ color: file.languageColor }} />
             )}
@@ -403,7 +494,7 @@ export function AtlasCodeModal({ repo, file, closeOnKeyE = false, onClose }: Atl
               <span className="truncate text-zinc-300">
                 {repo.fullName}/{file.path}
               </span>
-              {!isRaster && (
+              {!isRaster && !isInteractiveMedia && (
                 <>
                   <span>·</span>
                   <span>{formatFileLinesLabel(file, 'lines')}</span>
@@ -432,9 +523,9 @@ export function AtlasCodeModal({ repo, file, closeOnKeyE = false, onClose }: Atl
               {copied ? 'Copiado' : 'Copiar'}
             </button>
           )}
-          {rawDirectUrl && isImageCapable && (
+          {rawDirectUrl && (isImageCapable || isInteractiveMedia) && (
             <a
-              href={activeImgSrc || rawDirectUrl}
+              href={activeImgSrc || activeMediaSrc || rawDirectUrl}
               target="_blank"
               rel="noreferrer"
               download={file.name}
@@ -473,7 +564,7 @@ export function AtlasCodeModal({ repo, file, closeOnKeyE = false, onClose }: Atl
       </div>
 
       {/* Mode & Controls Toolbar */}
-      {isImageCapable ? (
+      {isInteractiveMedia ? null : isImageCapable ? (
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-800/80 bg-[#0f0f17] px-4 py-2 text-xs">
           <div className="flex flex-wrap items-center gap-2">
             {isSvg && (
@@ -693,7 +784,187 @@ export function AtlasCodeModal({ repo, file, closeOnKeyE = false, onClose }: Atl
       )}
 
       {/* Body */}
-      {showingImageView ? (
+      {isInteractiveMedia ? (
+        mediaState.loading ? (
+          <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 bg-[#09090f] p-8 text-zinc-300">
+            <Loader2 className="h-6 w-6 animate-spin text-indigo-400" />
+            <div className="text-xs">Preparando vista interactiva de {file.name}…</div>
+          </div>
+        ) : mediaState.result.status !== 'ready' || !activeMediaSrc ? (
+          <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 bg-[#09090f] p-8 text-center">
+            <AlertTriangle className="h-7 w-7 text-amber-400" />
+            <p className="max-w-md text-xs text-zinc-300">
+              {mediaState.result.status !== 'ready'
+                ? mediaState.result.message
+                : 'No se pudo cargar este recurso multimedia.'}
+            </p>
+            <div className="flex flex-wrap items-center justify-center gap-2">
+              {rawDirectUrl && (
+                <a
+                  href={rawDirectUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  download={file.name}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-xs font-medium text-zinc-200 hover:border-zinc-500 hover:text-white"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  Descargar archivo
+                </a>
+              )}
+              {!repo.isDemo && (
+                <a
+                  href={githubUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-500/40 bg-indigo-500/15 px-3 py-1.5 text-xs font-medium text-indigo-200 hover:bg-indigo-500/25"
+                >
+                  <ExternalLink className="h-3.5 w-3.5" />
+                  Abrir en GitHub
+                </a>
+              )}
+            </div>
+          </div>
+        ) : mediaState.result.kind === 'gltf' || mediaState.result.kind === 'hdr' ? (
+          <Suspense
+            fallback={
+              <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 bg-[#090a12] p-8 text-zinc-300">
+                <Loader2 className="h-6 w-6 animate-spin text-indigo-400" />
+                <div className="text-xs">Inicializando visor WebGL 3D…</div>
+              </div>
+            }
+          >
+            <AtlasMediaViewer
+              kind={mediaState.result.kind}
+              url={mediaState.result.url}
+              fallbackUrl={mediaState.result.fallbackUrl}
+              isDemo={mediaState.result.isDemo}
+              fileName={file.name}
+              accentColor={file.languageColor}
+            />
+          </Suspense>
+        ) : mediaState.result.kind === 'audio' ? (
+          <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-5 bg-[#09090f] p-6">
+            <div className="w-full max-w-xl rounded-2xl border border-violet-500/30 bg-[#10101b] p-6 shadow-2xl">
+              <div className="mb-5 flex items-center justify-between gap-3">
+                <div className="flex items-center gap-3">
+                  <div className="flex h-12 w-12 items-center justify-center rounded-xl border border-violet-400/40 bg-violet-500/15 text-violet-300">
+                    <Music className="h-6 w-6" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="truncate font-mono text-sm font-semibold text-white">{file.name}</div>
+                    <div className="font-mono text-[11px] text-zinc-400">
+                      {file.language} · {formatBytes(file.size)}
+                      {mediaState.result.isDemo ? ' · Sintetizado demo offline' : ''}
+                    </div>
+                  </div>
+                </div>
+                <div className="inline-flex items-center gap-1 rounded-lg border border-zinc-800 bg-zinc-950 p-0.5 font-mono text-[10px]">
+                  {[0.75, 1, 1.25, 1.5].map((rate) => (
+                    <button
+                      key={rate}
+                      type="button"
+                      onClick={() => {
+                        setPlaybackRate(rate);
+                        if (audioElRef.current) audioElRef.current.playbackRate = rate;
+                      }}
+                      className={`rounded px-1.5 py-0.5 transition-colors ${
+                        playbackRate === rate
+                          ? 'bg-violet-500/30 text-violet-100'
+                          : 'text-zinc-400 hover:text-white'
+                      }`}
+                    >
+                      {rate}×
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Animated studio equalizer bars */}
+              <div
+                aria-hidden="true"
+                className="mb-5 flex h-20 items-end justify-center gap-1.5 rounded-xl border border-zinc-800/80 bg-[#090912] px-4 py-3"
+              >
+                {Array.from({ length: 24 }, (_, idx) => {
+                  const baseH = 22 + ((idx * 19 + 7) % 58);
+                  return (
+                    <span
+                      key={idx}
+                      style={{
+                        height: `${audioPlaying ? baseH : Math.max(14, Math.round(baseH * 0.28))}%`,
+                        transitionDelay: `${(idx % 6) * 35}ms`,
+                      }}
+                      className={`w-1.5 rounded-full transition-all duration-300 ${
+                        audioPlaying
+                          ? 'animate-pulse bg-gradient-to-t from-violet-500 via-indigo-400 to-cyan-300'
+                          : 'bg-zinc-700/70'
+                      }`}
+                    />
+                  );
+                })}
+              </div>
+
+              {mediaPlayError ? (
+                <div className="flex items-center gap-2 rounded-lg border border-amber-500/35 bg-amber-500/10 p-3 text-xs text-amber-200">
+                  <AlertTriangle className="h-4 w-4 shrink-0" />
+                  <span>No se pudo reproducir este archivo de audio (puede ser Git LFS privado o un códec no soportado).</span>
+                </div>
+              ) : (
+                <audio
+                  ref={audioElRef}
+                  src={activeMediaSrc}
+                  controls
+                  preload="metadata"
+                  onPlay={() => setAudioPlaying(true)}
+                  onPause={() => setAudioPlaying(false)}
+                  onEnded={() => setAudioPlaying(false)}
+                  onError={() => {
+                    if (
+                      mediaState.result?.status === 'ready' &&
+                      mediaState.result.fallbackUrl &&
+                      !mediaUsedFallback
+                    ) {
+                      setMediaUsedFallback(true);
+                      return;
+                    }
+                    setMediaPlayError(true);
+                  }}
+                  className="w-full"
+                />
+              )}
+            </div>
+          </div>
+        ) : (
+          <div className="flex min-h-0 flex-1 flex-col items-center justify-center bg-[#07070c] p-6">
+            {mediaPlayError ? (
+              <div className="flex max-w-md flex-col items-center gap-3 rounded-2xl border border-zinc-800 bg-[#101019] p-6 text-center">
+                <AlertTriangle className="h-7 w-7 text-amber-400" />
+                <p className="text-xs text-zinc-300">
+                  No se pudo reproducir este vídeo en el navegador (puede requerir Git LFS privado o un códec no compatible).
+                </p>
+              </div>
+            ) : (
+              <video
+                src={activeMediaSrc}
+                controls
+                playsInline
+                preload="metadata"
+                onError={() => {
+                  if (
+                    mediaState.result?.status === 'ready' &&
+                    mediaState.result.fallbackUrl &&
+                    !mediaUsedFallback
+                  ) {
+                    setMediaUsedFallback(true);
+                    return;
+                  }
+                  setMediaPlayError(true);
+                }}
+                className="max-h-full max-w-full rounded-xl border border-zinc-800/90 bg-black shadow-2xl"
+              />
+            )}
+          </div>
+        )
+      ) : showingImageView ? (
         <div
           style={backdropStyle}
           onWheel={(e) => {
