@@ -1036,6 +1036,7 @@ export default function App() {
       onLoadDemoRadiography: () => handleLoadDemoSingle('storytold/craft-anything'),
       onLoadDemoAtlas: handleOpenDemoAtlasFromPalette,
       onToggleAtlasDimension: bridge?.toggleDimension,
+      onOpenAtlasWalk: bridge?.openWalkMode,
       onToggleAtlasLayout: bridge?.toggleLayoutMode,
       onToggleAtlasGravity: bridge?.toggleGravity,
       onOpenAtlasLens: bridge?.openLens,

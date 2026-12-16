@@ -1,4 +1,4 @@
-import type { AppMode } from '../types/github';
+import type { AppMode, AtlasViewDimension } from '../types/github';
 import type { AtlasSearchableItem } from '../components/atlas/CodeAtlasView';
 
 export type CommandCategory = 'Modos' | 'Acciones' | 'Repositorios' | 'Archivos del Atlas';
@@ -18,7 +18,7 @@ export interface BuildCommandPaletteParams {
   recentRepos: string[];
   openRepos: string[];
   atlasHasRepos: boolean;
-  atlasDimension?: '2d' | '3d';
+  atlasDimension?: AtlasViewDimension;
   atlasLayoutMode?: 'graph' | 'grid';
   atlasGravityEnabled?: boolean;
   atlasItems?: AtlasSearchableItem[];
@@ -31,6 +31,7 @@ export interface BuildCommandPaletteParams {
   onLoadDemoRadiography: () => void;
   onLoadDemoAtlas: () => void;
   onToggleAtlasDimension?: () => void;
+  onOpenAtlasWalk?: () => void;
   onToggleAtlasLayout?: () => void;
   onToggleAtlasGravity?: () => void;
   onOpenAtlasLens?: (lens: 'size' | 'heat' | 'history') => void;
@@ -105,6 +106,20 @@ export function buildCommandItems(params: BuildCommandPaletteParams): PaletteCom
       run: () => {
         params.onNavigate('atlas');
         params.onToggleAtlasDimension?.();
+      },
+    });
+  }
+
+  if (params.atlasHasRepos && params.onOpenAtlasWalk && params.atlasDimension !== 'walk') {
+    items.push({
+      id: 'action-atlas-walk',
+      category: 'Acciones',
+      label: 'Recorrer repositorio en 3D (primera persona)',
+      subtitle: 'Camina por habitaciones, cuadros de imágenes y monolitos de código',
+      keywords: 'recorrer pasear caminar galeria habitaciones 3d primera persona fps atlas',
+      run: () => {
+        params.onNavigate('atlas');
+        params.onOpenAtlasWalk?.();
       },
     });
   }

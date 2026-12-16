@@ -595,7 +595,7 @@ export interface BotBacklogSanitationReport {
 // Mode 5: Tamaño repos (Interactive 2D/3D Code Structure Explorer)
 // ============================================================================
 
-export type AtlasViewDimension = '2d' | '3d';
+export type AtlasViewDimension = '2d' | '3d' | 'walk';
 export type AtlasSizeMetric = 'lines' | 'nonBlank' | 'bytes' | 'files';
 
 export interface GitTreeApiEntry {

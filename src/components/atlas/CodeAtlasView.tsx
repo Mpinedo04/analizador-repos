@@ -13,6 +13,7 @@ import {
   Compass,
   Focus,
   FoldVertical,
+  Footprints,
   ImageDown,
   Import,
   KeyRound,
@@ -61,6 +62,10 @@ import type {
   ProfileRepoItem,
   Watchlist,
 } from '../../types/github';
+import {
+  resolveInitialGalleryLocation,
+  type GalleryLocation,
+} from '../../utils/atlasGalleryLayout';
 import type { AtlasLayoutMode } from '../../utils/atlasGridLayout';
 import {
   DEPTH_LEVEL_PALETTE,
@@ -86,6 +91,7 @@ import { CodeAtlas2DCanvas } from './CodeAtlas2DCanvas';
 // Lazy-load Three.js WebGL canvases into an async chunk so initial page load stays fast
 const CodeAtlas2DWebGLCanvas = lazy(() => import('./CodeAtlas2DWebGLCanvas'));
 const CodeAtlas3DCanvas = lazy(() => import('./CodeAtlas3DCanvas'));
+const CodeAtlasWalkCanvas = lazy(() => import('./CodeAtlasWalkCanvas'));
 
 export interface AtlasSearchableItem {
   nodeKey: string;
@@ -103,6 +109,7 @@ export interface AtlasCommandBridge {
   gravityEnabled: boolean;
   lens: 'size' | 'heat' | 'history';
   toggleDimension: () => void;
+  openWalkMode: () => void;
   toggleLayoutMode: () => void;
   toggleGravity: () => void;
   openLens: (lens: 'size' | 'heat' | 'history') => void;
@@ -149,6 +156,7 @@ export function CodeAtlasView({
 
   // Visualization options
   const [dimension, setDimension] = useState<AtlasViewDimension>('2d');
+  const [walkLocation, setWalkLocation] = useState<GalleryLocation>({ kind: 'lobby' });
   const [layoutMode, setLayoutMode] = useState<AtlasLayoutMode>('graph');
   const [gravityEnabled, setGravityEnabled] = useState(true);
   const [codeViewerTarget, setCodeViewerTarget] = useState<{
@@ -519,6 +527,7 @@ export function CodeAtlasView({
     setLanguageFilter(null);
     setDepthFilter(null);
     setClustersOnlyFilter(false);
+    setWalkLocation({ kind: 'lobby' });
     setSearchQuery('');
     setSelectedKey(makeNodeKey(demoRepos[0].fullName, 'dir', ''));
     setFitSignal((n) => n + 1);
@@ -668,9 +677,58 @@ export function CodeAtlasView({
       }
       setSelectedKey(nodeKey);
       setFocusRequest((prev) => ({ key: nodeKey, seq: (prev?.seq ?? 0) + 1 }));
+      const targetDir =
+        kind === 'dir'
+          ? path
+          : path.includes('/')
+            ? path.slice(0, path.lastIndexOf('/'))
+            : '';
+      setWalkLocation({ kind: 'dir', repoFullName, dirPath: targetDir, wing: 0 });
     },
     [reposByFullName]
   );
+
+  const handleNavigateWalkLocation = useCallback(
+    (next: GalleryLocation) => {
+      setWalkLocation(next);
+      if (next.kind === 'dir') {
+        const key = makeNodeKey(next.repoFullName, 'dir', next.dirPath);
+        setSelectedKey(key);
+        const model = reposByFullName.get(next.repoFullName.toLowerCase());
+        if (model && !model.isDemo && model.snapshotAt == null && model.dirs.get(next.dirPath)?.pending) {
+          loaderRef.current?.enqueue(model, next.dirPath, true);
+        }
+      }
+    },
+    [reposByFullName]
+  );
+
+  const handleEnterWalkMode = useCallback(() => {
+    setFocusRequest(null);
+    setTourPlaying(false);
+    setTourIndex(-1);
+    setTourStops([]);
+    setDimension('walk');
+    setWalkLocation((prev) => {
+      if (
+        prev.kind === 'dir' &&
+        visibleRepos.some((r) => r.fullName.toLowerCase() === prev.repoFullName.toLowerCase())
+      ) {
+        return prev;
+      }
+      const selNode = selectedKey ? graph.nodeByKey.get(selectedKey) : null;
+      if (selNode && selNode.path) {
+        const folderPath =
+          selNode.kind === 'file'
+            ? selNode.path.includes('/')
+              ? selNode.path.slice(0, selNode.path.lastIndexOf('/'))
+              : ''
+            : selNode.path;
+        return resolveInitialGalleryLocation(visibleRepos, selNode.repoFullName, folderPath);
+      }
+      return resolveInitialGalleryLocation(visibleRepos);
+    });
+  }, [visibleRepos, selectedKey, graph.nodeByKey]);
 
   // Expand one additional level across all currently visible repos
   const handleExpandOneLevel = () => {
@@ -750,6 +808,7 @@ export function CodeAtlasView({
     setLanguageFilter(null);
     setDepthFilter(null);
     setClustersOnlyFilter(false);
+    setWalkLocation({ kind: 'lobby' });
     setSearchQuery('');
     setApiError(null);
   };
@@ -998,7 +1057,10 @@ export function CodeAtlasView({
       lens: history.lens,
       toggleDimension: () => {
         setFocusRequest(null);
-        setDimension((d) => (d === '2d' ? '3d' : '2d'));
+        setDimension((d) => (d === '3d' ? '2d' : '3d'));
+      },
+      openWalkMode: () => {
+        if (repos.length > 0) handleEnterWalkMode();
       },
       toggleLayoutMode: handleToggleLayoutMode,
       toggleGravity: () => setGravityEnabled((g) => !g),
@@ -1059,6 +1121,7 @@ export function CodeAtlasView({
     gravityEnabled,
     history,
     handleToggleLayoutMode,
+    handleEnterWalkMode,
     handleStartTour,
     handleLoadDemoFamily,
     handleSelectAndFocus,
@@ -1704,6 +1767,21 @@ export function CodeAtlasView({
                 <Box className="h-3 w-3" />
                 3D
               </button>
+              <button
+                type="button"
+                data-slide-key="walk"
+                onClick={handleEnterWalkMode}
+                aria-pressed={dimension === 'walk'}
+                title="Recorrer el repositorio en primera persona por habitaciones, cuadros de imágenes y monolitos de código"
+                className={`relative z-10 inline-flex items-center gap-1 rounded-md px-2.5 py-1 font-semibold transition-colors ${
+                  dimension === 'walk'
+                    ? 'text-white'
+                    : 'text-zinc-400 hover:text-zinc-200'
+                }`}
+              >
+                <Footprints className="h-3 w-3" />
+                Recorrer
+              </button>
             </div>
 
             {/* Exact Metric Selector (Lines | Non-Blank | Real Bytes) with sliding pill */}
@@ -1746,169 +1824,173 @@ export function CodeAtlasView({
               ))}
             </div>
 
-            <button
-              type="button"
-              onClick={handleToggleLayoutMode}
-              aria-pressed={layoutMode === 'grid'}
-              title={
-                layoutMode === 'grid'
-                  ? 'Volver al mapa flotante interactivo (constelación)'
-                  : 'Ordenar carpetas (bolas) y archivos (cuadrados) en cuadrícula de mayor a menor'
-              }
-              className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-medium transition-colors ${
-                layoutMode === 'grid'
-                  ? 'border-sky-400/55 bg-sky-500/20 text-sky-100'
-                  : 'border-zinc-800 bg-zinc-950/70 text-zinc-300 hover:border-sky-400/40 hover:text-sky-200'
-              }`}
-            >
-              <LayoutGrid className="h-3.5 w-3.5" />
-              Ordenar por tamaño
-            </button>
+            {dimension !== 'walk' && (
+              <>
+                <button
+                  type="button"
+                  onClick={handleToggleLayoutMode}
+                  aria-pressed={layoutMode === 'grid'}
+                  title={
+                    layoutMode === 'grid'
+                      ? 'Volver al mapa flotante interactivo (constelación)'
+                      : 'Ordenar carpetas (bolas) y archivos (cuadrados) en cuadrícula de mayor a menor'
+                  }
+                  className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-medium transition-colors ${
+                    layoutMode === 'grid'
+                      ? 'border-sky-400/55 bg-sky-500/20 text-sky-100'
+                      : 'border-zinc-800 bg-zinc-950/70 text-zinc-300 hover:border-sky-400/40 hover:text-sky-200'
+                  }`}
+                >
+                  <LayoutGrid className="h-3.5 w-3.5" />
+                  Ordenar por tamaño
+                </button>
 
-            <button
-              type="button"
-              onClick={handleExpandOneLevel}
-              title="Desplegar un nivel de subcarpetas en todos los repos visibles"
-              className="inline-flex items-center gap-1 rounded-lg border border-zinc-800 bg-zinc-950/70 px-2 py-1 text-[11px] font-medium text-zinc-300 hover:border-indigo-500/40 hover:text-indigo-200"
-            >
-              <UnfoldVertical className="h-3.5 w-3.5" />
-              Desplegar
-            </button>
+                <button
+                  type="button"
+                  onClick={handleExpandOneLevel}
+                  title="Desplegar un nivel de subcarpetas en todos los repos visibles"
+                  className="inline-flex items-center gap-1 rounded-lg border border-zinc-800 bg-zinc-950/70 px-2 py-1 text-[11px] font-medium text-zinc-300 hover:border-indigo-500/40 hover:text-indigo-200"
+                >
+                  <UnfoldVertical className="h-3.5 w-3.5" />
+                  Desplegar
+                </button>
 
-            {expandedKeys.size > 0 && (
-              <button
-                type="button"
-                onClick={handleCollapseAll}
-                className="inline-flex items-center gap-1 rounded-lg border border-zinc-800 bg-zinc-950/70 px-2 py-1 text-[11px] font-medium text-zinc-300 hover:border-zinc-700 hover:text-white"
-              >
-                <FoldVertical className="h-3.5 w-3.5" />
-                Colapsar
-              </button>
+                {expandedKeys.size > 0 && (
+                  <button
+                    type="button"
+                    onClick={handleCollapseAll}
+                    className="inline-flex items-center gap-1 rounded-lg border border-zinc-800 bg-zinc-950/70 px-2 py-1 text-[11px] font-medium text-zinc-300 hover:border-zinc-700 hover:text-white"
+                  >
+                    <FoldVertical className="h-3.5 w-3.5" />
+                    Colapsar
+                  </button>
+                )}
+
+                {(clusterCount > 0 || clustersOnlyFilter) && (
+                  <button
+                    type="button"
+                    onClick={handleToggleClustersFilter}
+                    aria-pressed={clustersOnlyFilter}
+                    title={
+                      clustersOnlyFilter
+                        ? 'Mostrando solo las cajitas de packs sin desplegar (+N). Pulsa para volver a ver todo'
+                        : `Filtrar y resaltar ${clusterCount} ${clusterCount === 1 ? 'pack sin desplegar' : 'packs sin desplegar'} (+${formatExactInt(clusterHiddenTotal)} archivos ocultos) para abrirlos manualmente`
+                    }
+                    className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-medium transition-colors ${
+                      clustersOnlyFilter
+                        ? 'border-amber-400/60 bg-amber-500/20 text-amber-100'
+                        : 'border-amber-500/35 bg-amber-500/10 text-amber-200 hover:border-amber-400/55 hover:bg-amber-500/15'
+                    }`}
+                  >
+                    <Package className="h-3.5 w-3.5" />
+                    Packs +N ({clusterCount})
+                  </button>
+                )}
+
+                {pinnedCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setUnpinSignal((n) => n + 1)}
+                    title="Soltar las bolas que has movido manualmente para que vuelvan a ordenarse solas"
+                    className="inline-flex items-center gap-1 rounded-lg border border-amber-500/40 bg-amber-500/15 px-2 py-1 text-[11px] font-medium text-amber-200 hover:bg-amber-500/25"
+                  >
+                    <PinOff className="h-3 w-3" />
+                    Soltar fijos ({pinnedCount})
+                  </button>
+                )}
+
+                {layoutMode === 'graph' && (
+                  <button
+                    type="button"
+                    onClick={() => setGravityEnabled((v) => !v)}
+                    aria-pressed={gravityEnabled}
+                    title={
+                      gravityEnabled
+                        ? 'Gravedad central activa: atrae suavemente las bolas hacia el origen. Pulsa para dejarlas flotar libres'
+                        : 'Gravedad desactivada: las bolas flotan libres donde se despliegan sin volver al centro'
+                    }
+                    className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-medium transition-colors ${
+                      gravityEnabled
+                        ? 'border-indigo-500/40 bg-indigo-500/15 text-indigo-200'
+                        : 'border-zinc-800 bg-zinc-950/70 text-zinc-400 hover:border-indigo-500/35 hover:text-zinc-200'
+                    }`}
+                  >
+                    <Magnet className="h-3 w-3" />
+                    Gravedad
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => setShowLabels((v) => !v)}
+                  aria-pressed={showLabels}
+                  className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-medium transition-colors ${
+                    showLabels
+                      ? 'border-indigo-500/40 bg-indigo-500/15 text-indigo-200'
+                      : 'border-zinc-800 bg-zinc-950/70 text-zinc-400 hover:text-zinc-200'
+                  }`}
+                >
+                  <Tag className="h-3 w-3" />
+                  Etiquetas
+                </button>
+
+                {dimension === '3d' && (
+                  <button
+                    type="button"
+                    onClick={() => setAutoRotate3D((v) => !v)}
+                    aria-pressed={autoRotate3D}
+                    className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-medium transition-colors ${
+                      autoRotate3D
+                        ? 'border-cyan-500/40 bg-cyan-500/15 text-cyan-200'
+                        : 'border-zinc-800 bg-zinc-950/70 text-zinc-400 hover:text-zinc-200'
+                    }`}
+                  >
+                    <RotateCw className="h-3 w-3" />
+                    Auto-rotar
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => setFitSignal((n) => n + 1)}
+                  title="Centrar y encuadrar todos los nodos en el lienzo"
+                  className="inline-flex items-center gap-1 rounded-lg border border-zinc-800 bg-zinc-950/70 px-2 py-1 text-[11px] font-medium text-zinc-300 hover:border-zinc-700 hover:text-white"
+                >
+                  <Focus className="h-3 w-3" />
+                  Encuadrar
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => (activeTourStop ? stopTour() : handleStartTour())}
+                  aria-pressed={Boolean(activeTourStop)}
+                  title="Tour guiado automático por los módulos más grandes o archivos más calientes"
+                  className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-medium transition-colors ${
+                    activeTourStop
+                      ? 'border-violet-400/50 bg-violet-500/20 text-violet-200'
+                      : 'border-zinc-800 bg-zinc-950/70 text-zinc-300 hover:border-violet-400/40 hover:text-violet-200'
+                  }`}
+                >
+                  <Compass className="h-3 w-3" />
+                  Tour
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleToggleXray}
+                  aria-pressed={xrayMode}
+                  title="Modo Rayos X: aísla el lenguaje seleccionado atenuando el resto del árbol"
+                  className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-medium transition-colors ${
+                    xrayMode
+                      ? 'border-cyan-400/50 bg-cyan-500/20 text-cyan-200'
+                      : 'border-zinc-800 bg-zinc-950/70 text-zinc-300 hover:border-cyan-400/40 hover:text-cyan-200'
+                  }`}
+                >
+                  <ScanEye className="h-3 w-3" />
+                  Rayos X
+                </button>
+              </>
             )}
-
-            {(clusterCount > 0 || clustersOnlyFilter) && (
-              <button
-                type="button"
-                onClick={handleToggleClustersFilter}
-                aria-pressed={clustersOnlyFilter}
-                title={
-                  clustersOnlyFilter
-                    ? 'Mostrando solo las cajitas de packs sin desplegar (+N). Pulsa para volver a ver todo'
-                    : `Filtrar y resaltar ${clusterCount} ${clusterCount === 1 ? 'pack sin desplegar' : 'packs sin desplegar'} (+${formatExactInt(clusterHiddenTotal)} archivos ocultos) para abrirlos manualmente`
-                }
-                className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-medium transition-colors ${
-                  clustersOnlyFilter
-                    ? 'border-amber-400/60 bg-amber-500/20 text-amber-100'
-                    : 'border-amber-500/35 bg-amber-500/10 text-amber-200 hover:border-amber-400/55 hover:bg-amber-500/15'
-                }`}
-              >
-                <Package className="h-3.5 w-3.5" />
-                Packs +N ({clusterCount})
-              </button>
-            )}
-
-            {pinnedCount > 0 && (
-              <button
-                type="button"
-                onClick={() => setUnpinSignal((n) => n + 1)}
-                title="Soltar las bolas que has movido manualmente para que vuelvan a ordenarse solas"
-                className="inline-flex items-center gap-1 rounded-lg border border-amber-500/40 bg-amber-500/15 px-2 py-1 text-[11px] font-medium text-amber-200 hover:bg-amber-500/25"
-              >
-                <PinOff className="h-3 w-3" />
-                Soltar fijos ({pinnedCount})
-              </button>
-            )}
-
-            {layoutMode === 'graph' && (
-              <button
-                type="button"
-                onClick={() => setGravityEnabled((v) => !v)}
-                aria-pressed={gravityEnabled}
-                title={
-                  gravityEnabled
-                    ? 'Gravedad central activa: atrae suavemente las bolas hacia el origen. Pulsa para dejarlas flotar libres'
-                    : 'Gravedad desactivada: las bolas flotan libres donde se despliegan sin volver al centro'
-                }
-                className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-medium transition-colors ${
-                  gravityEnabled
-                    ? 'border-indigo-500/40 bg-indigo-500/15 text-indigo-200'
-                    : 'border-zinc-800 bg-zinc-950/70 text-zinc-400 hover:border-indigo-500/35 hover:text-zinc-200'
-                }`}
-              >
-                <Magnet className="h-3 w-3" />
-                Gravedad
-              </button>
-            )}
-
-            <button
-              type="button"
-              onClick={() => setShowLabels((v) => !v)}
-              aria-pressed={showLabels}
-              className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-medium transition-colors ${
-                showLabels
-                  ? 'border-indigo-500/40 bg-indigo-500/15 text-indigo-200'
-                  : 'border-zinc-800 bg-zinc-950/70 text-zinc-400 hover:text-zinc-200'
-              }`}
-            >
-              <Tag className="h-3 w-3" />
-              Etiquetas
-            </button>
-
-            {dimension === '3d' && (
-              <button
-                type="button"
-                onClick={() => setAutoRotate3D((v) => !v)}
-                aria-pressed={autoRotate3D}
-                className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-medium transition-colors ${
-                  autoRotate3D
-                    ? 'border-cyan-500/40 bg-cyan-500/15 text-cyan-200'
-                    : 'border-zinc-800 bg-zinc-950/70 text-zinc-400 hover:text-zinc-200'
-                }`}
-              >
-                <RotateCw className="h-3 w-3" />
-                Auto-rotar
-              </button>
-            )}
-
-            <button
-              type="button"
-              onClick={() => setFitSignal((n) => n + 1)}
-              title="Centrar y encuadrar todos los nodos en el lienzo"
-              className="inline-flex items-center gap-1 rounded-lg border border-zinc-800 bg-zinc-950/70 px-2 py-1 text-[11px] font-medium text-zinc-300 hover:border-zinc-700 hover:text-white"
-            >
-              <Focus className="h-3 w-3" />
-              Encuadrar
-            </button>
-
-            <button
-              type="button"
-              onClick={() => (activeTourStop ? stopTour() : handleStartTour())}
-              aria-pressed={Boolean(activeTourStop)}
-              title="Tour guiado automático por los módulos más grandes o archivos más calientes"
-              className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-medium transition-colors ${
-                activeTourStop
-                  ? 'border-violet-400/50 bg-violet-500/20 text-violet-200'
-                  : 'border-zinc-800 bg-zinc-950/70 text-zinc-300 hover:border-violet-400/40 hover:text-violet-200'
-              }`}
-            >
-              <Compass className="h-3 w-3" />
-              Tour
-            </button>
-
-            <button
-              type="button"
-              onClick={handleToggleXray}
-              aria-pressed={xrayMode}
-              title="Modo Rayos X: aísla el lenguaje seleccionado atenuando el resto del árbol"
-              className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-medium transition-colors ${
-                xrayMode
-                  ? 'border-cyan-400/50 bg-cyan-500/20 text-cyan-200'
-                  : 'border-zinc-800 bg-zinc-950/70 text-zinc-300 hover:border-cyan-400/40 hover:text-cyan-200'
-              }`}
-            >
-              <ScanEye className="h-3 w-3" />
-              Rayos X
-            </button>
 
             {onOpenShareCard && (
               <button
@@ -2125,6 +2207,32 @@ export function CodeAtlasView({
                 />
               </Suspense>
             )
+          ) : dimension === 'walk' ? (
+            <Suspense
+              fallback={
+                <div className="flex h-full w-full flex-col items-center justify-center gap-2.5 bg-[#08080e] text-xs text-indigo-300">
+                  <Loader2 className="h-6 w-6 animate-spin" />
+                  <span>Cargando galería 3D en primera persona…</span>
+                </div>
+              }
+            >
+              <CodeAtlasWalkCanvas
+                visibleRepos={visibleRepos}
+                reposByFullName={reposByFullName}
+                location={walkLocation}
+                metric={metric}
+                languageFilter={languageFilter}
+                searchQuery={searchQuery}
+                isFullscreen={isFullscreen}
+                onNavigateLocation={handleNavigateWalkLocation}
+                onSelectFile={(repoFullName, file) =>
+                  setSelectedKey(makeNodeKey(repoFullName, 'file', file.path))
+                }
+                onOpenFile={handleOpenFileCode}
+                onToggleFullscreen={toggleFullscreen}
+                onFallbackTo2D={() => setDimension('2d')}
+              />
+            </Suspense>
           ) : (
             <Suspense
               fallback={
@@ -2223,7 +2331,7 @@ export function CodeAtlasView({
           <div className="pointer-events-none absolute bottom-2.5 left-3 right-3 z-20 flex items-end justify-between gap-2">
             {legendOpen ? (
               <div className="pointer-events-auto flex max-h-[105px] max-w-full flex-wrap overflow-y-auto items-center gap-x-3 gap-y-1.5 rounded-xl border border-zinc-800/90 bg-[#0c0c13]/88 px-3 py-1.5 text-[10px] shadow-xl backdrop-blur-md">
-                {!history.heat && (
+                {!history.heat && dimension !== 'walk' && (
                 <div className="flex flex-wrap items-center gap-1">
                   <span className="mr-0.5 font-semibold text-zinc-400">Bolas (niveles):</span>
                   {DEPTH_LEVEL_PALETTE.slice(
@@ -2272,7 +2380,7 @@ export function CodeAtlasView({
                 </div>
 
                 )}
-                {(clusterCount > 0 || clustersOnlyFilter) && (
+                {(clusterCount > 0 || clustersOnlyFilter) && dimension !== 'walk' && (
                   <>
                     <span className="hidden h-3 w-px bg-zinc-800 sm:inline-block" />
                     <button
@@ -2294,7 +2402,7 @@ export function CodeAtlasView({
                 )}
                 {portfolioMerged.stats.length > 0 && (
                   <>
-                    {!history.heat && (
+                    {!history.heat && dimension !== 'walk' && (
                       <span className="hidden h-3 w-px bg-zinc-800 sm:inline-block" />
                     )}
                     <div className="flex flex-wrap items-center gap-1">

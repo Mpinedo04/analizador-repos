@@ -9,7 +9,7 @@
 - **UI Language & Theme:** All user-facing copy, tooltips, and labels are in **Spanish**. Dark theme (`#09090b` page, `#111114` cards, `#27272a` borders, `JetBrains Mono` for metrics).
 - **Commands:**
   - `npm run dev` — Vite dev server (default `http://localhost:5173`)
-  - `npm test` — Vitest unit test suite (`vitest run`, 24 files / 126 tests)
+  - `npm test` — Vitest unit test suite (`vitest run`, 25 files / 129 tests)
   - `npm run build` — TypeScript check + production bundle (`tsc -b && vite build`)
 
 ---
@@ -112,6 +112,7 @@
   - `CodeAtlas2DWebGLCanvas.tsx` — Lazy-loaded Three.js Orthographic WebGL 2D canvas (shares async `three` chunk) for 60fps rendering of 5,000+ nodes, cursor zoom (`{ passive: false }`), drag-and-pin subtrees, rAF-coalesced hover HUD, style-diffed HTML labels (capped at 96), and automatic fallback to `CodeAtlas2DCanvas`.
   - `CodeAtlas2DCanvas.tsx` — Optimized Canvas 2D fallback (unit-scaled file/sphere sprites, batched edges, screen-space LOD, native `{ passive: false }` wheel zoom, non-overlapping labels capped at 96). Suspends `requestAnimationFrame` via `usePanelVisible()`.
   - `CodeAtlas3DCanvas.tsx` — Lazy-loaded Three.js WebGL 3D universe (`MeshPhysicalMaterial` spheres, tilted planetary language torus rings, lit 3D cubes with `EdgesGeometry`, `OrbitControls`, zoom-adaptive `FogExp2` via `computeAdaptive3DFogDensity` + extended zoom out up to `8500`, camera-plane raycast 3D node drag-and-pin with subtree follow, starfield, non-overlapping projected HTML labels, and graceful WebGL fallback to 2D).
+  - `CodeAtlasWalkCanvas.tsx` + `src/utils/atlasGalleryLayout.ts` (`atlasGalleryLayout.test.ts`) — Lazy-loaded Three.js First-Person 3D Gallery (`Recorrer` mode) turning repos into walkable dark RepoPulse rooms with Multi-Repo Lobby, framed live image/SVG artworks, height-scaled code monoliths with live source screens, illuminated 3D/HDRI/Unreal/Unity/PDF pedestals, glowing level doors, wing pagination for massive folders, dual drag/Pointer-Lock + WASD controls, and live overhead SVG minimap.
   - `AtlasInspectorPanel.tsx` — Side inspector with multi-repo comparative size bars, clickable breadcrumb navigation, exact LOC/non-blank/bytes/files breakdown, full language percentages, sortable children list, **`Ver código`** in-page modal trigger, and `↗ Radiografía` / GitHub links.
   - `AtlasHoverHud.tsx` — Floating dark telemetry card showing exact lines, language breakdown bar, debounced **Vista previa del código** peek for files, and click/double-click hints on hover.
   - `AtlasCodeModal.tsx` — In-page native `<dialog>` source code viewer (works in normal & Fullscreen modes) opened via left double-click on any 2D/3D file or Inspector `Ver código`, featuring syntax highlighting, inline search, line-wrap toggle, copy, and GitHub link.
