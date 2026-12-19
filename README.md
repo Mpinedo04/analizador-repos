@@ -1,5 +1,9 @@
 # RepoPulse
 
+RepoPulse starts in English. Use **EN / ES** in the header to switch between English and Spanish. Your browser remembers the choice.
+
+La interfaz se abre en inglés. Selecciona **EN → Español** en la cabecera para seguir esta guía en español.
+
 > **Analiza la salud real de repositorios públicos de GitHub**, separando el hype (estrellas) de la carga técnica real, el ritmo de absorción, el envejecimiento de la cola y los cuellos de botella en revisión/CI.
 
 Aplicación 100% cliente construida con **React + TypeScript + Vite + Tailwind CSS + Recharts + Lucide Icons**, sin necesidad de backend.

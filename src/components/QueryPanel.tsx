@@ -1,3 +1,4 @@
+import { tr } from '../i18n';
 import type { AppMode } from '../types/github';
 import { PulseArt } from './PulseArt';
 import { ChevronUp, CirclePlay, SlidersHorizontal } from 'lucide-react';
@@ -24,7 +25,7 @@ const intros = {
     'Tamaño de repositorios',
     'Explora varios repositorios como bolas flotantes en 2D y 3D según sus líneas exactas de código, carpetas y lenguajes.',
   ],
-};
+} as const;
 
 interface QueryPanelProps {
   mode: AppMode;
@@ -85,8 +86,8 @@ export function QueryPanel({
         <div className="rp-intro">
           <PulseArt mode={mode} />
           <div className="relative">
-            <h1>{label}</h1>
-            <p>{subtitle}</p>
+            <h1>{tr(label)}</h1>
+            <p>{tr(subtitle)}</p>
             {shortcuts}
           </div>
         </div>
@@ -107,7 +108,7 @@ export function QueryPanel({
           onClick={() => setEditing(!editing)}
         >
           {editing ? <ChevronUp size={15} /> : <SlidersHorizontal size={15} />}
-          {editing ? 'Ocultar controles' : editLabel}
+          {editing ? tr('Ocultar controles') : editLabel}
         </button>
       </div>
       {editing && (

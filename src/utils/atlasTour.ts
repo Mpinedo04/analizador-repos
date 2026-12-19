@@ -1,3 +1,4 @@
+import { tr, translateLabel } from '../i18n';
 import type { AtlasRepoModel, AtlasSizeMetric } from '../types/github';
 import type { HeatReport } from './atlasHistory';
 import {
@@ -91,7 +92,7 @@ export function buildAtlasTourStops(params: {
         path: file.path,
         ancestorsToExpand: buildAncestorKeys(cand.repo.fullName, 'file', file.path),
         title: `${cand.repo.name}/${file.name}`,
-        caption: `${cand.touches} ${cand.touches === 1 ? 'commit' : 'commits'} en 30d · ${formatFileLinesLabel(file, metric)} · ${file.language}`,
+        caption: tr('{0} {1} en 30d · {2} · {3}', cand.touches, cand.touches === 1 ? 'commit' : 'commits', formatFileLinesLabel(file, metric), translateLabel(file.language)),
         accentColor: cand.touches >= 6 ? '#ef4444' : '#f97316',
       });
     }
@@ -123,7 +124,7 @@ export function buildAtlasTourStops(params: {
       path: '',
       ancestorsToExpand: [leadKey],
       title: lead.fullName,
-      caption: `${formatDirLinesLabel(leadRoot, metric)} · ${formatBytes(leadRoot.size)}${topLang ? ` · ${topLang.language} ${topLang.percentage.toFixed(0)}%` : ''}`,
+      caption: `${formatDirLinesLabel(leadRoot, metric)} · ${formatBytes(leadRoot.size)}${topLang ? ` · ${translateLabel(topLang.language)} ${topLang.percentage.toFixed(0)}%` : ''}`,
       accentColor: topLang?.color ?? '#818cf8',
     });
   }
@@ -179,7 +180,7 @@ export function buildAtlasTourStops(params: {
         nodeKey,
       ],
       title: `${cand.repo.name}/${dir.path}`,
-      caption: `${formatDirLinesLabel(dir, metric)} · ${dir.files} archivos${topLang ? ` · ${topLang.language} ${topLang.percentage.toFixed(0)}%` : ''}`,
+      caption: tr('{0} · {1} archivos{2}', formatDirLinesLabel(dir, metric), dir.files, topLang ? ` · ${translateLabel(topLang.language)} ${topLang.percentage.toFixed(0)}%` : ''),
       accentColor: topLang?.color ?? '#38bdf8',
     });
   }

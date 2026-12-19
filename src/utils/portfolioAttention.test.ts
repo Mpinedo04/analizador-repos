@@ -65,7 +65,7 @@ describe('computePortfolioAttention', () => {
     const result = computePortfolioAttention(list);
     expect(result.topRepo?.shortName).toBe('photocraft');
     expect(result.topRepo!.attentionSharePct).toBeGreaterThanOrEqual(65);
-    expect(result.verdictTitle).toContain('Foco concentrado en photocraft');
+    expect(result.verdictTitle).toContain('Focus concentrated on photocraft');
   });
 
   it('builds a 6-week demo attention migration timeline with shares summing to ~100%', () => {
@@ -228,7 +228,7 @@ describe('computePortfolioAttention', () => {
       metrics: item.metrics ? { ...item.metrics, closed30d: 0 } : null,
     }));
     const zeroResult = computePortfolioAttention(zeroClosed);
-    expect(zeroResult.verdictTitle).toContain('Sin cierres registrados');
+    expect(zeroResult.verdictTitle).toContain('No closures recorded');
     expect(zeroResult.verdictTone).not.toBe('emerald');
 
     // All repos active with high equal closures but congested score (<70) -> amber/rose, never emerald
@@ -240,7 +240,7 @@ describe('computePortfolioAttention', () => {
     const satResult = computePortfolioAttention(allSaturated);
     expect(satResult.entries.every((e) => e.quadrant === 'foco_saturado')).toBe(true);
     expect(satResult.verdictTone).not.toBe('emerald');
-    expect(satResult.verdictTitle).toContain('saturación');
+    expect(satResult.verdictTitle).toContain('overloaded');
   });
 
   it('preserves Desatendido classification when soloing 1 repo against portfolio threshold and varies demo openTotal coherently', () => {

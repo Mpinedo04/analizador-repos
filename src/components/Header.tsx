@@ -1,5 +1,6 @@
-import { BookOpen, Gauge, KeyRound, Search } from 'lucide-react';
-import { sections } from '../data/sections';
+import { getLanguage, setLanguage, tr } from '../i18n';
+import { BookOpen, ChevronDown, Gauge, Languages, KeyRound, Search } from 'lucide-react';
+import { getSections } from '../data/sections';
 import { useSlidingIndicator } from '../hooks/useSlidingIndicator';
 import type { AppMode, RateLimitState } from '../types/github';
 import { formatResetCountdown } from '../utils/format';
@@ -27,6 +28,7 @@ export function Header({
   isBusy = false,
   onOpenCommandPalette,
 }: HeaderProps) {
+  const language = getLanguage();
   const navSlider = useSlidingIndicator<HTMLElement>(mode);
   const corePct =
     rateLimit.core.limit > 0
@@ -87,10 +89,10 @@ export function Header({
         <nav
           ref={navSlider.containerRef}
           data-has-slider={navSlider.ready ? 'true' : 'false'}
-          aria-label="Modos de análisis"
+          aria-label={tr('Modos de análisis')}
           className="rp-nav order-3 flex w-full lg:order-2 lg:w-auto"
         >
-          {sections.map(([key, label, Icon]) => (
+          {getSections().map(([key, label, Icon]) => (
             <button
               type="button"
               key={key}
@@ -114,11 +116,11 @@ export function Header({
           <button
             type="button"
             onClick={onCheckQuota}
-            aria-label="Consultar cuota de GitHub"
+            aria-label={tr('Consultar cuota de GitHub')}
             title={
               !rateLimit.core.resetAt
-                ? 'Consultar cuota de GitHub'
-                : `API Core: ${rateLimit.core.remaining}/${rateLimit.core.limit} req/h | API Search: ${rateLimit.search.remaining}/${rateLimit.search.limit} req/min${searchReset ? ` (reset en ${searchReset})` : ''}`
+                ? tr('Consultar cuota de GitHub')
+                : `API Core: ${rateLimit.core.remaining}/${rateLimit.core.limit} req/h | API Search: ${rateLimit.search.remaining}/${rateLimit.search.limit} req/min${searchReset ? tr(' (reset en {0})', searchReset) : ''}`
             }
             className={`flex items-center gap-1.5 whitespace-nowrap rounded-lg border px-2.5 py-1.5 font-mono text-[11px] tabular-nums transition-colors ${coreColor}`}
           >
@@ -129,8 +131,8 @@ export function Header({
                 : 'API'}
             </span>
             {rateLimit.search.resetAt && (
-              <span className="hidden text-zinc-500 min-[1536px]:inline">
-                · búsq. {rateLimit.search.remaining}/{rateLimit.search.limit}
+              <span className="hidden text-zinc-500 min-[1600px]:inline">
+                {tr('· búsq.')} {rateLimit.search.remaining}/{rateLimit.search.limit}
               </span>
             )}
           </button>
@@ -139,8 +141,8 @@ export function Header({
             <button
               type="button"
               onClick={onOpenCommandPalette}
-              aria-label="Abrir paleta de comandos (Ctrl+K)"
-              title="Buscar comandos, repos o archivos (Ctrl+K)"
+              aria-label={tr('Abrir paleta de comandos (Ctrl+K)')}
+              title={tr('Buscar comandos, repos o archivos (Ctrl+K)')}
               className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-800 bg-zinc-900/70 px-2 py-1.5 text-xs font-medium text-zinc-300 transition-colors hover:border-indigo-400/50 hover:text-indigo-200"
             >
               <Search className="h-3.5 w-3.5" />
@@ -152,7 +154,7 @@ export function Header({
 
           <button
             type="button"
-            aria-label={rateLimit.hasToken ? 'Token activo' : 'GitHub Token'}
+            aria-label={rateLimit.hasToken ? tr('Token activo') : 'GitHub Token'}
             onClick={onOpenTokenModal}
             className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors ${
               rateLimit.hasToken
@@ -161,8 +163,8 @@ export function Header({
             }`}
           >
             <KeyRound className="h-3.5 w-3.5" />
-            <span className="hidden sm:inline">
-              {rateLimit.hasToken ? 'Token activo' : 'GitHub Token'}
+            <span className="hidden sm:inline lg:hidden xl:inline">
+              {rateLimit.hasToken ? tr('Token activo') : 'GitHub Token'}
             </span>
             {rateLimit.hasToken && (
               <span className="relative flex h-2 w-2 items-center justify-center">
@@ -172,14 +174,28 @@ export function Header({
             )}
           </button>
 
+          <label className="rp-language" title={tr('Idioma')}>
+            <Languages size={15} aria-hidden="true" />
+            <span aria-hidden="true">{language.toUpperCase()}</span>
+            <ChevronDown size={12} aria-hidden="true" />
+            <select
+              aria-label={tr('Idioma')}
+              value={language}
+              onChange={event => setLanguage(event.target.value === 'es' ? 'es' : 'en')}
+            >
+              <option lang="en" value="en">English</option>
+              <option lang="es" value="es">Español</option>
+            </select>
+          </label>
+
           <button
             type="button"
             onClick={onToggleGuide}
-            aria-label="Guía"
+            aria-label={tr('Guía')}
             aria-pressed={guideOpen}
             aria-expanded={guideOpen}
             aria-controls={guideOpen ? 'quick-guide' : undefined}
-            title={guideOpen ? 'Ocultar guía lateral' : 'Mostrar guía lateral'}
+            title={guideOpen ? tr('Ocultar guía lateral') : tr('Mostrar guía lateral')}
             className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors ${
               guideOpen
                 ? 'border-indigo-500/40 bg-indigo-500/15 text-indigo-200 hover:bg-indigo-500/20'
@@ -187,7 +203,7 @@ export function Header({
             }`}
           >
             <BookOpen className="h-3.5 w-3.5" />
-            <span className="hidden sm:inline">Guía</span>
+            <span className="hidden sm:inline lg:hidden xl:inline">{tr('Guía')}</span>
           </button>
         </div>
       </div>

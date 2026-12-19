@@ -1,3 +1,4 @@
+import { tr } from '../i18n';
 import { CheckCircle2, Eye, EyeOff, KeyRound, ShieldCheck, Trash2, X } from 'lucide-react';
 import { useLayoutEffect, useRef, useState } from 'react';
 import type { RateLimitState } from '../types/github';
@@ -58,14 +59,14 @@ export function TokenModal({
                 GitHub Token
               </h2>
               <p className="text-xs text-zinc-400">
-                Opcional · Amplía tu cuota de consultas
+                {tr('Opcional · Amplía tu cuota de consultas')}
               </p>
             </div>
           </div>
           <button
             type="button"
             onClick={onClose}
-            aria-label="Cerrar modal"
+            aria-label={tr('Cerrar modal')}
             className="rounded-lg p-1 text-zinc-400 transition-colors hover:bg-zinc-800 hover:text-zinc-200"
           >
             <X className="h-4 w-4" />
@@ -86,7 +87,7 @@ export function TokenModal({
                 type={showToken ? 'text' : 'password'}
                 value={value}
                 onChange={(e) => setValue(e.target.value)}
-                placeholder="ghp_... o github_pat_..."
+                placeholder={tr('ghp_... o github_pat_...')}
                 autoComplete="off"
                 spellCheck={false}
                 className="w-full rounded-xl border border-zinc-800 bg-zinc-950 py-2.5 pl-3.5 pr-10 font-mono text-xs text-zinc-100 placeholder-zinc-600 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500/40"
@@ -94,7 +95,7 @@ export function TokenModal({
               <button
                 type="button"
                 onClick={() => setShowToken((prev) => !prev)}
-                aria-label={showToken ? 'Ocultar token' : 'Mostrar token'}
+                aria-label={showToken ? tr('Ocultar token') : tr('Mostrar token')}
                 className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded p-1 text-zinc-500 hover:text-zinc-200"
               >
                 {showToken ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
@@ -106,8 +107,7 @@ export function TokenModal({
             <div className="flex items-start gap-2">
               <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-emerald-400" />
               <p>
-                Usa un token de <strong className="text-zinc-200">solo lectura para repos públicos</strong>.
-                Se guarda en este navegador y se envía a GitHub al hacer consultas.
+                {tr('Usa un token de')} <strong className="text-zinc-200">{tr('solo lectura para repos públicos')}</strong>{tr('. Se guarda en este navegador y se envía a GitHub al hacer consultas.')}
               </p>
             </div>
           </div>
@@ -135,7 +135,7 @@ export function TokenModal({
                 className="inline-flex items-center gap-1.5 rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs font-medium text-rose-300 transition-colors hover:bg-rose-500/20"
               >
                 <Trash2 className="h-3.5 w-3.5" />
-                Eliminar token
+                {tr('Eliminar token')}
               </button>
             ) : (
               <a
@@ -144,7 +144,7 @@ export function TokenModal({
                 rel="noreferrer"
                 className="text-xs text-indigo-400 hover:text-indigo-300 hover:underline"
               >
-                Crear token clásico sin permisos extra →
+                {tr('Crear token clásico sin permisos extra →')}
               </a>
             )}
 
@@ -154,14 +154,14 @@ export function TokenModal({
                 onClick={onClose}
                 className="rounded-lg border border-zinc-800 px-3 py-2 text-xs font-medium text-zinc-300 hover:bg-zinc-800"
               >
-                Cancelar
+                {tr('Cancelar')}
               </button>
               <button
                 type="submit"
                 className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-500 px-3.5 py-2 text-xs font-medium text-white transition-colors hover:bg-indigo-400"
               >
                 <CheckCircle2 className="h-3.5 w-3.5" />
-                Guardar token
+                {tr('Guardar token')}
               </button>
             </div>
           </div>

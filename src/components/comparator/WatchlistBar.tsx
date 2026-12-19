@@ -1,3 +1,4 @@
+import { tr } from '../../i18n';
 import { Bookmark, BookmarkPlus, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import type { Watchlist } from '../../types/github';
@@ -34,11 +35,11 @@ export function WatchlistBar({
       <div className="flex flex-wrap items-center gap-2">
         <span className="inline-flex items-center gap-1.5 text-xs font-medium text-zinc-400">
           <Bookmark className="h-3.5 w-3.5 text-indigo-400" />
-          Listas guardadas
+          {tr('Listas guardadas')}
         </span>
 
         {watchlists.length === 0 ? (
-          <span className="text-xs text-zinc-500">Ninguna aún</span>
+          <span className="text-xs text-zinc-500">{tr('Ninguna aún')}</span>
         ) : (
           watchlists.map((wl) => (
             <div
@@ -49,7 +50,7 @@ export function WatchlistBar({
                 type="button"
                 onClick={() => onLoadWatchlist(wl)}
                 className="px-2.5 py-1 text-zinc-200 hover:text-indigo-300"
-                title={`Cargar ${wl.repos.join(', ')}`}
+                title={tr('Cargar {0}', wl.repos.join(', '))}
               >
                 {wl.name}{' '}
                 <span className="font-mono text-[10px] text-zinc-500">
@@ -59,7 +60,7 @@ export function WatchlistBar({
               <button
                 type="button"
                 onClick={() => onDeleteWatchlist(wl.id)}
-                aria-label={`Eliminar lista ${wl.name}`}
+                aria-label={tr('Eliminar lista {0}', wl.name)}
                 className="border-l border-zinc-800 px-1.5 py-1 text-zinc-600 transition-colors hover:bg-rose-500/10 hover:text-rose-400"
               >
                 <Trash2 className="h-3 w-3" />
@@ -76,7 +77,7 @@ export function WatchlistBar({
               type="text"
               value={listName}
               onChange={(e) => setListName(e.target.value)}
-              placeholder="Ej. Mi lista de emuladores"
+              placeholder={tr('Ej. Mi lista de emuladores')}
               autoFocus
               className="w-44 rounded-lg border border-zinc-700 bg-zinc-950 px-2.5 py-1 text-xs text-zinc-100 placeholder-zinc-500 focus:border-indigo-500 focus:outline-none"
             />
@@ -85,7 +86,7 @@ export function WatchlistBar({
               disabled={!listName.trim()}
               className="rounded-lg bg-indigo-500 px-2.5 py-1 text-xs font-medium text-white hover:bg-indigo-400 disabled:opacity-50"
             >
-              Guardar
+              {tr('Guardar')}
             </button>
             <button
               type="button"
@@ -95,7 +96,7 @@ export function WatchlistBar({
               }}
               className="rounded-lg border border-zinc-800 px-2 py-1 text-xs text-zinc-400 hover:text-zinc-200"
             >
-              Cancelar
+              {tr('Cancelar')}
             </button>
           </form>
         ) : (
@@ -106,7 +107,7 @@ export function WatchlistBar({
             className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-800 bg-zinc-900 px-2.5 py-1 text-xs font-medium text-zinc-300 transition-colors hover:border-indigo-500/40 hover:text-indigo-300 disabled:cursor-not-allowed disabled:opacity-40"
           >
             <BookmarkPlus className="h-3.5 w-3.5" />
-            Guardar lista actual
+            {tr('Guardar lista actual')}
           </button>
         )}
       </div>

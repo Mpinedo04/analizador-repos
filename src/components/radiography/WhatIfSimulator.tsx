@@ -1,3 +1,4 @@
+import { tr, translateLabel } from '../../i18n';
 import {
   ArrowRight,
   ChevronDown,
@@ -113,29 +114,29 @@ export function WhatIfSimulator({
 
   const quickScenarios = [
     {
-      label: 'Reducir PRs al 50%',
+      label: tr('Reducir PRs al 50%'),
       apply: () => {
         setSimPrs(Math.floor(metrics.openPrs * 0.5));
         setSimIssues(metrics.openIssues);
         setSimAbsorption(baseAbsorption);
         setSimStalePct(baseStalePct);
         setIsPristine(false);
-        setActivePresetLabel('Escenario rápido: reducir PRs abiertos a la mitad');
+        setActivePresetLabel(tr('Escenario rápido: reducir PRs abiertos a la mitad'));
       },
     },
     {
-      label: 'Absorción al 100%',
+      label: tr('Absorción al 100%'),
       apply: () => {
         setSimPrs(metrics.openPrs);
         setSimIssues(metrics.openIssues);
         setSimAbsorption(Math.max(100, baseAbsorption));
         setSimStalePct(baseStalePct);
         setIsPristine(false);
-        setActivePresetLabel('Escenario rápido: cerrar al menos el 100% de lo que entra al mes');
+        setActivePresetLabel(tr('Escenario rápido: cerrar al menos el 100% de lo que entra al mes'));
       },
     },
     {
-      label: 'Limpiar cola +60d',
+      label: tr('Limpiar cola +60d'),
       apply: () => {
         const nextStale = Math.min(10, baseStalePct);
         setSimPrs(metrics.openPrs);
@@ -145,8 +146,8 @@ export function WhatIfSimulator({
         setIsPristine(nextStale === baseStalePct);
         setActivePresetLabel(
           nextStale === baseStalePct
-            ? `Escenario rápido: la cola +60d ya está limpia (${baseStalePct}%)`
-            : `Escenario rápido: reducir estancamiento +60d al ${nextStale}%`
+            ? tr('Escenario rápido: la cola +60d ya está limpia ({0}%)', baseStalePct)
+            : tr('Escenario rápido: reducir estancamiento +60d al {0}%', nextStale)
         );
       },
     },
@@ -154,7 +155,7 @@ export function WhatIfSimulator({
 
   const pillarDiffs = [
     {
-      label: 'Absorción',
+      label: tr('Absorción'),
       before: Math.round(health.pillars.scoreAbsorcion),
       after: Math.round(simulated.pillars.scoreAbsorcion),
     },
@@ -169,12 +170,12 @@ export function WhatIfSimulator({
       after: Math.round(simulated.pillars.scoreIssues),
     },
     {
-      label: 'Equilibrio',
+      label: tr('Equilibrio'),
       before: Math.round(health.pillars.scoreEquilibrio),
       after: Math.round(simulated.pillars.scoreEquilibrio),
     },
     {
-      label: 'Frescura',
+      label: tr('Frescura'),
       before: Math.round(health.pillars.scoreFrescura),
       after: Math.round(simulated.pillars.scoreFrescura),
     },
@@ -197,15 +198,15 @@ export function WhatIfSimulator({
           </div>
           <div>
             <h2 className="rp-report-title">
-              Simulador &ldquo;What-If&rdquo;
+              {tr('Simulador “What-If”')}
             </h2>
             <p className="text-xs text-zinc-500">
-              Ajusta PRs, issues, absorción o deuda +60d para proyectar la nota del repositorio
+              {tr('Ajusta PRs, issues, absorción o deuda +60d para proyectar la nota del repositorio')}
             </p>
           </div>
         </div>
         <div className="flex items-center gap-2 text-xs text-zinc-400">
-          <span className="hidden sm:inline">{expanded ? 'Ocultar' : 'Abrir simulador'}</span>
+          <span className="hidden sm:inline">{expanded ? tr('Ocultar') : tr('Abrir simulador')}</span>
           {expanded ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
         </div>
       </button>
@@ -216,7 +217,7 @@ export function WhatIfSimulator({
           <div className="mb-5 flex flex-wrap items-center gap-2">
             <span className="inline-flex items-center gap-1 text-[11px] font-medium text-zinc-400">
               <Wand2 className="h-3 w-3 text-indigo-400" />
-              Escenarios rápidos:
+              {tr('Escenarios rápidos:')}
             </span>
             {quickScenarios.map((sc) => (
               <button
@@ -242,11 +243,11 @@ export function WhatIfSimulator({
               <div>
                 <div className="mb-2 flex items-center justify-between text-xs">
                   <label htmlFor="whatif-prs" className="font-medium text-zinc-300">
-                    PRs abiertos
+                    {tr('PRs abiertos')}
                   </label>
                   <span className="font-mono tabular-nums text-zinc-200">
                     {simPrs}{' '}
-                    <span className="text-zinc-500">(actual: {metrics.openPrs})</span>
+                    <span className="text-zinc-500">{tr('(actual:')} {metrics.openPrs})</span>
                   </span>
                 </div>
                 <input
@@ -267,11 +268,11 @@ export function WhatIfSimulator({
               <div>
                 <div className="mb-2 flex items-center justify-between text-xs">
                   <label htmlFor="whatif-issues" className="font-medium text-zinc-300">
-                    Issues abiertos
+                    {tr('Issues abiertos')}
                   </label>
                   <span className="font-mono tabular-nums text-zinc-200">
                     {simIssues}{' '}
-                    <span className="text-zinc-500">(actual: {metrics.openIssues})</span>
+                    <span className="text-zinc-500">{tr('(actual:')} {metrics.openIssues})</span>
                   </span>
                 </div>
                 <input
@@ -292,12 +293,12 @@ export function WhatIfSimulator({
               <div>
                 <div className="mb-2 flex items-center justify-between text-xs">
                   <label htmlFor="whatif-absorption" className="font-medium text-zinc-300">
-                    Tasa de absorción mensual (30d)
+                    {tr('Tasa de absorción mensual (30d)')}
                   </label>
                   <span className="font-mono tabular-nums text-zinc-200">
                     {simAbsorption}%{' '}
                     <span className="text-zinc-500">
-                      (actual: {Math.round(health.derived.absorptionRate30d)}%)
+                      {tr('(actual:')} {Math.round(health.derived.absorptionRate30d)}%)
                     </span>
                   </span>
                 </div>
@@ -319,13 +320,13 @@ export function WhatIfSimulator({
               <div className={noOpenTickets ? 'opacity-50' : ''}>
                 <div className="mb-2 flex items-center justify-between text-xs">
                   <label htmlFor="whatif-stale" className="font-medium text-zinc-300">
-                    Cola estancada (+60d)
+                    {tr('Cola estancada (+60d)')}
                   </label>
                   <span className="font-mono tabular-nums text-zinc-200">
-                    {noOpenTickets ? '0% (sin tickets abiertos)' : `${simStalePct}%`}{' '}
+                    {noOpenTickets ? tr('0% (sin tickets abiertos)') : `${simStalePct}%`}{' '}
                     {!noOpenTickets && (
                       <span className="text-zinc-500">
-                        (actual: {Math.round(health.derived.stalePercentage)}%)
+                        {tr('(actual:')} {Math.round(health.derived.stalePercentage)}%)
                       </span>
                     )}
                   </span>
@@ -352,7 +353,7 @@ export function WhatIfSimulator({
                 className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-1.5 text-xs font-medium text-zinc-300 transition-colors hover:bg-zinc-800 hover:text-zinc-100"
               >
                 <RotateCcw className="h-3.5 w-3.5" />
-                Restablecer valores reales
+                {tr('Restablecer valores reales')}
               </button>
             </div>
 
@@ -360,7 +361,7 @@ export function WhatIfSimulator({
             <div className="flex flex-col justify-between rounded-xl border border-zinc-800/90 bg-zinc-950/70 p-4 lg:col-span-5">
               <div>
                 <span className="text-[11px] font-medium uppercase tracking-wider text-zinc-500">
-                  Proyección simulada
+                  {tr('Proyección simulada')}
                 </span>
 
                 <div className="mt-3 flex items-center justify-between gap-3">
@@ -393,10 +394,10 @@ export function WhatIfSimulator({
 
                 <div className="mt-3 rounded-lg border border-zinc-800/80 bg-zinc-900/60 p-3">
                   <div className="text-xs font-semibold text-zinc-200">
-                    {simulated.diagnosis.label}
+                    {translateLabel(simulated.diagnosis.label)}
                   </div>
                   <p className="mt-1 text-xs text-zinc-400">
-                    {simulated.diagnosis.description}
+                    {translateLabel(simulated.diagnosis.description)}
                   </p>
                 </div>
 
@@ -453,7 +454,7 @@ export function WhatIfSimulator({
                   <div className="text-zinc-200">{simulated.derived.prIssueRatio.toFixed(2)}x</div>
                 </div>
                 <div>
-                  <div className="text-zinc-500">Presión</div>
+                  <div className="text-zinc-500">{tr('Presión')}</div>
                   <div className="text-zinc-200">
                     {simulated.derived.weightedPressure1k.toFixed(1)}
                   </div>

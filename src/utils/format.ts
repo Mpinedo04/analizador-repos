@@ -1,3 +1,4 @@
+import { tr, locale } from '../i18n';
 /**
  * Parses a GitHub repository input such as:
  * - "owner/repo"
@@ -53,7 +54,7 @@ export function formatCompactNumber(value: number): string {
   if (Math.abs(value) >= 1_000) {
     return `${(value / 1_000).toFixed(1).replace(/\.0$/, '')}k`;
   }
-  return Math.round(value).toLocaleString('es-ES');
+  return Math.round(value).toLocaleString(locale);
 }
 
 export function formatDecimal(value: number, decimals = 1): string {
@@ -62,26 +63,26 @@ export function formatDecimal(value: number, decimals = 1): string {
 }
 
 export function formatRelativeDate(isoDate: string | null | undefined): string {
-  if (!isoDate) return 'Sin datos';
+  if (!isoDate) return tr('Sin datos');
   const date = new Date(isoDate);
-  if (Number.isNaN(date.getTime())) return 'Sin datos';
+  if (Number.isNaN(date.getTime())) return tr('Sin datos');
 
   const diffMs = Date.now() - date.getTime();
   const diffMins = Math.floor(diffMs / 60_000);
-  if (diffMins < 1) return 'ahora mismo';
-  if (diffMins < 60) return `hace ${diffMins} min`;
+  if (diffMins < 1) return tr('ahora mismo');
+  if (diffMins < 60) return tr('hace {0} min', diffMins);
 
   const diffHours = Math.floor(diffMins / 60);
-  if (diffHours < 24) return `hace ${diffHours} h`;
+  if (diffHours < 24) return tr('hace {0} h', diffHours);
 
   const diffDays = Math.floor(diffHours / 24);
-  if (diffDays < 30) return `hace ${diffDays} d`;
+  if (diffDays < 30) return tr('hace {0} d', diffDays);
 
   const diffMonths = Math.floor(diffDays / 30);
-  if (diffMonths < 12) return `hace ${diffMonths} mes${diffMonths === 1 ? '' : 'es'}`;
+  if (diffMonths < 12) return tr('hace {0} mes{1}', diffMonths, diffMonths === 1 ? '' : locale === 'es-ES' ? 'es' : 's');
 
   const diffYears = Math.floor(diffMonths / 12);
-  return `hace ${diffYears} año${diffYears === 1 ? '' : 's'}`;
+  return tr('hace {0} año{1}', diffYears, diffYears === 1 ? '' : 's');
 }
 
 export function getISODateDaysAgo(days: number): string {

@@ -1,3 +1,4 @@
+import { tr } from '../../i18n';
 import { Activity, CircleDot, GitPullRequest, Scale } from 'lucide-react';
 import { handleGlowPointerMove } from '../../hooks/useSlidingIndicator';
 import type { HealthScoreResult, RepoActivityMetrics } from '../../types/github';
@@ -39,36 +40,36 @@ export function KpiGrid({ metrics, health, loading }: KpiGridProps) {
 
   const kpis = [
     {
-      label: 'PRs / 1k estrellas',
+      label: tr('PRs / 1k estrellas'),
       value: formatDecimal(derived.prDensity1k, 1),
-      subtext: `${formatCompactNumber(metrics.openPrs)} PRs abiertos reales`,
+      subtext: tr('{0} PRs abiertos reales', formatCompactNumber(metrics.openPrs)),
       icon: GitPullRequest,
       tone: toneTextClass(getScoreTone(Math.round(pillars.scorePRs))),
       tooltip:
-        'Pull Requests abiertos por cada 1.000 estrellas (mín. base 100★). Verde: ≤ 17 (pilar ≥70). Ámbar: 18–60. Rojo: > 60 (pilar <40).',
+        tr('Pull Requests abiertos por cada 1.000 estrellas (mín. base 100★). Verde: ≤ 17 (pilar ≥70). Ámbar: 18–60. Rojo: > 60 (pilar <40).'),
     },
     {
-      label: 'Issues / 1k estrellas',
+      label: tr('Issues / 1k estrellas'),
       value: formatDecimal(derived.issueDensity1k, 1),
-      subtext: `${formatCompactNumber(metrics.openIssues)} issues reales (sin PRs)`,
+      subtext: tr('{0} issues reales (sin PRs)', formatCompactNumber(metrics.openIssues)),
       icon: CircleDot,
       tone: toneTextClass(getScoreTone(Math.round(pillars.scoreIssues))),
       tooltip:
-        'Issues abiertos reales (separados de los PRs) por cada 1.000 estrellas. Verde: ≤ 34 (pilar ≥70). Ámbar: 35–120. Rojo: > 120 (pilar <40).',
+        tr('Issues abiertos reales (separados de los PRs) por cada 1.000 estrellas. Verde: ≤ 34 (pilar ≥70). Ámbar: 35–120. Rojo: > 120 (pilar <40).'),
     },
     {
-      label: 'Absorción (30d)',
+      label: tr('Absorción (30d)'),
       value: `${formatDecimal(derived.absorptionRate30d, 0)}%`,
-      subtext: `${metrics.closed30d} cerrados vs ${metrics.created30d} nuevos`,
+      subtext: tr('{0} cerrados vs {1} nuevos', metrics.closed30d, metrics.created30d),
       icon: Activity,
       tone: toneTextClass(getScoreTone(Math.round(pillars.scoreAbsorcion))),
       tooltip:
-        'Porcentaje de tickets cerrados frente a los creados en los últimos 30 días. Verde: ≥ 70% (≥ 100% implica cola estable o decreciendo). Ámbar: 40–69%. Rojo: < 40%.',
+        tr('Porcentaje de tickets cerrados frente a los creados en los últimos 30 días. Verde: ≥ 70% (≥ 100% implica cola estable o decreciendo). Ámbar: 40–69%. Rojo: < 40%.'),
     },
     {
-      label: 'Ratio PR / Issue',
+      label: tr('Ratio PR / Issue'),
       value: `${formatDecimal(derived.prIssueRatio, 2)}x`,
-      subtext: `Presión pond.: ${formatDecimal(derived.weightedPressure1k, 1)} / 1k★`,
+      subtext: tr('Presión pond.: {0} / 1k★', formatDecimal(derived.weightedPressure1k, 1)),
       icon: Scale,
       tone: toneTextClass(
         derived.prIssueRatio > 1.2 && metrics.openPrs > 50
@@ -76,7 +77,7 @@ export function KpiGrid({ metrics, health, loading }: KpiGridProps) {
           : getScoreTone(Math.round(pillars.scoreEquilibrio))
       ),
       tooltip:
-        'Relación entre PRs abiertos e Issues abiertos. Óptimo: ≤ 0.5x (100 pts). Verde: ≤ 0.93x (pilar ≥70). Alerta estructural en rojo si supera 1.2x con más de 50 PRs abiertos.',
+        tr('Relación entre PRs abiertos e Issues abiertos. Óptimo: ≤ 0.5x (100 pts). Verde: ≤ 0.93x (pilar ≥70). Alerta estructural en rojo si supera 1.2x con más de 50 PRs abiertos.'),
     },
   ];
 

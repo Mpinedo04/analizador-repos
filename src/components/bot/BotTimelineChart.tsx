@@ -1,3 +1,4 @@
+import { tr, translateLabel, locale } from '../../i18n';
 import { AlertTriangle, ArrowUpRight, CheckCircle2, KeyRound } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import {
@@ -13,6 +14,7 @@ import type { BotActivityEvent, BotExactTimeline } from '../../types/github';
 import {
   BOT_ACTION_META,
   type BotRepoSummary,
+  buildBotBucketGrid,
   buildBotTimeBuckets,
   formatEventDateTime,
 } from '../../utils/botMonitor';
@@ -69,7 +71,7 @@ function TimelineDarkTooltip({
         </span>
       </div>
       {nonZero.length === 0 ? (
-        <p className="text-[11px] text-zinc-500">Sin actividad en este tramo</p>
+        <p className="text-[11px] text-zinc-500">{tr('Sin actividad en este tramo')}</p>
       ) : (
         <div className="space-y-1">
           {nonZero.map((item) => {
@@ -88,7 +90,7 @@ function TimelineDarkTooltip({
                     style={{
                       backgroundColor:
                         mode === 'repo'
-                          ? name === 'Otros'
+                          ? name === tr('Otros')
                             ? '#71717a'
                             : colorMap.get(name) ?? item.color
                           : item.color,
@@ -170,21 +172,27 @@ export function BotTimelineChart({
       useExactForCurrentView
         ? null
         : buildBotTimeBuckets(events, fromMs, toMs, localTopRepoNames),
-    [useExactForCurrentView, events, fromMs, toMs, localTopRepoNames]
+    [locale, useExactForCurrentView, events, fromMs, toMs, localTopRepoNames]
   );
 
   const granularityLabel = useExactForCurrentView
-    ? exactTimeline!.granularityLabel
-    : localBucketed?.granularityLabel ?? 'por tramo';
+    ? translateLabel(exactTimeline!.granularityLabel)
+    : translateLabel(localBucketed?.granularityLabel ?? tr('por tramo'));
 
   // Active series keys (respects unified repo hiding/soloing cleanly!)
   const { chartData, seriesKeys } = useMemo(() => {
     if (useExactForCurrentView && exactTimeline) {
+      // Keep cached counts while formatting their time intervals in the current locale.
+      const { specs } = buildBotBucketGrid(fromMs, toMs);
+      const buckets = exactTimeline.buckets.map((bucket, index) => ({
+        ...bucket, label: specs[index]?.label ?? bucket.label,
+        fullRange: specs[index]?.fullRange ?? bucket.fullRange,
+      }));
       if (groupMode === 'repo') {
         const includeOthers = exactTimeline.hasOthers && !hasHiddenRepos;
-        const keys = includeOthers ? [...visibleExactTop, 'Otros'] : visibleExactTop;
+        const keys = includeOthers ? [...visibleExactTop, tr('Otros')] : visibleExactTop;
 
-        const rows = exactTimeline.buckets.map((b) => {
+        const rows = buckets.map((b) => {
           const row: Record<string, string | number> = {
             label: b.label,
             fullRange: b.fullRange,
@@ -198,7 +206,7 @@ export function BotTimelineChart({
           }
           if (includeOthers) {
             const ov = b.repoCounts['Otros'] ?? 0;
-            row['Otros'] = ov;
+            row[tr('Otros')] = ov;
             sum += ov;
           }
           row.total = sum;
@@ -215,7 +223,7 @@ export function BotTimelineChart({
         BOT_ACTION_META.issue_solved.label,
         BOT_ACTION_META.issue_created.label,
       ];
-      const rows = exactTimeline.buckets.map((b) => {
+      const rows = buckets.map((b) => {
         const total =
           b.byKind.pr_created +
           b.byKind.pr_merged +
@@ -238,7 +246,7 @@ export function BotTimelineChart({
     const buckets = localBucketed?.buckets ?? [];
     if (groupMode === 'repo') {
       const hasOthers = repoSummaries.length > localTopRepoNames.length;
-      const keys = hasOthers ? [...localTopRepoNames, 'Otros'] : [...localTopRepoNames];
+      const keys = hasOthers ? [...localTopRepoNames, tr('Otros')] : [...localTopRepoNames];
       const topSet = new Set(localTopRepoNames);
 
       const rows = buckets.map((b) => {
@@ -254,7 +262,7 @@ export function BotTimelineChart({
         for (const [repoName, cnt] of Object.entries(b.counts)) {
           if (!topSet.has(repoName)) others += cnt;
         }
-        if (hasOthers) row['Otros'] = others;
+        if (hasOthers) row[tr('Otros')] = others;
         return row;
       });
       return { chartData: rows, seriesKeys: keys };
@@ -279,6 +287,9 @@ export function BotTimelineChart({
     }));
     return { chartData: rows, seriesKeys: keys };
   }, [
+    locale,
+    fromMs,
+    toMs,
     useExactForCurrentView,
     exactTimeline,
     groupMode,
@@ -298,13 +309,13 @@ export function BotTimelineChart({
         [BOT_ACTION_META.issue_created.label, BOT_ACTION_META.issue_created.color],
         [BOT_ACTION_META.triage_comment.label, BOT_ACTION_META.triage_comment.color],
       ]),
-    []
+    [locale]
   );
 
   if (events.length === 0 && !useExactGraphQL) {
     return (
       <div className="mt-4 rounded-xl border border-dashed border-zinc-800 bg-zinc-950/60 px-6 py-12 text-center text-xs text-zinc-400">
-        No hay actividad para graficar en el rango seleccionado.
+        {tr('No hay actividad para graficar en el rango seleccionado.')}
       </div>
     );
   }
@@ -317,10 +328,7 @@ export function BotTimelineChart({
           <div className="flex items-start gap-2">
             <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
             <span>
-              <strong>Muestra parcial sin token (REST):</strong> GitHub devuelve solo los 100
-              items más recientes por consulta, por lo que los días anteriores pueden aparecer
-              vacíos en bots muy activos. Conecta un GitHub Token para activar conteos exactos por
-              tramo vía GraphQL.
+              <strong>{tr('Muestra parcial sin token (REST):')}</strong> {tr('GitHub devuelve solo los 100 items más recientes por consulta, por lo que los días anteriores pueden aparecer vacíos en bots muy activos. Conecta un GitHub Token para activar conteos exactos por tramo vía GraphQL.')}
             </span>
           </div>
           {onOpenTokenModal && (
@@ -330,7 +338,7 @@ export function BotTimelineChart({
               className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-amber-500/20 px-3 py-1.5 text-[11px] font-semibold text-amber-100 hover:bg-amber-500/30"
             >
               <KeyRound className="h-3.5 w-3.5" />
-              Añadir Token
+              {tr('Añadir Token')}
             </button>
           )}
         </div>
@@ -341,19 +349,19 @@ export function BotTimelineChart({
         <div className="flex flex-wrap items-center gap-2 text-xs text-zinc-400">
           <span>
             {useExactForCurrentView && groupMode === 'repo'
-              ? 'PRs + issues creados exactos por repositorio'
-              : 'Distribución temporal adaptada al rango'}{' '}
+              ? tr('PRs + issues creados exactos por repositorio')
+              : tr('Distribución temporal adaptada al rango')}{' '}
             (<span className="font-mono text-zinc-200">{granularityLabel}</span>)
           </span>
 
           {useExactForCurrentView ? (
             <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 font-mono text-[10px] text-emerald-300">
               <CheckCircle2 className="h-3 w-3" />
-              Conteo exacto GraphQL (sin truncamiento)
+              {tr('Conteo exacto GraphQL (sin truncamiento)')}
             </span>
           ) : useSampledSubsetFallback ? (
             <span className="inline-flex items-center gap-1 rounded-full border border-cyan-500/30 bg-cyan-500/10 px-2 py-0.5 font-mono text-[10px] text-cyan-200">
-              Subconjunto filtrado · muestra estratificada ({events.length} eventos)
+              {tr('Subconjunto filtrado · muestra estratificada (')}{events.length} {tr('eventos)')}
             </span>
           ) : null}
         </div>
@@ -368,7 +376,7 @@ export function BotTimelineChart({
                 : 'text-zinc-400 hover:text-zinc-200'
             }`}
           >
-            Por repositorio
+            {tr('Por repositorio')}
           </button>
           <button
             type="button"
@@ -379,7 +387,7 @@ export function BotTimelineChart({
                 : 'text-zinc-400 hover:text-zinc-200'
             }`}
           >
-            Por tipo de acción
+            {tr('Por tipo de acción')}
           </button>
         </div>
       </div>
@@ -411,14 +419,14 @@ export function BotTimelineChart({
                   mode={groupMode}
                   colorMap={colorMap}
                   highlightedName={groupMode === 'repo' ? hoveredShortName : null}
-                  unitLabel={useExactGraphQL && groupMode === 'repo' ? 'creados' : 'acc.'}
+                  unitLabel={useExactGraphQL && groupMode === 'repo' ? tr('creados') : tr('acc.')}
                 />
               }
             />
             {seriesKeys.map((seriesKey) => {
               const fill =
                 groupMode === 'repo'
-                  ? seriesKey === 'Otros'
+                  ? seriesKey === tr('Otros')
                     ? '#52525b'
                     : colorMap.get(seriesKey) ?? '#818cf8'
                   : kindColorByLabel.get(seriesKey) ?? '#818cf8';
@@ -446,14 +454,14 @@ export function BotTimelineChart({
         <table className="w-full min-w-[680px] text-left text-xs">
           <thead>
             <tr className="border-b border-zinc-800/90 text-[11px] text-zinc-400">
-              <th className="px-3.5 py-2.5 font-medium">Repositorio</th>
-              <th className="px-3 py-2.5 text-right font-medium">% Actividad</th>
-              <th className="px-3 py-2.5 text-right font-medium">PRs creados</th>
-              <th className="px-3 py-2.5 text-right font-medium">PRs mergeados</th>
-              <th className="px-3 py-2.5 text-right font-medium">Issues resueltos</th>
+              <th className="px-3.5 py-2.5 font-medium">{tr('Repositorio')}</th>
+              <th className="px-3 py-2.5 text-right font-medium">{tr('% Actividad')}</th>
+              <th className="px-3 py-2.5 text-right font-medium">{tr('PRs creados')}</th>
+              <th className="px-3 py-2.5 text-right font-medium">{tr('PRs mergeados')}</th>
+              <th className="px-3 py-2.5 text-right font-medium">{tr('Issues resueltos')}</th>
               <th className="px-3 py-2.5 text-right font-medium">Triage / Issues</th>
-              <th className="px-3 py-2.5 text-right font-medium">Última actividad</th>
-              <th className="px-3 py-2.5 text-right font-medium">Salud</th>
+              <th className="px-3 py-2.5 text-right font-medium">{tr('Última actividad')}</th>
+              <th className="px-3 py-2.5 text-right font-medium">{tr('Salud')}</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-zinc-800/60">
@@ -507,10 +515,10 @@ export function BotTimelineChart({
                     <button
                       type="button"
                       onClick={() => onOpenRepoRadiography(repo.repoFullName)}
-                      title={`Abrir radiografía completa de ${repo.repoFullName}`}
+                      title={tr('Abrir radiografía completa de {0}', repo.repoFullName)}
                       className="inline-flex items-center gap-1 rounded-md border border-zinc-800 bg-zinc-900 px-2 py-1 text-[11px] font-medium text-zinc-300 transition-colors hover:border-indigo-500/40 hover:text-indigo-200"
                     >
-                      Radiografía
+                      {tr('Radiografía')}
                       <ArrowUpRight className="h-3 w-3" />
                     </button>
                   </td>

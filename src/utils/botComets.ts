@@ -1,3 +1,4 @@
+import { tr } from '../i18n';
 import type { BotActionKind, BotActivityEvent } from '../types/github';
 import {
   BOT_ACTION_META,
@@ -46,7 +47,7 @@ const ACTION_BADGES: Record<BotActionKind, string> = {
   pr_merged: '+1 merge',
   pr_created: '+1 PR',
   issue_solved: '+1 issue',
-  issue_created: '+1 reporte',
+  get issue_created() { return tr('+1 reporte'); },
   triage_comment: '+1 triage',
 };
 

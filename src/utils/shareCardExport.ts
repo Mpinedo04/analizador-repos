@@ -1,3 +1,4 @@
+import { tr, translateLabel, locale } from '../i18n';
 import type {
   AtlasLanguageStat,
   AtlasRepoModel,
@@ -47,7 +48,7 @@ const TONE_HEX: Record<ShareCardTone, string> = {
 };
 
 function todayLabel(): string {
-  return new Intl.DateTimeFormat('es-ES', {
+  return new Intl.DateTimeFormat(locale, {
     day: 'numeric',
     month: 'short',
     year: 'numeric',
@@ -70,31 +71,31 @@ export function buildRadiographyShareCard(analysis: RepoAnalysis): ShareCardPayl
 
   const bars: ShareCardBar[] = [
     {
-      label: 'Absorción (30d)',
+      label: tr('Absorción (30d)'),
       valueLabel: `${Math.round(health.pillars.scoreAbsorcion)}/100`,
       pct: health.pillars.scoreAbsorcion,
       color: TONE_HEX[getScoreTone(Math.round(health.pillars.scoreAbsorcion))],
     },
     {
-      label: 'Carga PRs',
+      label: tr('Carga PRs'),
       valueLabel: `${Math.round(health.pillars.scorePRs)}/100`,
       pct: health.pillars.scorePRs,
       color: TONE_HEX[getScoreTone(Math.round(health.pillars.scorePRs))],
     },
     {
-      label: 'Carga Issues',
+      label: tr('Carga Issues'),
       valueLabel: `${Math.round(health.pillars.scoreIssues)}/100`,
       pct: health.pillars.scoreIssues,
       color: TONE_HEX[getScoreTone(Math.round(health.pillars.scoreIssues))],
     },
     {
-      label: 'Equilibrio PR/Issue',
+      label: tr('Equilibrio PR/Issue'),
       valueLabel: `${Math.round(health.pillars.scoreEquilibrio)}/100`,
       pct: health.pillars.scoreEquilibrio,
       color: TONE_HEX[getScoreTone(Math.round(health.pillars.scoreEquilibrio))],
     },
     {
-      label: 'Frescura (+60d)',
+      label: tr('Frescura (+60d)'),
       valueLabel: `${Math.round(health.pillars.scoreFrescura)}/100`,
       pct: health.pillars.scoreFrescura,
       color: TONE_HEX[getScoreTone(Math.round(health.pillars.scoreFrescura))],
@@ -103,15 +104,15 @@ export function buildRadiographyShareCard(analysis: RepoAnalysis): ShareCardPayl
 
   return {
     kind: 'radiography',
-    eyebrow: 'RepoPulse · Radiografía',
+    eyebrow: tr('RepoPulse · Radiografía'),
     title: metadata.fullName,
-    subtitle: health.diagnosis.description,
-    badge: health.diagnosis.label,
+    subtitle: translateLabel(health.diagnosis.description),
+    badge: translateLabel(health.diagnosis.label),
     badgeTone: tone,
     score: health.globalScore,
     kpis: [
       {
-        label: 'Absorción 30d',
+        label: tr('Absorción 30d'),
         value: `${Math.round(health.derived.absorptionRate30d)}%`,
         tone: getScoreTone(Math.round(health.pillars.scoreAbsorcion)),
       },
@@ -121,7 +122,7 @@ export function buildRadiographyShareCard(analysis: RepoAnalysis): ShareCardPayl
         tone: 'indigo',
       },
       {
-        label: 'Estrellas',
+        label: tr('Estrellas'),
         value: formatCompactNumber(metadata.stars),
         tone: 'amber',
       },
@@ -146,16 +147,16 @@ export function buildComparatorShareCard(items: RepoAnalysis[]): ShareCardPayloa
 
   return {
     kind: 'comparator',
-    eyebrow: `RepoPulse · Comparador (${sorted.length} repos)`,
-    title: sorted.length === 1 ? sorted[0].fullName : `Ranking de salud · ${sorted.length} proyectos`,
-    subtitle: `Líder: ${sorted[0].metadata!.name} (${sorted[0].health!.globalScore}/100) · Atención prioritaria: ${sorted[sorted.length - 1].metadata!.name} (${sorted[sorted.length - 1].health!.globalScore}/100)`,
-    badge: `Salud media ${avgScore}/100`,
+    eyebrow: tr('RepoPulse · Comparador ({0} repos)', sorted.length),
+    title: sorted.length === 1 ? sorted[0].fullName : tr('Ranking de salud · {0} proyectos', sorted.length),
+    subtitle: tr('Líder: {0} ({1}/100) · Atención prioritaria: {2} ({3}/100)', sorted[0].metadata!.name, sorted[0].health!.globalScore, sorted[sorted.length - 1].metadata!.name, sorted[sorted.length - 1].health!.globalScore),
+    badge: tr('Salud media {0}/100', avgScore),
     badgeTone: tone,
     score: avgScore,
     kpis: [
-      { label: 'Repos analizados', value: String(sorted.length), tone: 'indigo' },
-      { label: 'PRs abiertos', value: formatCompactNumber(totalPrs), tone: 'amber' },
-      { label: 'Issues abiertos', value: formatCompactNumber(totalIssues), tone: 'emerald' },
+      { label: tr('Repos analizados'), value: String(sorted.length), tone: 'indigo' },
+      { label: tr('PRs abiertos'), value: formatCompactNumber(totalPrs), tone: 'amber' },
+      { label: tr('Issues abiertos'), value: formatCompactNumber(totalIssues), tone: 'emerald' },
     ],
     bars: sorted.slice(0, 5).map((r) => {
       const s = r.health!.globalScore;
@@ -194,7 +195,7 @@ export function buildAtlasShareCard(
   const sorted = [...visibleRepos].sort((a, b) => metricValue(b) - metricValue(a));
   const totalMetric = Math.max(1, sorted.reduce((s, r) => s + metricValue(r), 0));
   const exactBadge =
-    merged.totalPending === 0 ? '100% conteo exacto' : `Contando (${formatExactInt(merged.totalPending)} pend.)`;
+    merged.totalPending === 0 ? tr('100% conteo exacto') : tr('Contando ({0} pend.)', formatExactInt(merged.totalPending));
 
   const mainValue =
     metric === 'bytes'
@@ -205,26 +206,26 @@ export function buildAtlasShareCard(
 
   return {
     kind: 'atlas',
-    eyebrow: `RepoPulse · Tamaño repos (${sorted.length})`,
-    title: sorted.length === 1 ? sorted[0].fullName : `Mapa de código · ${sorted.length} repositorios`,
-    subtitle: `${formatExactInt(merged.totalFiles)} archivos · ${formatBytes(merged.totalBytes)} reales`,
+    eyebrow: tr('RepoPulse · Tamaño repos ({0})', sorted.length),
+    title: sorted.length === 1 ? sorted[0].fullName : tr('Mapa de código · {0} repositorios', sorted.length),
+    subtitle: tr('{0} archivos · {1} reales', formatExactInt(merged.totalFiles), formatBytes(merged.totalBytes)),
     badge: exactBadge,
     badgeTone: merged.totalPending === 0 ? 'emerald' : 'indigo',
     kpis: [
       {
         label:
           metric === 'bytes'
-            ? 'Tamaño real'
+            ? tr('Tamaño real')
             : metric === 'files'
-              ? 'Elementos totales'
+              ? tr('Elementos totales')
               : metric === 'nonBlank'
-                ? 'Sin vacías'
-                : 'Líneas exactas',
+                ? tr('Sin vacías')
+                : tr('Líneas exactas'),
         value: mainValue,
         tone: 'indigo',
       },
-      { label: 'Archivos totales', value: formatExactInt(merged.totalFiles), tone: 'emerald' },
-      { label: 'Tamaño en disco', value: formatBytes(merged.totalBytes), tone: 'amber' },
+      { label: tr('Archivos totales'), value: formatExactInt(merged.totalFiles), tone: 'emerald' },
+      { label: tr('Tamaño en disco'), value: formatBytes(merged.totalBytes), tone: 'amber' },
     ],
     bars: sorted.slice(0, 5).map((r, idx) => {
       const val = metricValue(r);
@@ -236,8 +237,8 @@ export function buildAtlasShareCard(
           metric === 'bytes'
             ? formatBytes(val)
             : metric === 'files'
-              ? `${formatCompactNumber(val)} arch.`
-              : `${formatCompactNumber(val)} lín.`,
+              ? tr('{0} arch.', formatCompactNumber(val))
+              : tr('{0} lín.', formatCompactNumber(val)),
         pct,
         color: colors[idx % colors.length],
       };
@@ -503,7 +504,7 @@ export function renderShareCardCanvas(
   } else if (payload.languages && payload.languages.length > 0) {
     ctx.font = '600 15px "JetBrains Mono", monospace';
     ctx.fillStyle = '#e4e4e7';
-    ctx.fillText('Composición por lenguaje', rightX + 20, botY + 34);
+    ctx.fillText(tr('Composición por lenguaje'), rightX + 20, botY + 34);
 
     const barX = rightX + 20;
     const barW = rightW - 40;
@@ -521,7 +522,7 @@ export function renderShareCardCanvas(
       ctx.fillRect(rightX + 20, ly - 10, 10, 10);
       ctx.font = '500 15px "Inter", system-ui, sans-serif';
       ctx.fillStyle = '#e4e4e7';
-      ctx.fillText(lang.language, rightX + 38, ly);
+      ctx.fillText(translateLabel(lang.language), rightX + 38, ly);
       ctx.textAlign = 'right';
       ctx.font = '600 15px "JetBrains Mono", monospace';
       ctx.fillStyle = '#a1a1aa';
@@ -531,17 +532,17 @@ export function renderShareCardCanvas(
   } else {
     ctx.font = '600 15px "JetBrains Mono", monospace';
     ctx.fillStyle = st.accent;
-    ctx.fillText('Telemetría de Cartera', rightX + 20, botY + 36);
+    ctx.fillText(tr('Telemetría de Cartera'), rightX + 20, botY + 36);
     ctx.font = '400 15px "Inter", system-ui, sans-serif';
     ctx.fillStyle = '#a1a1aa';
-    ctx.fillText('Salud comparada en tiempo real', rightX + 20, botY + 72);
-    ctx.fillText('100% cliente · Datos directos de GitHub', rightX + 20, botY + 100);
+    ctx.fillText(tr('Salud comparada en tiempo real'), rightX + 20, botY + 72);
+    ctx.fillText(tr('100% cliente · Datos directos de GitHub'), rightX + 20, botY + 100);
   }
 
   // Footer watermark
   ctx.font = '600 15px "JetBrains Mono", monospace';
   ctx.fillStyle = '#71717a';
-  ctx.fillText('RepoPulse · Salud real de repositorios GitHub', padX, H - 36);
+  ctx.fillText(tr('RepoPulse · Salud real de repositorios GitHub'), padX, H - 36);
 
   return canvas;
 }

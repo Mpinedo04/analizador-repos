@@ -1,3 +1,4 @@
+import { tr } from '../../i18n';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { demoHeat, demoTrack } from '../../data/demoAtlasData';
 import { CACHE_TTL_MS, getCachedBlobLines } from '../../services/storage';
@@ -74,7 +75,7 @@ export function useAtlasHistory(repos: AtlasRepoModel[], hasToken: boolean) {
     try {
       for (const repo of repos) {
         abort.signal.throwIfAborted();
-        notify(`${repo.name} · buscando commits…`);
+        notify(tr('{0} · buscando commits…', repo.name));
         if (next === 'heat') {
           const prev = results.get(repo.fullName);
           if (prev && !prev.more) continue;
@@ -93,7 +94,7 @@ export function useAtlasHistory(repos: AtlasRepoModel[], hasToken: boolean) {
       else setTracks(history);
     } catch (e) {
       if (!abort.signal.aborted)
-        setError(e instanceof Error ? e.message : 'No se pudo consultar el historial.');
+        setError(e instanceof Error ? e.message : tr('No se pudo consultar el historial.'));
     } finally {
       if (!abort.signal.aborted) setProgress('');
     }

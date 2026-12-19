@@ -1,9 +1,10 @@
+import { tr } from '../i18n';
 import {
   ArrowLeft, ArrowRight, BookOpen, ChevronDown, ChevronRight, CirclePlay,
   Gauge, GitPullRequest, History, KeyRound, Trash2, X,
 } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import { sections } from '../data/sections';
+import { getSections } from '../data/sections';
 import type { AppMode } from '../types/github';
 import { PILLAR_WEIGHTS } from '../utils/healthScore';
 
@@ -16,14 +17,14 @@ interface GuideSidebarProps {
   onOpenTokenModal: () => void;
 }
 
-const help = [
-  ['events', '¿Por qué bajaron los PRs?', GitPullRequest],
-  ['score', '¿Cómo se calcula la nota?', Gauge],
-  ['history', 'Historial de cambios', History],
-  ['token', 'Token y cuota de GitHub', KeyRound],
+const getHelp = () => [
+  ['events', tr('¿Por qué bajaron los PRs?'), GitPullRequest],
+  ['score', tr('¿Cómo se calcula la nota?'), Gauge],
+  ['history', tr('Historial de cambios'), History],
+  ['token', tr('Token y cuota de GitHub'), KeyRound],
 ] as const;
 
-type Topic = AppMode | typeof help[number][0];
+type Topic = AppMode | ReturnType<typeof getHelp>[number][0];
 type ModeGuide = {
   summary: string;
   steps: ReactNode[];
@@ -31,85 +32,85 @@ type ModeGuide = {
   demo: string;
 };
 
-const guides: Record<AppMode, ModeGuide> = {
+const getGuides = (): Record<AppMode, ModeGuide> => ({
   radiography: {
-    summary: 'Revisa la salud de un repo e investiga caídas de PRs.',
+    summary: tr('Revisa la salud de un repo e investiga caídas de PRs.'),
     steps: [
-      <>Pega la URL del repo o escribe <code>usuario/repo</code> y pulsa <strong>Analizar</strong>.</>,
-      <>En <strong>Resumen</strong>, busca el freno principal. En <strong>Pilares</strong>, mira cuánto pesa en la nota.</>,
-      <>Abre el <strong>Simulador</strong> para probar cambios sin alterar el informe real.</>,
+      <>{tr('Pega la URL del repo o escribe')} <code>{tr('usuario/repo')}</code> {tr('y pulsa')} <strong>{tr('Analizar')}</strong>.</>,
+      <>{tr('En')} <strong>{tr('Resumen')}</strong>{tr(', busca el freno principal. En')} <strong>{tr('Pilares')}</strong>{tr(', mira cuánto pesa en la nota.')}</>,
+      <>{tr('Abre el')} <strong>{tr('Simulador')}</strong> {tr('para probar cambios sin alterar el informe real.')}</>,
     ],
     details: [
-      ['¿Dónde veo los cierres de PRs?', <>En <strong>Evolución → Eventos de PRs</strong>. Elige un día para separar los PRs integrados de los cerrados sin merge. Con token, pulsa <strong>Investigar</strong> para ver quién los cerró.</>],
-      ['¿Qué gráfica elijo?', <><strong>Salud</strong> muestra la nota y sus pilares. <strong>Métricas brutas</strong> muestra la cola abierta. <strong>Flujo por tramo</strong> compara entradas y cierres de PRs e issues.</>],
-      ['¿Por qué hay una línea plana?', <>Un pilar puede mantenerse en 100. Por ejemplo, la frescura está al máximo mientras ningún PR o issue abierto lleve 60 días sin actividad. La zona ámbar indica que faltan datos.</>],
-      ['¿Cómo pruebo una mejora?', <>Si aparece <strong>Simular mejora</strong> en el resumen, púlsalo para probar la propuesta. En el simulador, <strong>Restablecer valores reales</strong> deshace los ajustes.</>],
-      ['¿Qué muestra el pulso ECG y la Tarjeta PNG?', <>El monitor ECG del resumen traduce en tiempo real la salud, absorción y frescura del repo a ritmo cardíaco. Pulsa <strong>Tarjeta PNG</strong> para previsualizar en 3D y descargar o copiar una ficha resumen lista para compartir. Además, pulsa <code>Ctrl+K</code> (o <code>⌘K</code>) en cualquier vista para saltar entre modos, acciones y archivos.</>],
+      [tr('¿Dónde veo los cierres de PRs?'), <>{tr('En')} <strong>{tr('Evolución → Eventos de PRs')}</strong>{tr('. Elige un día para separar los PRs integrados de los cerrados sin merge. Con token, pulsa')} <strong>{tr('Investigar')}</strong> {tr('para ver quién los cerró.')}</>],
+      [tr('¿Qué gráfica elijo?'), <><strong>{tr('Salud')}</strong> {tr('muestra la nota y sus pilares.')} <strong>{tr('Métricas brutas')}</strong> {tr('muestra la cola abierta.')} <strong>{tr('Flujo por tramo')}</strong> {tr('compara entradas y cierres de PRs e issues.')}</>],
+      [tr('¿Por qué hay una línea plana?'), <>{tr('Un pilar puede mantenerse en 100. Por ejemplo, la frescura está al máximo mientras ningún PR o issue abierto lleve 60 días sin actividad. La zona ámbar indica que faltan datos.')}</>],
+      [tr('¿Cómo pruebo una mejora?'), <>{tr('Si aparece')} <strong>{tr('Simular mejora')}</strong> {tr('en el resumen, púlsalo para probar la propuesta. En el simulador,')} <strong>{tr('Restablecer valores reales')}</strong> {tr('deshace los ajustes.')}</>],
+      [tr('¿Qué muestra el pulso ECG y la Tarjeta PNG?'), <>{tr('El monitor ECG del resumen traduce en tiempo real la salud, absorción y frescura del repo a ritmo cardíaco. Pulsa')} <strong>{tr('Tarjeta PNG')}</strong> {tr('para previsualizar en 3D y descargar o copiar una ficha resumen lista para compartir. Además, pulsa')} <code>Ctrl+K</code> {tr('(o')} <code>⌘K</code>{tr(') en cualquier vista para saltar entre modos, acciones y archivos.')}</>],
     ],
-    demo: 'Probar modo demo',
+    demo: tr('Probar modo demo'),
   },
   profile: {
-    summary: 'Mira qué repos reciben más atención y quién contribuye.',
+    summary: tr('Mira qué repos reciben más atención y quién contribuye.'),
     steps: [
-      <>Escribe un usuario u organización y pulsa <strong>Cargar repos</strong>.</>,
-      <>Marca al menos dos proyectos y pulsa <strong>Analizar seleccionados</strong> para ver el Radar.</>,
-      <>Pulsa <strong>Aislar</strong> para centrarte en un repo o abre su radiografía con <strong>↗</strong>.</>,
+      <>{tr('Escribe un usuario u organización y pulsa')} <strong>{tr('Cargar repos')}</strong>.</>,
+      <>{tr('Marca al menos dos proyectos y pulsa')} <strong>{tr('Analizar seleccionados')}</strong> {tr('para ver el Radar.')}</>,
+      <>{tr('Pulsa')} <strong>{tr('Aislar')}</strong> {tr('para centrarte en un repo o abre su radiografía con')} <strong>↗</strong>.</>,
     ],
     details: [
-      ['¿Cómo leo el Radar?', <>La atención se estima con los cierres de los últimos 30 días. En la matriz, más a la derecha significa más cierres y más arriba, mejor salud. Una burbuja grande indica más PRs e issues abiertos.</>],
-      ['¿Quién trabaja en varios repos?', <>En <strong>Desarrolladores compartidos</strong>, elige un periodo y activa <strong>Solo compartidos</strong>. Verás quién contribuyó a dos o más repos visibles.</>],
-      ['¿Cómo cambia el reparto?', <>Abre <strong>Flujo en el tiempo</strong> para ver seis semanas. Al ocultar un repo se recalcula el reparto entre los que siguen visibles.</>],
+      [tr('¿Cómo leo el Radar?'), <>{tr('La atención se estima con los cierres de los últimos 30 días. En la matriz, más a la derecha significa más cierres y más arriba, mejor salud. Una burbuja grande indica más PRs e issues abiertos.')}</>],
+      [tr('¿Quién trabaja en varios repos?'), <>{tr('En')} <strong>{tr('Desarrolladores compartidos')}</strong>{tr(', elige un periodo y activa')} <strong>{tr('Solo compartidos')}</strong>{tr('. Verás quién contribuyó a dos o más repos visibles.')}</>],
+      [tr('¿Cómo cambia el reparto?'), <>{tr('Abre')} <strong>{tr('Flujo en el tiempo')}</strong> {tr('para ver seis semanas. Al ocultar un repo se recalcula el reparto entre los que siguen visibles.')}</>],
     ],
-    demo: 'Probar perfil demo (storytold)',
+    demo: tr('Probar perfil demo (storytold)'),
   },
   comparator: {
-    summary: 'Compara varios proyectos y guarda tus listas.',
+    summary: tr('Compara varios proyectos y guarda tus listas.'),
     steps: [
-      <>Pulsa <strong>Añadir</strong> para usar un repo o <strong>Escanear</strong> para cargar varios de una cuenta.</>,
-      <>Elige una métrica. Pulsa una barra para abrir la radiografía de ese proyecto.</>,
-      <>Con <strong>Cara a cara</strong> puedes elegir dos repos. <strong>Ver todos</strong> recupera el conjunto.</>,
+      <>{tr('Pulsa')} <strong>{tr('Añadir')}</strong> {tr('para usar un repo o')} <strong>{tr('Escanear')}</strong> {tr('para cargar varios de una cuenta.')}</>,
+      <>{tr('Elige una métrica. Pulsa una barra para abrir la radiografía de ese proyecto.')}</>,
+      <>{tr('Con')} <strong>{tr('Cara a cara')}</strong> {tr('puedes elegir dos repos.')} <strong>{tr('Ver todos')}</strong> {tr('recupera el conjunto.')}</>,
     ],
     details: [
-      ['¿Qué proyecto ha mejorado?', <>Ordena la tabla por <strong>Evolución</strong>. Un guion indica que falta una medición comparable. Abre <strong>Columnas adicionales</strong> para ver más métricas.</>],
-      ['¿Cómo guardo la selección?', <>Pulsa <strong>Guardar lista actual</strong> y dale un nombre. La lista se guarda en este navegador.</>],
-      ['¿Qué es la presión ponderada?', <>Cada PR abierto cuenta el doble que un issue. La cifra se expresa por cada 1.000 estrellas, con una base mínima de 100.</>],
+      [tr('¿Qué proyecto ha mejorado?'), <>{tr('Ordena la tabla por')} <strong>{tr('Evolución')}</strong>{tr('. Un guion indica que falta una medición comparable. Abre')} <strong>{tr('Columnas adicionales')}</strong> {tr('para ver más métricas.')}</>],
+      [tr('¿Cómo guardo la selección?'), <>{tr('Pulsa')} <strong>{tr('Guardar lista actual')}</strong> {tr('y dale un nombre. La lista se guarda en este navegador.')}</>],
+      [tr('¿Qué es la presión ponderada?'), <>{tr('Cada PR abierto cuenta el doble que un issue. La cifra se expresa por cada 1.000 estrellas, con una base mínima de 100.')}</>],
     ],
-    demo: 'Cargar org demo (storytold)',
+    demo: tr('Cargar org demo (storytold)'),
   },
   bot: {
-    summary: 'Sigue la actividad del bot y la cola del equipo.',
+    summary: tr('Sigue la actividad del bot y la cola del equipo.'),
     steps: [
-      <>Escribe el nombre del bot, la app o el usuario. Puedes limitar la búsqueda a un repo o una organización.</>,
-      <>Elige las fechas y pulsa <strong>Monitorizar</strong>. En una organización puedes seleccionar hasta 12 repos.</>,
-      <>Abre <strong>Registro de trabajo</strong> para ver sus acciones y los enlaces a GitHub.</>,
+      <>{tr('Escribe el nombre del bot, la app o el usuario. Puedes limitar la búsqueda a un repo o una organización.')}</>,
+      <>{tr('Elige las fechas y pulsa')} <strong>{tr('Monitorizar')}</strong>{tr('. En una organización puedes seleccionar hasta 12 repos.')}</>,
+      <>{tr('Abre')} <strong>{tr('Registro de trabajo')}</strong> {tr('para ver sus acciones y los enlaces a GitHub.')}</>,
     ],
     details: [
-      ['¿Está bajando la cola del equipo?', <>Con token, abre <strong>Saneamiento del Backlog → Backlog acumulado</strong>. Elige <strong>PRs reales</strong> o <strong>Issues</strong>. Incluye el trabajo de todo el equipo y excluye los lotes que hayas configurado.</>],
-      ['¿En qué repos trabaja el bot?', <>El <strong>Mapa animado de ruta</strong> muestra sus saltos entre repos con estelas de cometas por tipo de acción (merge, PR, issue o triage) y contadores flotantes <code>+1</code>. En <strong>Actividad en el tiempo</strong> puedes agrupar las acciones por tipo o proyecto.</>],
-      ['¿Qué provocó una caída de PRs?', <>Para investigar un día concreto de un repo, ve a <strong>Radiografía → Evolución → Eventos de PRs</strong>. Allí puedes distinguir merges, cierres y lotes.</>],
+      [tr('¿Está bajando la cola del equipo?'), <>{tr('Con token, abre')} <strong>{tr('Saneamiento del Backlog → Backlog acumulado')}</strong>{tr('. Elige')} <strong>{tr('PRs reales')}</strong> {tr('o')} <strong>Issues</strong>{tr('. Incluye el trabajo de todo el equipo y excluye los lotes que hayas configurado.')}</>],
+      [tr('¿En qué repos trabaja el bot?'), <>{tr('El')} <strong>{tr('Mapa animado de ruta')}</strong> {tr('muestra sus saltos entre repos con estelas de cometas por tipo de acción (merge, PR, issue o triage) y contadores flotantes')} <code>+1</code>{tr('. En')} <strong>{tr('Actividad en el tiempo')}</strong> {tr('puedes agrupar las acciones por tipo o proyecto.')}</>],
+      [tr('¿Qué provocó una caída de PRs?'), <>{tr('Para investigar un día concreto de un repo, ve a')} <strong>{tr('Radiografía → Evolución → Eventos de PRs')}</strong>{tr('. Allí puedes distinguir merges, cierres y lotes.')}</>],
     ],
-    demo: 'Probar Demo AutoCraft',
+    demo: tr('Probar Demo AutoCraft'),
   },
   atlas: {
-    summary: 'Explora el tamaño, la actividad y la evolución de tus repos en 2D y 3D.',
+    summary: tr('Explora el tamaño, la actividad y la evolución de tus repos en 2D y 3D.'),
     steps: [
-      <>Añade repos individuales con <code>usuario/repo</code>, abre el selector de <strong>Usuario / Org</strong> para marcar varios a la vez o importa una lista.</>,
-      <>Pulsa cualquier <strong>bola</strong> (repositorio o carpeta) para desplegar sus subcarpetas y archivos. El tamaño es proporcional entre todos los repos cargados.</>,
-      <>Elige <strong>Calor · 30 d</strong> para ver dónde se trabaja o <strong>Evolución</strong> para reproducir los cambios. Vuelve a <strong>Tamaño</strong> para comparar líneas.</>,
+      <>{tr('Añade repos individuales con')} <code>{tr('usuario/repo')}</code>{tr(', abre el selector de')} <strong>{tr('Usuario / Org')}</strong> {tr('para marcar varios a la vez o importa una lista.')}</>,
+      <>{tr('Pulsa cualquier')} <strong>{tr('bola')}</strong> {tr('(repositorio o carpeta) para desplegar sus subcarpetas y archivos. El tamaño es proporcional entre todos los repos cargados.')}</>,
+      <>{tr('Elige')} <strong>{tr('Calor · 30 d')}</strong> {tr('para ver dónde se trabaja o')} <strong>{tr('Evolución')}</strong> {tr('para reproducir los cambios. Vuelve a')} <strong>{tr('Tamaño')}</strong> {tr('para comparar líneas.')}</>,
     ],
     details: [
-      ['¿Dónde se concentra la actividad?', <>En <strong>Calor</strong>, cada commit cuenta una vez por ruta. Azul indica cero, naranja de uno a cinco y rojo seis o más. El gris indica que faltan datos. Pulsa un archivo del <strong>Inspector</strong> para localizarlo. La lista ordena por bytes × commits.</>],
-      ['¿Cómo funciona la reproducción?', <>En <strong>Evolución</strong>, pulsa ▶ o arrastra por las barras. Su altura indica el tamaño total. Cada repo aparece desde su primer commit y muestra su última versión muestreada hasta esa fecha. Los anillos reflejan los lenguajes por bytes.</>],
-      ['¿Cuánta cuota usa el historial?', <>Las dos vistas consultan GitHub solo al abrirlas y reutilizan datos durante 15 minutos. Calor empieza con hasta 30 commits por repo. Si hay más, puedes ampliar la muestra. Evolución toma hasta 10 versiones por repo. Con poca cuota se reducen las consultas.</>],
-      ['¿Qué significan las formas y los colores?', <>Las <strong>bolas</strong> son repositorios y carpetas coloreados por nivel de profundidad (Nivel 0 índigo, Nivel 1 cian, Nivel 2 esmeralda, Nivel 3 ámbar…). Su anillo exterior muestra el reparto de lenguajes. Los <strong>cuadrados</strong> (en 2D) o <strong>cubos</strong> (en 3D) son archivos coloreados según su lenguaje de programación.</>],
-      ['¿Cómo cuenta las líneas de código exactas?', <>Descarga el árbol recursivo del repo y lee los archivos de texto (hasta 1 MB, excluyendo binarios y enlaces simbólicos) contando líneas totales y sin vacías, exactamente como un análisis real archivo a archivo. Mientras cuenta, indica el progreso real y nunca inventa cifras.</>],
-      ['¿Cómo ahorra cuota el recuento de líneas?', <>En repos públicos lee el texto exacto fijado al commit vía <code>raw.githubusercontent.com</code> sin consumir cuota de tu token API. En repos privados usa lotes GraphQL serializados (~40 archivos por consulta). Además cada archivo se guarda por su hash <code>SHA</code> inmutable en este navegador, y puedes limpiarlo con <strong>Caché</strong>.</>],
-      ['¿Cómo ordeno por tamaño y leo el código de un archivo?', <>Pulsa <strong>Ordenar por tamaño</strong> (en 2D o 3D) para alinear carpetas (bolas) y archivos (cuadrados/cubos) en dos cuadrículas de mayor a menor. Si además filtras por un <strong>lenguaje</strong> en la leyenda, la cuadrícula se recompacta mostrando únicamente los archivos de ese lenguaje (al quitar el filtro o volver a pulsarlo vuelve a la cuadrícula original). Al pasar el ratón sobre cualquier archivo verás una <strong>vista previa rápida del código</strong>, y al hacer <strong>doble clic izquierdo</strong> se abre el visor completo dentro de la propia página.</>],
-      ['¿Qué hacen Tour, Rayos X, Ctrl+K y Tarjeta PNG?', <><strong>Tour</strong> vuela automáticamente por los módulos principales (o los archivos más activos en Calor). <strong>Rayos X</strong> aísla visualmente un lenguaje atenuando el resto. Con <code>Ctrl+K</code> puedes buscar cualquier archivo cargado y volar directo a él, y <strong>Tarjeta PNG</strong> exporta el resumen visual en alta resolución.</>],
+      [tr('¿Dónde se concentra la actividad?'), <>{tr('En')} <strong>{tr('Calor')}</strong>{tr(', cada commit cuenta una vez por ruta. Azul indica cero, naranja de uno a cinco y rojo seis o más. El gris indica que faltan datos. Pulsa un archivo del')} <strong>Inspector</strong> {tr('para localizarlo. La lista ordena por bytes × commits.')}</>],
+      [tr('¿Cómo funciona la reproducción?'), <>{tr('En')} <strong>{tr('Evolución')}</strong>{tr(', pulsa ▶ o arrastra por las barras. Su altura indica el tamaño total. Cada repo aparece desde su primer commit y muestra su última versión muestreada hasta esa fecha. Los anillos reflejan los lenguajes por bytes.')}</>],
+      [tr('¿Cuánta cuota usa el historial?'), <>{tr('Las dos vistas consultan GitHub solo al abrirlas y reutilizan datos durante 15 minutos. Calor empieza con hasta 30 commits por repo. Si hay más, puedes ampliar la muestra. Evolución toma hasta 10 versiones por repo. Con poca cuota se reducen las consultas.')}</>],
+      [tr('¿Qué significan las formas y los colores?'), <>{tr('Las')} <strong>{tr('bolas')}</strong> {tr('son repositorios y carpetas coloreados por nivel de profundidad (Nivel 0 índigo, Nivel 1 cian, Nivel 2 esmeralda, Nivel 3 ámbar…). Su anillo exterior muestra el reparto de lenguajes. Los')} <strong>{tr('cuadrados')}</strong> {tr('(en 2D) o')} <strong>{tr('cubos')}</strong> {tr('(en 3D) son archivos coloreados según su lenguaje de programación.')}</>],
+      [tr('¿Cómo cuenta las líneas de código exactas?'), <>{tr('Descarga el árbol recursivo del repo y lee los archivos de texto (hasta 1 MB, excluyendo binarios y enlaces simbólicos) contando líneas totales y sin vacías, exactamente como un análisis real archivo a archivo. Mientras cuenta, indica el progreso real y nunca inventa cifras.')}</>],
+      [tr('¿Cómo ahorra cuota el recuento de líneas?'), <>{tr('En repos públicos lee el texto exacto fijado al commit vía')} <code>raw.githubusercontent.com</code> {tr('sin consumir cuota de tu token API. En repos privados usa lotes GraphQL serializados (~40 archivos por consulta). Además cada archivo se guarda por su hash')} <code>SHA</code> {tr('inmutable en este navegador, y puedes limpiarlo con')} <strong>{tr('Caché')}</strong>.</>],
+      [tr('¿Cómo ordeno por tamaño y leo el código de un archivo?'), <>{tr('Pulsa')} <strong>{tr('Ordenar por tamaño')}</strong> {tr('(en 2D o 3D) para alinear carpetas (bolas) y archivos (cuadrados/cubos) en dos cuadrículas de mayor a menor. Si además filtras por un')} <strong>{tr('lenguaje')}</strong> {tr('en la leyenda, la cuadrícula se recompacta mostrando únicamente los archivos de ese lenguaje (al quitar el filtro o volver a pulsarlo vuelve a la cuadrícula original). Al pasar el ratón sobre cualquier archivo verás una')} <strong>{tr('vista previa rápida del código')}</strong>{tr(', y al hacer')} <strong>{tr('doble clic izquierdo')}</strong> {tr('se abre el visor completo dentro de la propia página.')}</>],
+      [tr('¿Qué hacen Tour, Rayos X, Ctrl+K y Tarjeta PNG?'), <><strong>Tour</strong> {tr('vuela automáticamente por los módulos principales (o los archivos más activos en Calor).')} <strong>{tr('Rayos X')}</strong> {tr('aísla visualmente un lenguaje atenuando el resto. Con')} <code>Ctrl+K</code> {tr('puedes buscar cualquier archivo cargado y volar directo a él, y')} <strong>{tr('Tarjeta PNG')}</strong> {tr('exporta el resumen visual en alta resolución.')}</>],
     ],
-    demo: 'Probar demo (5 repos storytold)',
+    demo: tr('Probar demo (5 repos storytold)'),
   },
-};
+});
 
 function Steps({ items }: { items: ReactNode[] }) {
   return (
@@ -132,15 +133,15 @@ function More({ title, children }: { title: string; children: ReactNode }) {
 }
 
 function ModeArticle({ topic }: { topic: AppMode }) {
-  const guide = guides[topic];
+  const guide = getGuides()[topic];
   return (
     <>
       <Steps items={guide.steps} />
       <p className="rp-guide-example">
         <CirclePlay size={17} aria-hidden />
-        <span>Para practicar sin conexión, pulsa <strong>{guide.demo}</strong>. Los datos son simulados.</span>
+        <span>{tr('Para practicar sin conexión, pulsa')} <strong>{guide.demo}</strong>{tr('. Los datos son simulados.')}</span>
       </p>
-      <h4 className="rp-guide-label">Más detalles</h4>
+      <h4 className="rp-guide-label">{tr('Más detalles')}</h4>
       {guide.details.map(([title, answer]) => <More key={title} title={title}>{answer}</More>)}
     </>
   );
@@ -149,64 +150,64 @@ function ModeArticle({ topic }: { topic: AppMode }) {
 function EventsArticle() {
   return (
     <>
-      <p className="rp-guide-path">Radiografía → Evolución → Eventos de PRs</p>
+      <p className="rp-guide-path">{tr('Radiografía → Evolución → Eventos de PRs')}</p>
       <Steps items={[
-        <>Analiza un repo y elige un día en la gráfica. La línea azul estima cuántos PRs quedaron abiertos.</>,
-        <>Compara las entradas con los cierres. Cada PR integrado cuenta como un cierre.</>,
-        <>Activa <strong>Excluir lotes de integración</strong> y comprueba si cambia el balance.</>,
+        <>{tr('Analiza un repo y elige un día en la gráfica. La línea azul estima cuántos PRs quedaron abiertos.')}</>,
+        <>{tr('Compara las entradas con los cierres. Cada PR integrado cuenta como un cierre.')}</>,
+        <>{tr('Activa')} <strong>{tr('Excluir lotes de integración')}</strong> {tr('y comprueba si cambia el balance.')}</>,
       ]} />
       <div className="rp-guide-balance">
-        <h4>Ejemplo de un día</h4>
-        <div><span>PRs nuevos</span><strong className="text-violet-300">+8</strong></div>
-        <div><span>Con merge</span><strong className="text-emerald-300">−10</strong></div>
-        <div><span>Sin merge</span><strong className="text-amber-300">−4</strong></div>
-        <div><strong>Cambio en la cola</strong><strong>−6 PRs</strong></div>
+        <h4>{tr('Ejemplo de un día')}</h4>
+        <div><span>{tr('PRs nuevos')}</span><strong className="text-violet-300">+8</strong></div>
+        <div><span>{tr('Con merge')}</span><strong className="text-emerald-300">−10</strong></div>
+        <div><span>{tr('Sin merge')}</span><strong className="text-amber-300">−4</strong></div>
+        <div><strong>{tr('Cambio en la cola')}</strong><strong>−6 PRs</strong></div>
       </div>
-      <More title="¿Qué marcan los puntos blancos?">
-        Señalan días con cambios fuertes en entradas o cierres. Los días se calculan en UTC. Hoy todavía puede faltar actividad.
+      <More title={tr('¿Qué marcan los puntos blancos?')}>
+        {tr('Señalan días con cambios fuertes en entradas o cierres. Los días se calculan en UTC. Hoy todavía puede faltar actividad.')}
       </More>
-      <More title="¿Quién cerró los PRs?">
-        Con token, pulsa <strong>Investigar</strong> para ver hasta 1.000 cierres del día. El autor y quien cierra pueden ser distintos. Si coinciden muchos cierres con un lote, comprueba los PRs citados en su descripción.
+      <More title={tr('¿Quién cerró los PRs?')}>
+        {tr('Con token, pulsa')} <strong>{tr('Investigar')}</strong> {tr('para ver hasta 1.000 cierres del día. El autor y quien cierra pueden ser distintos. Si coinciden muchos cierres con un lote, comprueba los PRs citados en su descripción.')}
       </More>
     </>
   );
 }
 
-const pillars = [
-  ['absorcion', 'Absorción', 'Cierres frente a entradas en 30 días.'],
-  ['prs', 'Carga de PRs', 'PRs abiertos por cada 1.000 estrellas.'],
-  ['issues', 'Carga de issues', 'Issues abiertos por cada 1.000 estrellas.'],
-  ['equilibrio', 'Equilibrio', 'Proporción entre PRs e issues abiertos.'],
-  ['frescura', 'Frescura', 'Parte de la cola con actividad en 60 días.'],
+const getPillars = () => [
+  ['absorcion', tr('Absorción'), tr('Cierres frente a entradas en 30 días.')],
+  ['prs', tr('Carga de PRs'), tr('PRs abiertos por cada 1.000 estrellas.')],
+  ['issues', tr('Carga de issues'), tr('Issues abiertos por cada 1.000 estrellas.')],
+  ['equilibrio', tr('Equilibrio'), tr('Proporción entre PRs e issues abiertos.')],
+  ['frescura', tr('Frescura'), tr('Parte de la cola con actividad en 60 días.')],
 ] as const;
 
 function ScoreArticle() {
   return (
     <>
-      <p>La nota combina cinco pilares. En <strong>Radiografía → Pilares → Ver fórmulas</strong> puedes consultar el cálculo.</p>
+      <p>{tr('La nota combina cinco pilares. En')} <strong>{tr('Radiografía → Pilares → Ver fórmulas')}</strong> {tr('puedes consultar el cálculo.')}</p>
       <div className="rp-guide-scale">
-        <span className="text-rose-300"><b>0–39</b>Saturado</span>
-        <span className="text-amber-300"><b>40–69</b>Congestionado</span>
-        <span className="text-emerald-300"><b>70–100</b>Saludable</span>
+        <span className="text-rose-300"><b>0–39</b>{tr('Saturado')}</span>
+        <span className="text-amber-300"><b>40–69</b>{tr('Congestionado')}</span>
+        <span className="text-emerald-300"><b>70–100</b>{tr('Saludable')}</span>
       </div>
       <dl className="rp-guide-pillars">
-        {pillars.map(([key, title, description]) => (
+        {getPillars().map(([key, title, description]) => (
           <div key={key}>
             <dt><strong>{title}</strong><span>{Math.round(PILLAR_WEIGHTS[key] * 100)} %</span></dt>
             <dd>{description}</dd>
           </div>
         ))}
       </dl>
-      <More title="¿Por qué hay una alerta con buena nota?">
-        <p>El diagnóstico da prioridad a dos señales.</p>
-        <p><strong>Revisión atascada.</strong> Hay más de 50 PRs y más de 1,2 PRs por issue.</p>
-        <p><strong>Deuda acumulada.</strong> Más del 60 % de la cola lleva 60 días sin actividad y la absorción es inferior al 40 %.</p>
+      <More title={tr('¿Por qué hay una alerta con buena nota?')}>
+        <p>{tr('El diagnóstico da prioridad a dos señales.')}</p>
+        <p><strong>{tr('Revisión atascada.')}</strong> {tr('Hay más de 50 PRs y más de 1,2 PRs por issue.')}</p>
+        <p><strong>{tr('Deuda acumulada.')}</strong> {tr('Más del 60 % de la cola lleva 60 días sin actividad y la absorción es inferior al 40 %.')}</p>
       </More>
-      <More title="¿Qué significa un 100 % de absorción?">
-        Si hubo entradas, el equipo cerró tantos PRs e issues como recibió. Por encima del 100 % reduce la cola. Si tampoco hay nada abierto ni actividad en 30 días, verás <strong>Estable / Sin actividad reciente</strong>.
+      <More title={tr('¿Qué significa un 100 % de absorción?')}>
+        {tr('Si hubo entradas, el equipo cerró tantos PRs e issues como recibió. Por encima del 100 % reduce la cola. Si tampoco hay nada abierto ni actividad en 30 días, verás')} <strong>{tr('Estable / Sin actividad reciente')}</strong>.
       </More>
-      <More title="¿Qué es el Bus Factor?">
-        Indica cuánto trabajo concentran pocos autores. Con al menos cinco commits en la muestra, hay un aviso si los dos primeros autores superan el 70 %.
+      <More title={tr('¿Qué es el Bus Factor?')}>
+        {tr('Indica cuánto trabajo concentran pocos autores. Con al menos cinco commits en la muestra, hay un aviso si los dos primeros autores superan el 70 %.')}
       </More>
     </>
   );
@@ -215,29 +216,29 @@ function ScoreArticle() {
 function HistoryArticle({ onClearHistory }: Pick<GuideSidebarProps, 'onClearHistory'>) {
   const [status, setStatus] = useState('');
   function clear() {
-    if (window.confirm('¿Borrar todas las mediciones de cambios de este navegador?')) {
-      setStatus(onClearHistory() ? 'Historial borrado.' : 'No se pudo borrar el historial.');
+    if (window.confirm(tr('¿Borrar todas las mediciones de cambios de este navegador?'))) {
+      setStatus(onClearHistory() ? tr('Historial borrado.') : tr('No se pudo borrar el historial.'));
     }
   }
 
   return (
     <>
-      <p><strong>¿Qué ha cambiado?</strong> compara las dos últimas mediciones completas guardadas en este navegador.</p>
+      <p><strong>{tr('¿Qué ha cambiado?')}</strong> {tr('compara las dos últimas mediciones completas guardadas en este navegador.')}</p>
       <Steps items={[
-        <>Analiza un repo para tener una referencia.</>,
-        <>Pulsa <strong>Actualizar</strong> en el informe o repite el análisis tras 15 minutos.</>,
-        <>Abre <strong>¿Qué ha cambiado?</strong> para ver qué pilares movieron la nota.</>,
+        <>{tr('Analiza un repo para tener una referencia.')}</>,
+        <>{tr('Pulsa')} <strong>{tr('Actualizar')}</strong> {tr('en el informe o repite el análisis tras 15 minutos.')}</>,
+        <>{tr('Abre')} <strong>{tr('¿Qué ha cambiado?')}</strong> {tr('para ver qué pilares movieron la nota.')}</>,
       ]} />
-      <More title="¿Por qué no veo diferencias?">
-        Los datos de caché, las simulaciones y los informes parciales no crean mediciones. Las demos usan ejemplos ficticios.
+      <More title={tr('¿Por qué no veo diferencias?')}>
+        {tr('Los datos de caché, las simulaciones y los informes parciales no crean mediciones. Las demos usan ejemplos ficticios.')}
       </More>
-      <More title="¿Cómo comparo la actividad de un bot?">
-        Repite la consulta con el mismo bot, alcance, repos y rango. Las fechas personalizadas deben coincidir. Muestra todos los repos y comprueba que la fuente y la cobertura sean las mismas.
+      <More title={tr('¿Cómo comparo la actividad de un bot?')}>
+        {tr('Repite la consulta con el mismo bot, alcance, repos y rango. Las fechas personalizadas deben coincidir. Muestra todos los repos y comprueba que la fuente y la cobertura sean las mismas.')}
       </More>
       <div className="mt-6 space-y-2">
-        <p>Al borrar las mediciones conservas tus listas, el token y la caché.</p>
+        <p>{tr('Al borrar las mediciones conservas tus listas, el token y la caché.')}</p>
         <button type="button" className="rp-control !text-rose-300" onClick={clear}>
-          <Trash2 size={15} /> Borrar historial de cambios
+          <Trash2 size={15} /> {tr('Borrar historial de cambios')}
         </button>
         <p role="status">{status}</p>
       </div>
@@ -248,17 +249,17 @@ function HistoryArticle({ onClearHistory }: Pick<GuideSidebarProps, 'onClearHist
 function TokenArticle({ hasToken, onOpenTokenModal }: Pick<GuideSidebarProps, 'hasToken' | 'onOpenTokenModal'>) {
   return (
     <>
-      <p>Pulsa el indicador <strong>API</strong> de la cabecera para consultar la cuota disponible.</p>
-      <p className="mt-3"><strong>Sin token</strong> puedes analizar repos públicos. Las gráficas usan una muestra reciente y avisan si falta cobertura.</p>
-      <p className="mt-3"><strong>Con token</strong> tienes más consultas, fechas anteriores en Eventos de PRs y acceso al saneamiento del Monitor Bot.</p>
+      <p>{tr('Pulsa el indicador')} <strong>API</strong> {tr('de la cabecera para consultar la cuota disponible.')}</p>
+      <p className="mt-3"><strong>{tr('Sin token')}</strong> {tr('puedes analizar repos públicos. Las gráficas usan una muestra reciente y avisan si falta cobertura.')}</p>
+      <p className="mt-3"><strong>{tr('Con token')}</strong> {tr('tienes más consultas, fechas anteriores en Eventos de PRs y acceso al saneamiento del Monitor Bot.')}</p>
       <button type="button" className="rp-control my-5 w-full" onClick={onOpenTokenModal}>
-        <KeyRound size={15} />{hasToken ? 'Gestionar GitHub Token' : 'Configurar GitHub Token'}
+        <KeyRound size={15} />{hasToken ? tr('Gestionar GitHub Token') : tr('Configurar GitHub Token')}
       </button>
-      <More title="¿Dónde se guarda mi token?">
-        En este navegador. Se envía a GitHub al hacer consultas. Puedes retirarlo desde <strong>Token activo → Eliminar token</strong>.
+      <More title={tr('¿Dónde se guarda mi token?')}>
+        {tr('En este navegador. Se envía a GitHub al hacer consultas. Puedes retirarlo desde')} <strong>{tr('Token activo → Eliminar token')}</strong>.
       </More>
-      <More title="¿Qué hago si agoto la cuota?">
-        Espera a que se renueve o usa una demo sin conexión. RepoPulse reutiliza las respuestas durante 15 minutos para ahorrar consultas.
+      <More title={tr('¿Qué hago si agoto la cuota?')}>
+        {tr('Espera a que se renueve o usa una demo sin conexión. RepoPulse reutiliza las respuestas durante 15 minutos para ahorrar consultas.')}
       </More>
     </>
   );
@@ -272,6 +273,9 @@ export function GuideSidebar({ mode, onNavigate, onClearHistory, hasToken, onClo
   const backButton = useRef<HTMLButtonElement>(null);
   const scroll = useRef<HTMLDivElement>(null);
   const previous = useRef<{ id: Topic; top: number } | null>(null);
+  const sections = getSections();
+  const help = getHelp();
+  const guides = getGuides();
   const section = sections.find(([key]) => key === topic);
   const article = section ?? help.find(([key]) => key === topic);
   const Icon = article?.[2];
@@ -328,13 +332,13 @@ export function GuideSidebar({ mode, onNavigate, onClearHistory, hasToken, onClo
     <>
       <div className="rp-guide-header">
         {topic ? (
-          <button type="button" ref={backButton} onClick={() => setTopic(null)} aria-label="Volver a la guía rápida">
-            <ArrowLeft size={17} /> Guía rápida
+          <button type="button" ref={backButton} onClick={() => setTopic(null)} aria-label={tr('Volver a la guía rápida')}>
+            <ArrowLeft size={17} /> {tr('Guía rápida')}
           </button>
         ) : (
-          <h2><BookOpen size={19} /> Guía rápida</h2>
+          <h2><BookOpen size={19} /> {tr('Guía rápida')}</h2>
         )}
-        <button type="button" onClick={onClose} ref={closeButton} aria-label="Cerrar guía">
+        <button type="button" onClick={onClose} ref={closeButton} aria-label={tr('Cerrar guía')}>
           <X size={18} />
         </button>
       </div>
@@ -353,28 +357,28 @@ export function GuideSidebar({ mode, onNavigate, onClearHistory, hasToken, onClo
                 if (mobile) onClose();
                 else backButton.current?.focus();
               }}>
-                {mode === destination[0] ? 'Volver a' : 'Ir a'} {destination[1]} <ArrowRight size={16} />
+                {mode === destination[0] ? tr('Volver a') : tr('Ir a')} {destination[1]} <ArrowRight size={16} />
               </button>
             )}
           </div>
         ) : (
           <>
-            <h3 className="rp-guide-label">Paso a paso</h3>
+            <h3 className="rp-guide-label">{tr('Paso a paso')}</h3>
             <div className="space-y-2">
               {sections.map(([key, title, Symbol]) => (
                 <button type="button" key={key} className="rp-guide-card" data-topic={key}
-                  onClick={() => open(key)} aria-label={`Ver pasos de ${title}`}
+                  onClick={() => open(key)} aria-label={tr('Ver pasos de {0}', title)}
                   aria-describedby={`guide-${key}`} aria-current={mode === key ? 'location' : undefined}>
                   <span className="rp-guide-icon"><Symbol size={19} /></span>
                   <span>
-                    <strong>{title}{mode === key && <small>En uso</small>}</strong>
+                    <strong>{title}{mode === key && <small>{tr('En uso')}</small>}</strong>
                     <span id={`guide-${key}`}>{guides[key].summary}</span>
                   </span>
                   <ChevronRight size={16} />
                 </button>
               ))}
             </div>
-            <h3 className="rp-guide-label mt-6">Consultas rápidas</h3>
+            <h3 className="rp-guide-label mt-6">{tr('Consultas rápidas')}</h3>
             {help.map(([key, title, Symbol]) => (
               <button key={key} type="button" className="rp-guide-link" data-topic={key} onClick={() => open(key)}>
                 <Symbol size={16} />{title}<ChevronRight size={15} />
@@ -388,12 +392,12 @@ export function GuideSidebar({ mode, onNavigate, onClearHistory, hasToken, onClo
 
   // The wide guide stays docked. A native dialog keeps keyboard focus inside the mobile drawer.
   return mobile ? (
-    <dialog ref={dialog} id="quick-guide" className="rp-guide" aria-label="Guía rápida de RepoPulse" aria-modal="true"
+    <dialog ref={dialog} id="quick-guide" className="rp-guide" aria-label={tr('Guía rápida de RepoPulse')} aria-modal="true"
       onCancel={event => { event.preventDefault(); onClose(); }}
       onClick={event => { if (event.target === event.currentTarget) onClose(); }}>
       {content}
     </dialog>
   ) : (
-    <aside id="quick-guide" className="rp-guide" aria-label="Guía rápida de RepoPulse">{content}</aside>
+    <aside id="quick-guide" className="rp-guide" aria-label={tr('Guía rápida de RepoPulse')}>{content}</aside>
   );
 }

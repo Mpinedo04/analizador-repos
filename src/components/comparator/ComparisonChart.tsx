@@ -1,3 +1,4 @@
+import { tr, translateLabel } from '../../i18n';
 import { useMemo, useState } from 'react';
 import {
   Bar,
@@ -57,7 +58,7 @@ function ComparisonChartTooltip({
   return (
     <div className="min-w-[215px] rounded-xl border border-zinc-700/90 bg-[#18181c]/95 px-3 py-2.5 text-xs shadow-2xl backdrop-blur-md">
       <div className="font-mono font-semibold text-zinc-100">{row.fullName}</div>
-      <div className={`mt-0.5 text-[11px] ${diagColor}`}>{row.diagnosis}</div>
+      <div className={`mt-0.5 text-[11px] ${diagColor}`}>{translateLabel(row.diagnosis)}</div>
       <div className="mt-2 flex items-center justify-between gap-4 border-t border-zinc-800 pt-1.5 text-[11px]">
         <span className="text-zinc-400">{metric.shortLabel}</span>
         <span className="font-mono font-semibold tabular-nums text-zinc-100">
@@ -111,7 +112,7 @@ export function ComparisonChart({ items, onSelectRepo }: ComparisonChartProps) {
             <InfoTooltip text={activeMetric.tooltip} align="left" />
           </div>
           <p className="mt-0.5 text-xs text-zinc-500">
-            Ordenado de mayor a menor · Haz clic en cualquier barra para abrir su radiografía
+            {tr('Ordenado de mayor a menor · Haz clic en cualquier barra para abrir su radiografía')}
           </p>
         </div>
 
@@ -144,13 +145,13 @@ export function ComparisonChart({ items, onSelectRepo }: ComparisonChartProps) {
               setPair(focused ? [] : completed.slice(0, 2).map((item) => item.fullName))
             }
           >
-            {focused ? 'Ver todos' : 'Cara a cara'}
+            {focused ? tr('Ver todos') : tr('Cara a cara')}
           </button>
           {focused &&
             pair.map((name, index) => (
               <select
                 key={index}
-                aria-label={`Repositorio ${index + 1} para comparar`}
+                aria-label={tr('Repositorio {0} para comparar', index + 1)}
                 value={name}
                 className="max-w-full rounded-lg border border-indigo-400/40 bg-zinc-900 p-2 text-indigo-200"
                 onChange={(event) =>

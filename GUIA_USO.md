@@ -1,5 +1,7 @@
 # Guía rápida de RepoPulse
 
+La primera vez, abre **EN** en la cabecera y elige **Español**. El navegador recordará tu elección. Para volver al inglés, abre **ES** y elige **English**.
+
 Pulsa **Guía** en la cabecera. Elige una sección para ver tres pasos y despliega solo las preguntas que te interesen. Las **demos** usan datos simulados y funcionan sin conexión.
 
 | Quiero… | Sección | Primer paso |

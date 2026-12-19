@@ -61,7 +61,7 @@ describe('Carga de eventos de PRs', () => {
 
   it('no interpreta respuestas parciales como tramos con cero actividad', async () => {
     fetchMock.mockImplementation(() => json({ data: {} }));
-    await expect(fetchPrBacklog(metadata, '2026-12-14', false)).rejects.toThrow('incompletos');
+    await expect(fetchPrBacklog(metadata, '2026-12-14', false)).rejects.toThrow('incomplete');
   });
 
   it('pagina solo el día pedido, deduplica y diferencia el autor del último cierre', async () => {

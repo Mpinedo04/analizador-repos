@@ -1,3 +1,4 @@
+import { type Message, tr, translateLabel, locale } from '../../i18n';
 import { DemoSpotlight } from '../DemoSpotlight';
 import {
   Activity,
@@ -88,12 +89,12 @@ type MonitorTab = 'sanitation' | 'route' | 'timeline' | 'worklog';
 const RANGE_PRESETS: Array<{ key: Exclude<BotRangePreset, 'custom'>; label: string }> = [
   { key: '6h', label: '6 h' },
   { key: '24h', label: '24 h' },
-  { key: '3d', label: '3 días' },
-  { key: '7d', label: '1 semana' },
-  { key: '14d', label: '2 semanas' },
-  { key: '30d', label: '1 mes' },
-  { key: '90d', label: '3 meses' },
-  { key: '6m', label: '6 meses' },
+  { key: '3d', get label() { return tr('3 días'); } },
+  { key: '7d', get label() { return tr('1 semana'); } },
+  { key: '14d', get label() { return tr('2 semanas'); } },
+  { key: '30d', get label() { return tr('1 mes'); } },
+  { key: '90d', get label() { return tr('3 meses'); } },
+  { key: '6m', get label() { return tr('6 meses'); } },
 ];
 
 export function BotMonitorView({
@@ -111,7 +112,7 @@ export function BotMonitorView({
   const [rangePreset, setRangePreset] = useState<BotRangePreset>('30d');
   const [fromValue, setFromValue] = useState(() => toDateTimeLocalValue(defaultWindow.fromMs));
   const [toValue, setToValue] = useState(() => toDateTimeLocalValue(defaultWindow.toMs));
-  const [validationError, setValidationError] = useState<string | null>(null);
+  const [validationError, setValidationError] = useState<Message | null>(null);
 
   const [reportRange, setReportRange] = useState<BotRangePreset>('30d');
   const [report, setReport] = useState<BotMonitorReport | null>(null);
@@ -273,7 +274,7 @@ export function BotMonitorView({
           message:
             err instanceof GitHubApiError
               ? err.message
-              : 'No se pudo consultar la actividad del bot en GitHub.',
+              : tr('No se pudo consultar la actividad del bot en GitHub.'),
           isRateLimit: err instanceof GitHubApiError && err.type === 'rate_limit',
           resetAt: err instanceof GitHubApiError ? err.resetAt : null,
         });
@@ -383,7 +384,7 @@ export function BotMonitorView({
       setOrgCatalogError(
         err instanceof GitHubApiError
           ? err.message
-          : `No se pudieron listar los repositorios de ${orgName}.`
+          : tr('No se pudieron listar los repositorios de {0}.', orgName)
       );
     } finally {
       if (!controller.signal.aborted) {
@@ -660,7 +661,7 @@ export function BotMonitorView({
         setSanitationError(
           err instanceof GitHubApiError
             ? err.message
-            : 'No se pudo cargar el análisis de Saneamiento del Backlog.'
+            : tr('No se pudo cargar el análisis de Saneamiento del Backlog.')
         );
       } finally {
         if (!controller.signal.aborted) {
@@ -789,7 +790,7 @@ export function BotMonitorView({
           setSubsetError(
             err instanceof GitHubApiError
               ? err.message
-              : 'No se pudieron recalcular las curvas del subconjunto filtrado.'
+              : tr('No se pudieron recalcular las curvas del subconjunto filtrado.')
           );
         })
         .finally(() => {
@@ -855,9 +856,16 @@ export function BotMonitorView({
 
   const visibleEvents = useMemo(() => {
     if (!report) return [];
-    if (visibleRepos.size === 0) return report.events;
-    return report.events.filter((ev) => visibleRepos.has(ev.repoFullName.toLowerCase()));
-  }, [report, visibleRepos]);
+    const events = visibleRepos.size === 0
+      ? report.events
+      : report.events.filter((ev) => visibleRepos.has(ev.repoFullName.toLowerCase()));
+    if (!report.isDemo) return events;
+    return events.map(event => ({
+      ...event,
+      title: translateLabel(event.title),
+      detail: event.detail && translateLabel(event.detail),
+    }));
+  }, [report, visibleRepos, locale]);
 
   const activeRepoSummaries = useMemo(() => {
     if (report?.exactRepoSummaries && report.exactRepoSummaries.length > 0) {
@@ -945,8 +953,8 @@ export function BotMonitorView({
     <div className="space-y-4">
       <QueryPanel
         mode="bot"
-        title="Monitor Bot"
-        demoLabel="Probar Demo AutoCraft"
+        title={tr('Monitor Bot')}
+        demoLabel={tr('Probar Demo AutoCraft')}
         onDemo={handleQuickDemo}
         actions={
           <button
@@ -955,11 +963,11 @@ export function BotMonitorView({
             disabled={loading}
             className="inline-flex items-center gap-2 text-sm font-medium text-emerald-300 hover:text-emerald-200"
           >
-            <Radar size={17} /> AutoCraft en vivo (storytold)
+            <Radar size={17} /> {tr('AutoCraft en vivo (storytold)')}
           </button>
         }
         editRequest={shortcutId}
-        editLabel="Bot, repos y fechas"
+        editLabel={tr('Bot, repos y fechas')}
         result={reportSig || null}
       >
         <section className="rp-panel rp-fields">
@@ -968,9 +976,9 @@ export function BotMonitorView({
             <div className="grid grid-cols-1 gap-3 md:grid-cols-12">
               <div className="md:col-span-5">
                 <div className="flex items-center gap-1">
-                  <label htmlFor="bot-handle-input">Bot, app o usuario de GitHub</label>
+                  <label htmlFor="bot-handle-input">{tr('Bot, app o usuario de GitHub')}</label>
                   <span className="relative -top-1 inline-flex h-5 items-center">
-                    <InfoTooltip text="Consulta la ruta entre proyectos, los PRs creados y fusionados, los issues resueltos y el trabajo en curso durante el periodo elegido." align="left" />
+                    <InfoTooltip text={tr('Consulta la ruta entre proyectos, los PRs creados y fusionados, los issues resueltos y el trabajo en curso durante el periodo elegido.')} align="left" />
                   </span>
                 </div>
                 <div className="relative">
@@ -980,7 +988,7 @@ export function BotMonitorView({
                     type="text"
                     value={botInput}
                     onChange={(e) => setBotInput(e.target.value)}
-                    placeholder="autocraft-bot[bot] o dependabot[bot]"
+                    placeholder={tr('autocraft-bot[bot] o dependabot[bot]')}
                     className="w-full rounded-xl border border-zinc-800 bg-zinc-950 py-2.5 pl-9 pr-3 font-mono text-xs text-zinc-100 placeholder-zinc-500 focus:border-indigo-500/60 focus:outline-none sm:text-sm"
                   />
                 </div>
@@ -991,7 +999,7 @@ export function BotMonitorView({
                   htmlFor="bot-scope-input"
                   className="mb-1 block text-[11px] font-medium text-zinc-400"
                 >
-                  Organización o repositorio <span className="text-zinc-500">(opcional)</span>
+                  {tr('Organización o repositorio')} <span className="text-zinc-500">{tr('(opcional)')}</span>
                 </label>
                 <div className="relative">
                   <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-500" />
@@ -1000,7 +1008,7 @@ export function BotMonitorView({
                     type="text"
                     value={scopeInput}
                     onChange={(e) => setScopeInput(e.target.value)}
-                    placeholder="storytold o storytold/photocraft"
+                    placeholder={tr('storytold o storytold/photocraft')}
                     className="w-full rounded-xl border border-zinc-800 bg-zinc-950 py-2.5 pl-9 pr-3 font-mono text-xs text-zinc-100 placeholder-zinc-500 focus:border-indigo-500/60 focus:outline-none sm:text-sm"
                   />
                 </div>
@@ -1015,12 +1023,12 @@ export function BotMonitorView({
                   {loading ? (
                     <>
                       <Loader2 className="h-4 w-4 animate-spin" />
-                      Rastreando...
+                      {tr('Rastreando...')}
                     </>
                   ) : (
                     <>
                       <Activity className="h-4 w-4" />
-                      Monitorizar
+                      {tr('Monitorizar')}
                     </>
                   )}
                 </button>
@@ -1054,7 +1062,7 @@ export function BotMonitorView({
                 <div className="flex flex-wrap items-center gap-1.5">
                   <span className="mr-1 inline-flex items-center gap-1 text-[11px] font-medium text-zinc-400">
                     <Calendar className="h-3.5 w-3.5 text-indigo-400" />
-                    Rango:
+                    {tr('Rango:')}
                   </span>
                   {RANGE_PRESETS.map((p) => (
                     <button
@@ -1078,14 +1086,14 @@ export function BotMonitorView({
                         : 'border-zinc-800/70 bg-zinc-950 text-zinc-500'
                     }`}
                   >
-                    Personalizado
+                    {tr('Personalizado')}
                   </button>
                 </div>
 
                 {currentRangeDuration && (
                   <span className="inline-flex items-center gap-1 font-mono text-[11px] text-zinc-400">
                     <Clock className="h-3 w-3 text-zinc-500" />
-                    Ventana: <strong className="text-zinc-200">{currentRangeDuration}</strong>
+                    {tr('Ventana:')} <strong className="text-zinc-200">{currentRangeDuration}</strong>
                   </span>
                 )}
               </div>
@@ -1098,7 +1106,7 @@ export function BotMonitorView({
                     htmlFor="bot-from-datetime"
                     className="mb-1 block text-[10px] font-medium uppercase tracking-wider text-zinc-500"
                   >
-                    Desde (fecha y hora local)
+                    {tr('Desde (fecha y hora local)')}
                   </label>
                   <input
                     id="bot-from-datetime"
@@ -1119,7 +1127,7 @@ export function BotMonitorView({
                     htmlFor="bot-to-datetime"
                     className="mb-1 block text-[10px] font-medium uppercase tracking-wider text-zinc-500"
                   >
-                    Hasta (fecha y hora local)
+                    {tr('Hasta (fecha y hora local)')}
                   </label>
                   <input
                     id="bot-to-datetime"
@@ -1139,10 +1147,10 @@ export function BotMonitorView({
                   <button
                     type="button"
                     onClick={handleSetUntilNow}
-                    title="Fijar «Hasta» al instante actual"
+                    title={tr('Fijar «Hasta» al instante actual')}
                     className="w-full rounded-lg border border-zinc-800 bg-zinc-900/90 px-2.5 py-1.5 text-[11px] font-medium text-zinc-300 transition-colors hover:border-zinc-700 hover:text-white"
                   >
-                    Hasta ahora
+                    {tr('Hasta ahora')}
                   </button>
                 </div>
               </div>
@@ -1150,7 +1158,7 @@ export function BotMonitorView({
               )}
               {report?.isDemo && rangePreset === 'custom' && parsedRangeMs && parsedRangeMs.fromMs < parsedRangeMs.toMs && (
                 <div className="mt-2.5 flex items-center justify-between gap-2 rounded-lg border border-indigo-500/25 bg-indigo-500/[0.07] px-3 py-1.5 text-[11px] text-indigo-200">
-                  <span>Estás en modo Demo: aplica el rango personalizado al demo o pulsa «Monitorizar» para consultar GitHub en vivo.</span>
+                  <span>{tr('Estás en modo Demo: aplica el rango personalizado al demo o pulsa «Monitorizar» para consultar GitHub en vivo.')}</span>
                   <button
                     type="button"
                     onClick={() =>
@@ -1165,7 +1173,7 @@ export function BotMonitorView({
                     }
                     className="shrink-0 rounded-md bg-indigo-500/25 px-2.5 py-1 font-medium text-indigo-100 hover:bg-indigo-500/35"
                   >
-                    Aplicar al Demo
+                    {tr('Aplicar al Demo')}
                   </button>
                 </div>
               )}
@@ -1174,21 +1182,21 @@ export function BotMonitorView({
             {!hasToken && (
               <p className="text-xs text-zinc-400">
                 <button type="button" className="text-indigo-300 hover:underline" onClick={onOpenTokenModal}>
-                  Conecta tu token de GitHub
+                  {tr('Conecta tu token de GitHub')}
                 </button>{' '}
-                para ver el saneamiento de la cola y los cambios de código en vivo.
+                {tr('para ver el saneamiento de la cola y los cambios de código en vivo.')}
               </p>
             )}
             {validationError && (
               <p className="flex items-center gap-1.5 text-xs text-rose-400">
                 <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
-                {validationError}
+                {tr(validationError)}
               </p>
             )}
           </form>
         </section>
       </QueryPanel>
-      {loading && report && <p role="status" className="text-sm text-indigo-300">Actualizando el informe…</p>}
+      {loading && report && <p role="status" className="text-sm text-indigo-300">{tr('Actualizando el informe…')}</p>}
 
       {/* API / Rate-Limit Error Banner */}
       {error && (
@@ -1208,11 +1216,11 @@ export function BotMonitorView({
         <section className="flex flex-col items-center justify-center gap-3 rounded-2xl border border-zinc-800/90 bg-[#111114] px-6 py-16 text-center">
           <Loader2 className="h-7 w-7 animate-spin text-indigo-400" />
           <div className="text-sm font-medium text-zinc-200">
-            Rastreando actividad de <span className="font-mono text-indigo-300">{botInput}</span> en{' '}
-            <span className="font-mono text-zinc-100">{scopeInput || 'todo GitHub'}</span>...
+            {tr('Rastreando actividad de')} <span className="font-mono text-indigo-300">{botInput}</span> {tr('en')}{' '}
+            <span className="font-mono text-zinc-100">{scopeInput || tr('todo GitHub')}</span>...
           </div>
           <p className="text-xs text-zinc-500">
-            Recopilando PRs creados, merges, issues solucionados y comentarios de triage en tu ventana personalizada.
+            {tr('Recopilando PRs creados, merges, issues solucionados y comentarios de triage en tu ventana personalizada.')}
           </p>
         </section>
       )}
@@ -1229,14 +1237,14 @@ export function BotMonitorView({
               </span>
               <span className="text-zinc-600">·</span>
               <span className="font-mono text-zinc-300">
-                {report.scope ? report.scope : 'Todo GitHub'}
+                {report.scope ? report.scope : tr('Todo GitHub')}
               </span>
               {report.selectedRepos && report.selectedRepos.length > 0 && (
                 <span
                   title={report.selectedRepos.join(', ')}
                   className="rounded-full border border-indigo-500/40 bg-indigo-500/15 px-2 py-0.5 font-mono text-[10px] font-medium text-indigo-200"
                 >
-                  Selección manual ({report.selectedRepos.length}{' '}
+                  {tr('Selección manual (')}{report.selectedRepos.length}{' '}
                   {report.selectedRepos.length === 1 ? 'repo' : 'repos'})
                 </span>
               )}
@@ -1247,7 +1255,7 @@ export function BotMonitorView({
 
               {report.isDemo ? (
                 <span className="rounded-full border border-indigo-500/35 bg-indigo-500/15 px-2 py-0.5 font-mono text-[10px] font-medium text-indigo-200">
-                  Demo offline
+                  {tr('Demo offline')}
                 </span>
               ) : report.source === 'graphql' ? (
                 <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 font-mono text-[10px] text-emerald-300">
@@ -1262,17 +1270,17 @@ export function BotMonitorView({
 
               {report.exactTimeline ? (
                 <span
-                  title="Los totales por día y por repositorio provienen de conteos exactos de GitHub GraphQL (sin truncamiento), y la ruta animada usa una muestra estratificada de todo el rango."
+                  title={tr('Los totales por día y por repositorio provienen de conteos exactos de GitHub GraphQL (sin truncamiento), y la ruta animada usa una muestra estratificada de todo el rango.')}
                   className="rounded-full border border-cyan-500/35 bg-cyan-500/10 px-2 py-0.5 text-[10px] text-cyan-200"
                 >
-                  Conteos exactos · ruta estratificada ({report.events.length} muestras)
+                  {tr('Conteos exactos · ruta estratificada (')}{report.events.length} {tr('muestras)')}
                 </span>
               ) : report.truncated ? (
                 <span
-                  title="Sin token, GitHub REST devuelve como máximo los 100 items más recientes por consulta."
+                  title={tr('Sin token, GitHub REST devuelve como máximo los 100 items más recientes por consulta.')}
                   className="rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[10px] text-amber-200"
                 >
-                  Muestra parcial (ventana muy activa)
+                  {tr('Muestra parcial (ventana muy activa)')}
                 </span>
               ) : null}
             </div>
@@ -1285,7 +1293,7 @@ export function BotMonitorView({
                   className="inline-flex items-center gap-1 rounded-lg border border-indigo-500/35 bg-indigo-500/10 px-2.5 py-1 text-[11px] font-medium text-indigo-200 hover:bg-indigo-500/20"
                 >
                   <KeyRound className="h-3 w-3" />
-                  Añadir Token (GraphQL completo)
+                  {tr('Añadir Token (GraphQL completo)')}
                 </button>
               )}
               {!report.isDemo && (
@@ -1296,7 +1304,7 @@ export function BotMonitorView({
                   className="inline-flex items-center gap-1 rounded-lg border border-zinc-800 bg-zinc-900 px-2.5 py-1 text-[11px] font-medium text-zinc-300 transition-colors hover:border-zinc-700 hover:text-white disabled:opacity-50"
                 >
                   <RefreshCw className={`h-3 w-3 ${loading ? 'animate-spin' : ''}`} />
-                  Actualizar
+                  {tr('Actualizar')}
                 </button>
               )}
             </div>
@@ -1324,7 +1332,7 @@ export function BotMonitorView({
               }`}
             >
               <ShieldCheck className="h-3.5 w-3.5" />
-              Saneamiento del Backlog
+              {tr('Saneamiento del Backlog')}
             </button>
             <button
               type="button"
@@ -1338,7 +1346,7 @@ export function BotMonitorView({
               }`}
             >
               <Route className="h-3.5 w-3.5" />
-              Mapa animado de ruta
+              {tr('Mapa animado de ruta')}
             </button>
             <button
               type="button"
@@ -1352,7 +1360,7 @@ export function BotMonitorView({
               }`}
             >
               <BarChart3 className="h-3.5 w-3.5" />
-              Actividad en el tiempo
+              {tr('Actividad en el tiempo')}
             </button>
             <button
               type="button"
@@ -1366,16 +1374,16 @@ export function BotMonitorView({
               }`}
             >
               <ListChecks className="h-3.5 w-3.5" />
-              Registro de trabajo ({visibleEvents.length})
+              {tr('Registro de trabajo (')}{visibleEvents.length})
             </button>
           </div>
 
           <BotChanges report={report} range={reportRange} filtered={hiddenRepoCount > 0} />
           <details className="rp-direct rp-panel">
             <summary>
-              <span className="inline-flex items-center gap-2 font-semibold"><Activity size={17} className="text-emerald-300"/>Actividad directa del bot</span>
-              <span><GitPullRequest size={16}/><strong>{displayTotals.prsCreated}</strong> PRs creados</span>
-              <span><GitMerge size={16}/><strong>{displayTotals.prsMerged}</strong> fusionados</span>
+              <span className="inline-flex items-center gap-2 font-semibold"><Activity size={17} className="text-emerald-300"/>{tr('Actividad directa del bot')}</span>
+              <span><GitPullRequest size={16}/><strong>{displayTotals.prsCreated}</strong> {tr('PRs creados')}</span>
+              <span><GitMerge size={16}/><strong>{displayTotals.prsMerged}</strong> {tr('fusionados')}</span>
               <span className="inline-flex items-center gap-1.5">
                 {visibleActiveOpenPrs.length > 0 ? (
                   <span className="relative flex h-2 w-2 items-center justify-center">
@@ -1385,7 +1393,7 @@ export function BotMonitorView({
                 ) : (
                   <Clock size={16} />
                 )}
-                <strong>{visibleActiveOpenPrs.length}</strong> en curso
+                <strong>{visibleActiveOpenPrs.length}</strong> {tr('en curso')}
               </span>
             </summary>
             <div className="mt-3 space-y-3">
@@ -1393,33 +1401,33 @@ export function BotMonitorView({
               <section className="space-y-2">
                 <div className="flex flex-wrap items-center justify-between gap-2 px-0.5 text-[11px] text-zinc-500">
                   <span>
-                    Actividad directa de <span className="font-mono text-zinc-300">{report.botHandle}</span>{' '}
-                    (incluye merge train / batches)
+                    {tr('Actividad directa de')} <span className="font-mono text-zinc-300">{report.botHandle}</span>{' '}
+                    {tr('(incluye merge train / batches)')}
                   </span>
                   {report.samplingStrategy === 'stratified' && (
                     <span className="font-mono text-[10px] text-cyan-300/80">
-                      PRs/Issues exactos · saltos y código sobre muestra estratificada
+                      {tr('PRs/Issues exactos · saltos y código sobre muestra estratificada')}
                     </span>
                   )}
                 </div>
                 <div className="grid grid-cols-2 gap-3 md:grid-cols-3 lg:grid-cols-6">
                 <div className="rounded-xl border border-zinc-800/90 bg-[#111114] p-3.5">
                   <div className="flex items-center justify-between text-[11px] text-zinc-400">
-                    <span>PRs creados</span>
+                    <span>{tr('PRs creados')}</span>
                     <GitPullRequest className="h-3.5 w-3.5 text-indigo-400" />
                   </div>
                   <div className="mt-1.5 font-mono text-2xl font-bold tabular-nums text-zinc-100">
                     {formatCompactNumber(displayTotals.prsCreated)}
                   </div>
                   <div className="mt-0.5 font-mono text-[10px] text-zinc-500">
-                    {displayTotals.prsOpenInRange} abiertos del rango
-                    {report.samplingStrategy === 'stratified' && hiddenRepoCount > 0 ? ' (muestra)' : ''}
+                    {displayTotals.prsOpenInRange} {tr('abiertos del rango')}
+                    {report.samplingStrategy === 'stratified' && hiddenRepoCount > 0 ? tr(' (muestra)') : ''}
                   </div>
                 </div>
 
                 <div className="rounded-xl border border-zinc-800/90 bg-[#111114] p-3.5">
                   <div className="flex items-center justify-between text-[11px] text-zinc-400">
-                    <span>PRs mergeados</span>
+                    <span>{tr('PRs mergeados')}</span>
                     <GitMerge className="h-3.5 w-3.5 text-emerald-400" />
                   </div>
                   <div className="mt-1.5 font-mono text-2xl font-bold tabular-nums text-emerald-300">
@@ -1427,14 +1435,14 @@ export function BotMonitorView({
                   </div>
                   <div className="mt-0.5 font-mono text-[10px] text-zinc-500">
                     {displayTotals.prsCreated > 0
-                      ? `${Math.round((displayTotals.prsMerged / displayTotals.prsCreated) * 100)}% merge / creados`
-                      : 'Sin PRs creados'}
+                      ? tr('{0}% merge / creados', Math.round((displayTotals.prsMerged / displayTotals.prsCreated) * 100))
+                      : tr('Sin PRs creados')}
                   </div>
                 </div>
 
                 <div className="rounded-xl border border-zinc-800/90 bg-[#111114] p-3.5">
                   <div className="flex items-center justify-between text-[11px] text-zinc-400">
-                    <span>Issues solucionados</span>
+                    <span>{tr('Issues solucionados')}</span>
                     <CheckCircle2 className="h-3.5 w-3.5 text-cyan-400" />
                   </div>
                   <div className="mt-1.5 font-mono text-2xl font-bold tabular-nums text-cyan-300">
@@ -1442,8 +1450,8 @@ export function BotMonitorView({
                   </div>
                   <div className="mt-0.5 font-mono text-[10px] text-zinc-500">
                     {report.samplingStrategy === 'stratified'
-                      ? 'cerrados con participación bot'
-                      : 'vía PRs y cierres del bot'}
+                      ? tr('cerrados con participación bot')
+                      : tr('vía PRs y cierres del bot')}
                   </div>
                 </div>
 
@@ -1456,13 +1464,13 @@ export function BotMonitorView({
                     {formatCompactNumber(displayTotals.triageActions + displayTotals.issuesCreated)}
                   </div>
                   <div className="mt-0.5 font-mono text-[10px] text-zinc-500">
-                    {displayTotals.triageActions} triage · {displayTotals.issuesCreated} creados
+                    {displayTotals.triageActions} triage · {displayTotals.issuesCreated} {tr('creados')}
                   </div>
                 </div>
 
                 <div className="rounded-xl border border-zinc-800/90 bg-[#111114] p-3.5">
                   <div className="flex items-center justify-between text-[11px] text-zinc-400">
-                    <span>Repos visitados</span>
+                    <span>{tr('Repos visitados')}</span>
                     <Route className="h-3.5 w-3.5 text-amber-400" />
                   </div>
                   <div className="mt-1.5 font-mono text-2xl font-bold tabular-nums text-amber-300">
@@ -1470,14 +1478,14 @@ export function BotMonitorView({
                   </div>
                   <div className="mt-0.5 font-mono text-[10px] text-zinc-500">
                     {displayTotals.repoSwitches}{' '}
-                    {displayTotals.repoSwitches === 1 ? 'salto' : 'saltos'}
-                    {report.samplingStrategy === 'stratified' ? ' (muestra)' : ' entre repos'}
+                    {displayTotals.repoSwitches === 1 ? tr('salto') : tr('saltos')}
+                    {report.samplingStrategy === 'stratified' ? tr(' (muestra)') : tr(' entre repos')}
                   </div>
                 </div>
 
                 <div className="rounded-xl border border-zinc-800/90 bg-[#111114] p-3.5">
                   <div className="flex items-center justify-between text-[11px] text-zinc-400">
-                    <span>{displayTotals.additions > 0 || displayTotals.deletions > 0 ? 'Código PRs' : 'Acciones'}</span>
+                    <span>{displayTotals.additions > 0 || displayTotals.deletions > 0 ? tr('Código PRs') : tr('Acciones')}</span>
                     <Code2 className="h-3.5 w-3.5 text-zinc-400" />
                   </div>
                   {displayTotals.additions > 0 || displayTotals.deletions > 0 ? (
@@ -1486,7 +1494,7 @@ export function BotMonitorView({
                         +{formatCompactNumber(displayTotals.additions)}
                       </div>
                       <div className="mt-0.5 font-mono text-[11px] tabular-nums text-rose-400">
-                        -{formatCompactNumber(displayTotals.deletions)} líneas
+                        -{formatCompactNumber(displayTotals.deletions)} {tr('líneas')}
                       </div>
                     </>
                   ) : (
@@ -1495,7 +1503,7 @@ export function BotMonitorView({
                         {formatCompactNumber(ribbonTotalActions)}
                       </div>
                       <div className="mt-0.5 font-mono text-[10px] text-zinc-500">
-                        acciones en ventana
+                        {tr('acciones en ventana')}
                       </div>
                     </>
                   )}
@@ -1512,18 +1520,18 @@ export function BotMonitorView({
                       <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-emerald-400" />
                     </span>
                     <h2 className="text-sm font-semibold text-zinc-100">
-                      ¿En qué está trabajando ahora mismo?
+                      {tr('¿En qué está trabajando ahora mismo?')}
                     </h2>
                     {visibleActiveOpenPrs.length > 6 && (
                       <span className="rounded-full border border-zinc-800 bg-zinc-900 px-2 py-0.5 font-mono text-[10px] text-zinc-400">
-                        Mostrando 6 de {visibleActiveOpenPrs.length}
+                        {tr('Mostrando 6 de')} {visibleActiveOpenPrs.length}
                       </span>
                     )}
                   </div>
 
                   {latestEvent && (
                     <div className="font-mono text-[11px] text-zinc-400">
-                      Último repo tocado:{' '}
+                      {tr('Último repo tocado:')}{' '}
                       <strong className="text-zinc-100">{latestEvent.repoShortName}</strong> ·{' '}
                       {formatEventDateTime(latestEvent.timestamp)}
                     </div>
@@ -1566,7 +1574,7 @@ export function BotMonitorView({
                                   </span>
                                 ) : (
                                   <span className="rounded border border-emerald-500/30 bg-emerald-500/15 px-1.5 py-0.5 font-mono text-[10px] text-emerald-300">
-                                    PR abierto
+                                    {tr('PR abierto')}
                                   </span>
                                 )}
                                 <span className="font-mono text-[10px] text-zinc-500">
@@ -1576,7 +1584,7 @@ export function BotMonitorView({
                             </div>
 
                             <p className="mt-1.5 flex items-center gap-1 text-xs font-medium text-zinc-100 group-hover:text-indigo-300">
-                              <span className="line-clamp-1">{pr.title}</span>
+                              <span className="line-clamp-1">{report.isDemo ? translateLabel(pr.title) : pr.title}</span>
                               <ExternalLink className="h-3 w-3 shrink-0 opacity-60" />
                             </p>
                           </div>
@@ -1588,7 +1596,7 @@ export function BotMonitorView({
                                   key={`active-iss-${iss.number}`}
                                   className="rounded border border-cyan-500/30 bg-cyan-500/10 px-1.5 py-0.5 font-mono text-cyan-200"
                                 >
-                                  Apunta a #{iss.number}
+                                  {tr('Apunta a #')}{iss.number}
                                 </span>
                               ))}
                               {pr.labels.slice(0, 2).map((lbl) => (
@@ -1615,8 +1623,8 @@ export function BotMonitorView({
                 ) : (
                   <p className="mt-2.5 text-xs text-zinc-400">
                     {latestEvent
-                      ? `No hay Pull Requests abiertos actualmente en este alcance. Su última acción registrada fue en ${latestEvent.repoFullName} (#${latestEvent.number}: «${latestEvent.title}»).`
-                      : 'No se encontró actividad para este bot en el rango seleccionado. Prueba ampliando la fecha «Desde» o comprobando el nombre del bot y la organización.'}
+                      ? tr('No hay Pull Requests abiertos actualmente en este alcance. Su última acción registrada fue en {0} (#{1}: «{2}»).', latestEvent.repoFullName, latestEvent.number, latestEvent.title)
+                      : tr('No se encontró actividad para este bot en el rango seleccionado. Prueba ampliando la fecha «Desde» o comprobando el nombre del bot y la organización.')}
                   </p>
                 )}
               </section>
@@ -1626,27 +1634,27 @@ export function BotMonitorView({
           <section className="rp-panel">
             <div className="rp-toolbar">
               <h2 className="rp-label">
-                {activeTab === 'sanitation' ? 'Cola del proyecto · equipo y bot' : 'Actividad del bot por repositorio'}
+                {activeTab === 'sanitation' ? tr('Cola del proyecto · equipo y bot') : tr('Actividad del bot por repositorio')}
               </h2>
               {hiddenRepoCount > 0 && (
                 <button type="button" className="rp-control" onClick={showAllRepos}>
-                  Restaurar todos ({hiddenRepoCount} ocultos)
+                  {tr('Restaurar todos (')}{hiddenRepoCount} {tr('ocultos)')}
                 </button>
               )}
             </div>
             {/* 100% Stacked Repo Share Ribbon */}
             {fullRepoSummaries.length > 0 && (
               <details className="mt-2 text-xs">
-                <summary className="py-1 text-zinc-300">Filtrar repositorios · {activeRepoSummaries.length} de {fullRepoSummaries.length} con actividad</summary>
+                <summary className="py-1 text-zinc-300">{tr('Filtrar repositorios ·')} {activeRepoSummaries.length} {tr('de')} {fullRepoSummaries.length} {tr('con actividad')}</summary>
                 <div className="mt-2 space-y-2.5">
                   <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-zinc-400">
                     <div className="flex flex-wrap items-center gap-2">
                       <span>
-                        Reparto de actividad del bot por repositorio ({formatCompactNumber(ribbonTotalActions)}{' '}
-                        {ribbonTotalActions === 1 ? 'acción' : 'acciones'}
-                        {report.exactRepoSummaries ? ' exactas' : ''}
+                        {tr('Reparto de actividad del bot por repositorio (')}{formatCompactNumber(ribbonTotalActions)}{' '}
+                        {ribbonTotalActions === 1 ? tr('acción') : tr('acciones')}
+                        {report.exactRepoSummaries ? tr(' exactas') : ''}
                         {hiddenRepoCount > 0
-                          ? ` · ${hiddenRepoCount} ${hiddenRepoCount === 1 ? 'repo oculto' : 'repos ocultos'}`
+                          ? ` · ${hiddenRepoCount} ${hiddenRepoCount === 1 ? tr('repo oculto') : tr('repos ocultos')}`
                           : ''}
                         )
                       </span>
@@ -1657,12 +1665,12 @@ export function BotMonitorView({
                           className="inline-flex items-center gap-1 rounded-md border border-indigo-500/40 bg-indigo-500/15 px-2 py-0.5 text-[10px] font-medium text-indigo-200 transition-colors hover:bg-indigo-500/25"
                         >
                           <RotateCcw className="h-2.5 w-2.5" />
-                          Restaurar todos ({fullRepoSummaries.length})
+                          {tr('Restaurar todos (')}{fullRepoSummaries.length})
                         </button>
                       )}
                     </div>
                     <span className="text-zinc-500">
-                      Clic: filtrar repo · Doble clic: aislar · ↗ abrir radiografía
+                      {tr('Clic: filtrar repo · Doble clic: aislar · ↗ abrir radiografía')}
                     </span>
                   </div>
 
@@ -1679,7 +1687,7 @@ export function BotMonitorView({
                           onDoubleClick={() => soloRepo(repo.repoFullName)}
                           onMouseEnter={() => setHoveredRepoFullName(repo.repoFullName)}
                           onMouseLeave={() => setHoveredRepoFullName(null)}
-                          title={`${repo.repoFullName}: ${repo.sharePct.toFixed(1)}% (${repo.totalActions} acciones · ${repo.prsCreated} PRs · ${repo.issuesSolved} issues resueltos)`}
+                          title={tr('{0}: {1}% ({2} acciones · {3} PRs · {4} issues resueltos)', repo.repoFullName, repo.sharePct.toFixed(1), repo.totalActions, repo.prsCreated, repo.issuesSolved)}
                           style={{
                             width: `${Math.max(repo.sharePct, 2)}%`,
                             backgroundColor: repo.color,
@@ -1761,14 +1769,14 @@ export function BotMonitorView({
                                 </span>
                               </>
                             ) : (
-                              <span className="font-mono text-[10px] text-zinc-500">oculto</span>
+                              <span className="font-mono text-[10px] text-zinc-500">{tr('oculto')}</span>
                             )}
                           </button>
                           <button
                             type="button"
                             onClick={() => soloRepo(repo.repoFullName)}
-                            title={`Aislar ${repo.repoShortName}`}
-                            aria-label={`Aislar ${repo.repoShortName}`}
+                            title={tr('Aislar {0}', repo.repoShortName)}
+                            aria-label={tr('Aislar {0}', repo.repoShortName)}
                             className="flex items-center self-stretch border-l border-zinc-800 px-2 text-zinc-400 hover:text-indigo-300"
                           >
                             <Focus size={14} />
@@ -1776,8 +1784,8 @@ export function BotMonitorView({
                           <button
                             type="button"
                             onClick={() => onOpenRepoRadiography(repo.repoFullName, report.isDemo)}
-                            title={`Abrir radiografía completa de ${repo.repoFullName}`}
-                            aria-label={`Abrir radiografía de ${repo.repoShortName}`}
+                            title={tr('Abrir radiografía completa de {0}', repo.repoFullName)}
+                            aria-label={tr('Abrir radiografía de {0}', repo.repoShortName)}
                             className="flex items-center self-stretch border-l border-zinc-800/80 px-1.5 text-zinc-500 transition-colors hover:text-indigo-300"
                           >
                             <ArrowUpRight className="h-3 w-3" />

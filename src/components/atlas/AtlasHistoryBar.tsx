@@ -1,3 +1,4 @@
+import { tr, locale } from '../../i18n';
 import {
   ChevronLeft,
   ChevronRight,
@@ -17,16 +18,14 @@ import { formatBytes } from '../../utils/codeAtlas';
 import { HEAT_STOPS, heatColor, type HeatReport } from '../../utils/atlasHistory';
 import type { useAtlasHistory } from './useAtlasHistory';
 
-const formatDate = new Intl.DateTimeFormat('es-ES', {
-  day: 'numeric',
-  month: 'short',
-  year: 'numeric',
-  timeZone: 'UTC',
-});
+
 const iconButton =
   'inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-zinc-700 text-zinc-200 hover:bg-zinc-800 disabled:opacity-30';
 
 export function AtlasHistoryBar({ state: s }: { state: ReturnType<typeof useAtlasHistory> }) {
+  const formatDate = useMemo(() => new Intl.DateTimeFormat(locale, {
+    day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC',
+  }), [locale]);
   const lensSlider = useSlidingIndicator<HTMLDivElement>(s.lens);
   const partial = s.reports.some((r) => r.more || r.incomplete);
   const total = s.reports.reduce((n, r) => n + r.commits, 0);
@@ -37,7 +36,7 @@ export function AtlasHistoryBar({ state: s }: { state: ReturnType<typeof useAtla
       <div
         ref={lensSlider.containerRef}
         role="group"
-        aria-label="Vista de tamaño"
+        aria-label={tr('Vista de tamaño')}
         className="relative inline-flex shrink-0 gap-0.5 rounded-lg border border-zinc-800 bg-zinc-950 p-0.5"
       >
         <span
@@ -47,13 +46,13 @@ export function AtlasHistoryBar({ state: s }: { state: ReturnType<typeof useAtla
         />
         {(
           [
-            ['size', 'Tamaño', Layers, 'Tamaño actual'],
-            ['heat', 'Calor · 30 d', Flame, `Últimos 30 días. Hasta ${s.step} commits por repo al abrir.`],
+            ['size', tr('Tamaño'), Layers, tr('Tamaño actual')],
+            ['heat', tr('Calor · 30 d'), Flame, tr('Últimos 30 días. Hasta {0} commits por repo al abrir.', s.step)],
             [
               'history',
-              'Evolución',
+              tr('Evolución'),
               History,
-              `Desde el primer commit. Hasta ${s.maxCuts} versiones por repo en GitHub.`,
+              tr('Desde el primer commit. Hasta {0} versiones por repo en GitHub.', s.maxCuts),
             ],
           ] as const
         ).map(([key, title, Icon, hint]) => (
@@ -83,7 +82,7 @@ export function AtlasHistoryBar({ state: s }: { state: ReturnType<typeof useAtla
         <div role="status" className="flex items-center gap-2 text-indigo-200">
           <Loader2 className="animate-spin" size={14} />
           {s.progress}
-          <button type="button" className={iconButton} onClick={s.reset} aria-label="Cancelar carga">
+          <button type="button" className={iconButton} onClick={s.reset} aria-label={tr('Cancelar carga')}>
             <X size={14} />
           </button>
         </div>
@@ -91,7 +90,7 @@ export function AtlasHistoryBar({ state: s }: { state: ReturnType<typeof useAtla
         <div role="alert" className="flex min-w-0 flex-1 basis-52 items-center gap-2 text-amber-200">
           <span>{s.error}</span>
           <button type="button" className="underline" onClick={() => void s.open(s.lens, !!s.heat)}>
-            Reintentar
+            {tr('Reintentar')}
           </button>
         </div>
       ) : s.heat ? (
@@ -104,10 +103,10 @@ export function AtlasHistoryBar({ state: s }: { state: ReturnType<typeof useAtla
                 {label}
               </span>
             ))}
-            {partial && <span className="text-zinc-400">Gris · sin confirmar</span>}
+            {partial && <span className="text-zinc-400">{tr('Gris · sin confirmar')}</span>}
           </div>
           <span className={partial ? 'text-amber-300' : 'text-zinc-400'}>
-            {total} revisados · {partial ? 'Muestra parcial' : '30 días completos'}
+            {total} {tr('revisados ·')} {partial ? tr('Muestra parcial') : tr('30 días completos')}
           </span>
           {s.reports.some((r) => r.more) && (
             <button
@@ -115,11 +114,11 @@ export function AtlasHistoryBar({ state: s }: { state: ReturnType<typeof useAtla
               className="rounded-md border border-orange-400/30 px-2 py-1 text-orange-200 hover:bg-orange-400/10"
               onClick={() => void s.open('heat', true)}
             >
-              Ver {s.step} más por repo
+              {tr('Ver')} {s.step} {tr('más por repo')}
             </button>
           )}
           {s.reports.some((r) => r.incomplete) && (
-            <span className="text-amber-300">Hay commits con archivos sin listar.</span>
+            <span className="text-amber-300">{tr('Hay commits con archivos sin listar.')}</span>
           )}
         </div>
       ) : s.last >= 0 ? (
@@ -128,7 +127,7 @@ export function AtlasHistoryBar({ state: s }: { state: ReturnType<typeof useAtla
             <button
               className={iconButton}
               type="button"
-              aria-label="Versión anterior"
+              aria-label={tr('Versión anterior')}
               onClick={() => s.seek(s.position - 1)}
               disabled={!s.position}
             >
@@ -136,7 +135,7 @@ export function AtlasHistoryBar({ state: s }: { state: ReturnType<typeof useAtla
             </button>
             <button
               type="button"
-              aria-label={s.playing ? 'Pausar evolución' : 'Reproducir evolución'}
+              aria-label={s.playing ? tr('Pausar evolución') : tr('Reproducir evolución')}
               disabled={!s.last}
               className="grid h-8 w-8 place-items-center rounded-full bg-indigo-500 text-white hover:bg-indigo-400 disabled:opacity-40"
               onClick={s.play}
@@ -152,7 +151,7 @@ export function AtlasHistoryBar({ state: s }: { state: ReturnType<typeof useAtla
             <button
               className={iconButton}
               type="button"
-              aria-label="Versión siguiente"
+              aria-label={tr('Versión siguiente')}
               onClick={() => s.seek(s.position + 1)}
               disabled={s.position === s.last}
             >
@@ -164,7 +163,7 @@ export function AtlasHistoryBar({ state: s }: { state: ReturnType<typeof useAtla
             <span className="text-[10px] text-zinc-400">{stamp}</span>
           </div>
           <select
-            aria-label="Velocidad de reproducción"
+            aria-label={tr('Velocidad de reproducción')}
             value={s.speed}
             onChange={(e) => s.setSpeed(Number(e.target.value))}
             className="rounded-lg border border-zinc-700 bg-zinc-900 px-1 py-1.5 text-zinc-200"
@@ -187,7 +186,7 @@ export function AtlasHistoryBar({ state: s }: { state: ReturnType<typeof useAtla
                   />
                 ))}
                 <input
-                  aria-label="Fecha de la evolución"
+                  aria-label={tr('Fecha de la evolución')}
                   aria-valuetext={formatDate.format(s.date) + ' ' + stamp}
                   type="range"
                   min={0}
@@ -200,28 +199,28 @@ export function AtlasHistoryBar({ state: s }: { state: ReturnType<typeof useAtla
               </div>
               <div className="mt-0.5 flex items-center justify-between text-[10px] text-zinc-400">
                 <button type="button" className="hover:text-white" onClick={() => s.seek(0)}>
-                  Inicio
+                  {tr('Inicio')}
                 </button>
                 <span
                   className="font-mono"
-                  title="Suma en bytes de las últimas versiones disponibles en la muestra"
+                  title={tr('Suma en bytes de las últimas versiones disponibles en la muestra')}
                 >
                   {s.position + 1}/{s.last + 1} · {formatBytes(s.timeline.sizes[s.position])}
                 </span>
                 <button type="button" className="hover:text-white" onClick={() => s.seek(s.last)}>
-                  Última
+                  {tr('Última')}
                 </button>
               </div>
             </div>
           )}
-          {s.last === 0 && <span className="text-zinc-400">Una única versión</span>}
-          {s.timeline.truncated && <span className="text-amber-300">Árbol incompleto</span>}
+          {s.last === 0 && <span className="text-zinc-400">{tr('Una única versión')}</span>}
+          {s.timeline.truncated && <span className="text-amber-300">{tr('Árbol incompleto')}</span>}
         </div>
       ) : (
         <span className="hidden text-zinc-400 lg:inline">
           {s.visible.every((r) => r.isDemo)
-            ? 'Prueba el mapa de calor y la evolución sin gastar cuota.'
-            : `Al abrir · hasta ${s.step} commits para Calor o ${s.maxCuts} versiones para Evolución por repo.`}
+            ? tr('Prueba el mapa de calor y la evolución sin gastar cuota.')
+            : tr('Al abrir · hasta {0} commits para Calor o {1} versiones para Evolución por repo.', s.step, s.maxCuts)}
         </span>
       )}
     </div>
@@ -255,12 +254,12 @@ export function HeatRanking({
   return (
     <section className="border-b border-zinc-800 bg-orange-400/[0.03] p-3.5 text-[11px]">
       <h3 className="flex items-center gap-1.5 font-semibold text-orange-200">
-        <Flame size={14} /> Zonas de mayor actividad
+        <Flame size={14} /> {tr('Zonas de mayor actividad')}
       </h3>
       <p className="my-1 text-zinc-400">
         {rows.length
-          ? 'Ordenadas por tamaño en bytes × commits.'
-          : 'Sin cambios detectados en el código visible.'}
+          ? tr('Ordenadas por tamaño en bytes × commits.')
+          : tr('Sin cambios detectados en el código visible.')}
       </p>
       {rows.map(({ repo, file, count }) => (
         <button

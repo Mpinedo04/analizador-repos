@@ -1,3 +1,4 @@
+import { tr, translateLabel } from '../../i18n';
 import {
   AlertTriangle,
   Box,
@@ -111,7 +112,7 @@ export function AtlasCodeModal({ repo, file, closeOnKeyE = false, onClose }: Atl
     if (!mediaKind) {
       return {
         loading: false,
-        result: { status: 'unsupported', message: 'Sin vista previa multimedia.' },
+        result: { status: 'unsupported', message: tr('Sin vista previa multimedia.') },
       };
     }
     const cached = getCachedAtlasFileMedia(repo, file);
@@ -125,7 +126,7 @@ export function AtlasCodeModal({ repo, file, closeOnKeyE = false, onClose }: Atl
     if (!isImageCapable) {
       return {
         loading: false,
-        result: { status: 'unsupported', message: 'Sin vista previa de imagen.' },
+        result: { status: 'unsupported', message: tr('Sin vista previa de imagen.') },
       };
     }
     const cached = getCachedAtlasFileImage(repo, file);
@@ -139,7 +140,7 @@ export function AtlasCodeModal({ repo, file, closeOnKeyE = false, onClose }: Atl
     if (isRaster || isInteractiveMedia) {
       return {
         loading: false,
-        result: { status: 'binary', message: 'Archivo multimedia / 3D.' },
+        result: { status: 'binary', message: tr('Archivo multimedia / 3D.') },
       };
     }
     const cached = getCachedAtlasFileCode(repo, file);
@@ -197,7 +198,7 @@ export function AtlasCodeModal({ repo, file, closeOnKeyE = false, onClose }: Atl
       setImgLoading(false);
       setImageState({
         loading: false,
-        result: { status: 'unsupported', message: 'Sin vista previa de imagen.' },
+        result: { status: 'unsupported', message: tr('Sin vista previa de imagen.') },
       });
       return;
     }
@@ -225,7 +226,7 @@ export function AtlasCodeModal({ repo, file, closeOnKeyE = false, onClose }: Atl
         setImgLoading(false);
         setImageState({
           loading: false,
-          result: { status: 'error', message: 'No se pudo cargar la vista previa de la imagen.' },
+          result: { status: 'error', message: tr('No se pudo cargar la vista previa de la imagen.') },
         });
       });
 
@@ -242,7 +243,7 @@ export function AtlasCodeModal({ repo, file, closeOnKeyE = false, onClose }: Atl
     if (!mediaKind) {
       setMediaState({
         loading: false,
-        result: { status: 'unsupported', message: 'Sin vista previa multimedia.' },
+        result: { status: 'unsupported', message: tr('Sin vista previa multimedia.') },
       });
       return;
     }
@@ -266,7 +267,7 @@ export function AtlasCodeModal({ repo, file, closeOnKeyE = false, onClose }: Atl
         if (controller.signal.aborted || (err as Error)?.name === 'AbortError') return;
         setMediaState({
           loading: false,
-          result: { status: 'error', message: 'No se pudo cargar el recurso multimedia.' },
+          result: { status: 'error', message: tr('No se pudo cargar el recurso multimedia.') },
         });
       });
 
@@ -282,7 +283,7 @@ export function AtlasCodeModal({ repo, file, closeOnKeyE = false, onClose }: Atl
     if (isRaster || isInteractiveMedia) {
       setCodeState({
         loading: false,
-        result: { status: 'binary', message: isInteractiveMedia ? 'Recurso 3D / multimedia.' : 'Imagen rasterizada.' },
+        result: { status: 'binary', message: isInteractiveMedia ? tr('Recurso 3D / multimedia.') : tr('Imagen rasterizada.') },
       });
       return;
     }
@@ -308,7 +309,7 @@ export function AtlasCodeModal({ repo, file, closeOnKeyE = false, onClose }: Atl
           loading: false,
           result: {
             status: 'error',
-            message: 'No se pudo cargar el código del archivo.',
+            message: tr('No se pudo cargar el código del archivo.'),
           },
         });
       });
@@ -410,12 +411,12 @@ export function AtlasCodeModal({ repo, file, closeOnKeyE = false, onClose }: Atl
   const sourceBadge =
     activeSource === 'demo'
       ? isImageCapable || isInteractiveMedia
-        ? 'Vista demo offline'
-        : 'Código demo offline'
+        ? tr('Vista demo offline')
+        : tr('Código demo offline')
       : activeSource === 'raw_cdn'
-        ? 'raw.githubusercontent.com · 0 cuota API'
+        ? tr('raw.githubusercontent.com · 0 cuota API')
         : activeSource === 'cache'
-          ? 'Caché local'
+          ? tr('Caché local')
           : activeSource === 'rest'
             ? 'GitHub REST Blob'
             : null;
@@ -431,7 +432,7 @@ export function AtlasCodeModal({ repo, file, closeOnKeyE = false, onClose }: Atl
     <dialog
       ref={dialogRef}
       aria-modal="true"
-      aria-label={isImageCapable ? `Visor de ${file.name}` : `Código fuente de ${file.name}`}
+      aria-label={isImageCapable ? tr('Visor de {0}', file.name) : tr('Código fuente de {0}', file.name)}
       onCancel={(e) => {
         e.preventDefault();
         closeSynchronously();
@@ -477,7 +478,7 @@ export function AtlasCodeModal({ repo, file, closeOnKeyE = false, onClose }: Atl
                 }}
               >
                 <span className="h-1.5 w-1.5 rounded-[2px]" style={{ backgroundColor: file.languageColor }} />
-                {file.language}
+                {translateLabel(file.language)}
               </span>
               {imgDims && showingImageView && (
                 <span className="rounded-full border border-teal-500/40 bg-teal-500/15 px-2 py-0.5 font-mono text-[10px] text-teal-200">
@@ -503,7 +504,7 @@ export function AtlasCodeModal({ repo, file, closeOnKeyE = false, onClose }: Atl
               {file.done && !file.binary && !file.symlink && (
                 <>
                   <span>·</span>
-                  <span>{formatExactInt(file.nonBlank)} sin vacías</span>
+                  <span>{formatExactInt(file.nonBlank)} {tr('sin vacías')}</span>
                 </>
               )}
               <span>·</span>
@@ -520,7 +521,7 @@ export function AtlasCodeModal({ repo, file, closeOnKeyE = false, onClose }: Atl
               className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-700/80 bg-zinc-900 px-2.5 py-1.5 text-xs font-medium text-zinc-200 transition-colors hover:border-indigo-500/50 hover:text-white"
             >
               {copied ? <Check className="h-3.5 w-3.5 text-emerald-400" /> : <Copy className="h-3.5 w-3.5" />}
-              {copied ? 'Copiado' : 'Copiar'}
+              {copied ? tr('Copiado') : tr('Copiar')}
             </button>
           )}
           {rawDirectUrl && (isImageCapable || isInteractiveMedia) && (
@@ -549,8 +550,8 @@ export function AtlasCodeModal({ repo, file, closeOnKeyE = false, onClose }: Atl
           <button
             type="button"
             onClick={closeSynchronously}
-            aria-label="Cerrar visor"
-            title={closeOnKeyE ? 'Cerrar visor (E o Esc)' : 'Cerrar visor (Esc)'}
+            aria-label={tr('Cerrar visor')}
+            title={closeOnKeyE ? tr('Cerrar visor (E o Esc)') : tr('Cerrar visor (Esc)')}
             className="inline-flex items-center gap-1 rounded-lg border border-zinc-800 bg-zinc-900/70 p-1.5 text-zinc-400 transition-colors hover:border-zinc-700 hover:text-white"
           >
             {closeOnKeyE && (
@@ -580,7 +581,7 @@ export function AtlasCodeModal({ repo, file, closeOnKeyE = false, onClose }: Atl
                   }`}
                 >
                   <Eye className="h-3.5 w-3.5" />
-                  Vista previa
+                  {tr('Vista previa')}
                 </button>
                 <button
                   type="button"
@@ -593,7 +594,7 @@ export function AtlasCodeModal({ repo, file, closeOnKeyE = false, onClose }: Atl
                   }`}
                 >
                   <Code2 className="h-3.5 w-3.5" />
-                  Código SVG
+                  {tr('Código SVG')}
                 </button>
               </div>
             )}
@@ -601,9 +602,9 @@ export function AtlasCodeModal({ repo, file, closeOnKeyE = false, onClose }: Atl
             {showingImageView && (
               <div className="inline-flex items-center rounded-lg border border-zinc-800 bg-zinc-950 p-0.5 text-[11px]">
                 {([
-                  ['checker', 'Cuadrícula'],
-                  ['dark', 'Oscuro'],
-                  ['light', 'Claro'],
+                  ['checker', tr('Cuadrícula')],
+                  ['dark', tr('Oscuro')],
+                  ['light', tr('Claro')],
                 ] as const).map(([key, label]) => (
                   <button
                     key={key}
@@ -628,8 +629,8 @@ export function AtlasCodeModal({ repo, file, closeOnKeyE = false, onClose }: Atl
               <button
                 type="button"
                 onClick={() => stepZoom(-0.25)}
-                title="Alejar"
-                aria-label="Alejar imagen"
+                title={tr('Alejar')}
+                aria-label={tr('Alejar imagen')}
                 className="rounded-lg border border-zinc-800 bg-zinc-900 p-1.5 text-zinc-300 hover:border-zinc-700 hover:text-white"
               >
                 <ZoomOut className="h-3.5 w-3.5" />
@@ -640,20 +641,20 @@ export function AtlasCodeModal({ repo, file, closeOnKeyE = false, onClose }: Atl
                   setZoomMode('scale');
                   setZoomScale(1);
                 }}
-                title="Tamaño real (100%)"
+                title={tr('Tamaño real (100%)')}
                 className={`rounded-lg border px-2 py-1 transition-colors ${
                   zoomMode === 'scale' && Math.abs(zoomScale - 1) < 0.01
                     ? 'border-indigo-500/50 bg-indigo-500/15 text-indigo-200'
                     : 'border-zinc-800 bg-zinc-900 text-zinc-300 hover:text-white'
                 }`}
               >
-                {zoomMode === 'fit' ? 'Ajuste' : `${Math.round(zoomScale * 100)}%`}
+                {zoomMode === 'fit' ? tr('Ajuste') : `${Math.round(zoomScale * 100)}%`}
               </button>
               <button
                 type="button"
                 onClick={() => stepZoom(0.25)}
-                title="Acercar"
-                aria-label="Acercar imagen"
+                title={tr('Acercar')}
+                aria-label={tr('Acercar imagen')}
                 className="rounded-lg border border-zinc-800 bg-zinc-900 p-1.5 text-zinc-300 hover:border-zinc-700 hover:text-white"
               >
                 <ZoomIn className="h-3.5 w-3.5" />
@@ -664,7 +665,7 @@ export function AtlasCodeModal({ repo, file, closeOnKeyE = false, onClose }: Atl
                   setZoomMode('fit');
                   setZoomScale(1);
                 }}
-                title="Ajustar al visor"
+                title={tr('Ajustar al visor')}
                 className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 font-sans transition-colors ${
                   zoomMode === 'fit'
                     ? 'border-indigo-500/50 bg-indigo-500/15 text-indigo-200'
@@ -672,7 +673,7 @@ export function AtlasCodeModal({ repo, file, closeOnKeyE = false, onClose }: Atl
                 }`}
               >
                 <Maximize2 className="h-3 w-3" />
-                Ajustar
+                {tr('Ajustar')}
               </button>
             </div>
           ) : (
@@ -685,7 +686,7 @@ export function AtlasCodeModal({ repo, file, closeOnKeyE = false, onClose }: Atl
                     type="text"
                     value={search}
                     onChange={(e) => setSearch(e.target.value)}
-                    placeholder="Buscar en el SVG…"
+                    placeholder={tr('Buscar en el SVG…')}
                     className="w-full rounded-lg border border-zinc-800 bg-zinc-950 py-1 pl-8 pr-2.5 font-mono text-[11px] text-zinc-100 placeholder-zinc-500 focus:border-indigo-500 focus:outline-none"
                   />
                 </div>
@@ -700,7 +701,7 @@ export function AtlasCodeModal({ repo, file, closeOnKeyE = false, onClose }: Atl
                   }`}
                 >
                   <WrapText className="h-3.5 w-3.5" />
-                  Ajustar líneas
+                  {tr('Ajustar líneas')}
                 </button>
               </div>
             )
@@ -727,8 +728,8 @@ export function AtlasCodeModal({ repo, file, closeOnKeyE = false, onClose }: Atl
                       );
                     }
                   }}
-                  placeholder="Buscar dentro del archivo…"
-                  aria-label="Buscar texto en el código"
+                  placeholder={tr('Buscar dentro del archivo…')}
+                  aria-label={tr('Buscar texto en el código')}
                   className="w-full rounded-lg border border-zinc-800 bg-zinc-950 py-1 pl-8 pr-2.5 font-mono text-[11px] text-zinc-100 placeholder-zinc-500 focus:border-indigo-500 focus:outline-none"
                 />
               </div>
@@ -738,7 +739,7 @@ export function AtlasCodeModal({ repo, file, closeOnKeyE = false, onClose }: Atl
                   <span>
                     {matchedLineIndices.length > 0
                       ? `${(matchCursor % matchedLineIndices.length) + 1}/${matchedLineIndices.length}`
-                      : '0 coincidencias'}
+                      : tr('0 coincidencias')}
                   </span>
                   {matchedLineIndices.length > 1 && (
                     <>
@@ -747,7 +748,7 @@ export function AtlasCodeModal({ repo, file, closeOnKeyE = false, onClose }: Atl
                         onClick={() =>
                           setMatchCursor((c) => (c - 1 + matchedLineIndices.length) % matchedLineIndices.length)
                         }
-                        title="Coincidencia anterior"
+                        title={tr('Coincidencia anterior')}
                         className="rounded border border-zinc-800 bg-zinc-900 p-0.5 text-zinc-300 hover:border-zinc-700 hover:text-white"
                       >
                         <ChevronUp className="h-3.5 w-3.5" />
@@ -755,7 +756,7 @@ export function AtlasCodeModal({ repo, file, closeOnKeyE = false, onClose }: Atl
                       <button
                         type="button"
                         onClick={() => setMatchCursor((c) => (c + 1) % matchedLineIndices.length)}
-                        title="Siguiente coincidencia"
+                        title={tr('Siguiente coincidencia')}
                         className="rounded border border-zinc-800 bg-zinc-900 p-0.5 text-zinc-300 hover:border-zinc-700 hover:text-white"
                       >
                         <ChevronDown className="h-3.5 w-3.5" />
@@ -777,7 +778,7 @@ export function AtlasCodeModal({ repo, file, closeOnKeyE = false, onClose }: Atl
               }`}
             >
               <WrapText className="h-3.5 w-3.5" />
-              Ajustar líneas
+              {tr('Ajustar líneas')}
             </button>
           </div>
         )
@@ -788,7 +789,7 @@ export function AtlasCodeModal({ repo, file, closeOnKeyE = false, onClose }: Atl
         mediaState.loading ? (
           <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 bg-[#09090f] p-8 text-zinc-300">
             <Loader2 className="h-6 w-6 animate-spin text-indigo-400" />
-            <div className="text-xs">Preparando vista interactiva de {file.name}…</div>
+            <div className="text-xs">{tr('Preparando vista interactiva de')} {file.name}…</div>
           </div>
         ) : mediaState.result.status !== 'ready' || !activeMediaSrc ? (
           <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 bg-[#09090f] p-8 text-center">
@@ -796,7 +797,7 @@ export function AtlasCodeModal({ repo, file, closeOnKeyE = false, onClose }: Atl
             <p className="max-w-md text-xs text-zinc-300">
               {mediaState.result.status !== 'ready'
                 ? mediaState.result.message
-                : 'No se pudo cargar este recurso multimedia.'}
+                : tr('No se pudo cargar este recurso multimedia.')}
             </p>
             <div className="flex flex-wrap items-center justify-center gap-2">
               {rawDirectUrl && (
@@ -808,7 +809,7 @@ export function AtlasCodeModal({ repo, file, closeOnKeyE = false, onClose }: Atl
                   className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-xs font-medium text-zinc-200 hover:border-zinc-500 hover:text-white"
                 >
                   <Download className="h-3.5 w-3.5" />
-                  Descargar archivo
+                  {tr('Descargar archivo')}
                 </a>
               )}
               {!repo.isDemo && (
@@ -819,7 +820,7 @@ export function AtlasCodeModal({ repo, file, closeOnKeyE = false, onClose }: Atl
                   className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-500/40 bg-indigo-500/15 px-3 py-1.5 text-xs font-medium text-indigo-200 hover:bg-indigo-500/25"
                 >
                   <ExternalLink className="h-3.5 w-3.5" />
-                  Abrir en GitHub
+                  {tr('Abrir en GitHub')}
                 </a>
               )}
             </div>
@@ -829,7 +830,7 @@ export function AtlasCodeModal({ repo, file, closeOnKeyE = false, onClose }: Atl
             fallback={
               <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 bg-[#090a12] p-8 text-zinc-300">
                 <Loader2 className="h-6 w-6 animate-spin text-indigo-400" />
-                <div className="text-xs">Inicializando visor WebGL 3D…</div>
+                <div className="text-xs">{tr('Inicializando visor WebGL 3D…')}</div>
               </div>
             }
           >
@@ -853,8 +854,8 @@ export function AtlasCodeModal({ repo, file, closeOnKeyE = false, onClose }: Atl
                   <div className="min-w-0">
                     <div className="truncate font-mono text-sm font-semibold text-white">{file.name}</div>
                     <div className="font-mono text-[11px] text-zinc-400">
-                      {file.language} · {formatBytes(file.size)}
-                      {mediaState.result.isDemo ? ' · Sintetizado demo offline' : ''}
+                      {translateLabel(file.language)} · {formatBytes(file.size)}
+                      {mediaState.result.isDemo ? tr(' · Sintetizado demo offline') : ''}
                     </div>
                   </div>
                 </div>
@@ -906,7 +907,7 @@ export function AtlasCodeModal({ repo, file, closeOnKeyE = false, onClose }: Atl
               {mediaPlayError ? (
                 <div className="flex items-center gap-2 rounded-lg border border-amber-500/35 bg-amber-500/10 p-3 text-xs text-amber-200">
                   <AlertTriangle className="h-4 w-4 shrink-0" />
-                  <span>No se pudo reproducir este archivo de audio (puede ser Git LFS privado o un códec no soportado).</span>
+                  <span>{tr('No se pudo reproducir este archivo de audio (puede ser Git LFS privado o un códec no soportado).')}</span>
                 </div>
               ) : (
                 <audio
@@ -939,7 +940,7 @@ export function AtlasCodeModal({ repo, file, closeOnKeyE = false, onClose }: Atl
               <div className="flex max-w-md flex-col items-center gap-3 rounded-2xl border border-zinc-800 bg-[#101019] p-6 text-center">
                 <AlertTriangle className="h-7 w-7 text-amber-400" />
                 <p className="text-xs text-zinc-300">
-                  No se pudo reproducir este vídeo en el navegador (puede requerir Git LFS privado o un códec no compatible).
+                  {tr('No se pudo reproducir este vídeo en el navegador (puede requerir Git LFS privado o un códec no compatible).')}
                 </p>
               </div>
             ) : (
@@ -977,7 +978,7 @@ export function AtlasCodeModal({ repo, file, closeOnKeyE = false, onClose }: Atl
           {imageState.loading ? (
             <div className="flex flex-col items-center gap-3 rounded-xl border border-zinc-800/80 bg-[#0d0d14]/90 px-6 py-5 text-zinc-300">
               <Loader2 className="h-6 w-6 animate-spin text-teal-400" />
-              <div className="text-xs">Cargando imagen {file.name}…</div>
+              <div className="text-xs">{tr('Cargando imagen')} {file.name}…</div>
             </div>
           ) : imageState.result.status !== 'ready' || imgDecodeError || !activeImgSrc ? (
             <div className="flex max-w-md flex-col items-center gap-3 rounded-2xl border border-zinc-800 bg-[#0d0d14]/95 p-6 text-center">
@@ -985,7 +986,7 @@ export function AtlasCodeModal({ repo, file, closeOnKeyE = false, onClose }: Atl
               <p className="text-xs text-zinc-300">
                 {imageState.result.status !== 'ready'
                   ? imageState.result.message
-                  : 'No se pudo decodificar la imagen (puede ser un puntero Git LFS privado o un archivo dañado).'}
+                  : tr('No se pudo decodificar la imagen (puede ser un puntero Git LFS privado o un archivo dañado).')}
               </p>
               {!repo.isDemo && (
                 <a
@@ -995,7 +996,7 @@ export function AtlasCodeModal({ repo, file, closeOnKeyE = false, onClose }: Atl
                   className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-500/40 bg-indigo-500/15 px-3 py-1.5 text-xs font-medium text-indigo-200 hover:bg-indigo-500/25"
                 >
                   <ExternalLink className="h-3.5 w-3.5" />
-                  Abrir en GitHub
+                  {tr('Abrir en GitHub')}
                 </a>
               )}
             </div>
@@ -1008,7 +1009,7 @@ export function AtlasCodeModal({ repo, file, closeOnKeyE = false, onClose }: Atl
               )}
               <img
                 src={activeImgSrc}
-                alt={`${file.name} en ${repo.fullName}`}
+                alt={tr('{0} en {1}', file.name, repo.fullName)}
                 onClick={() => {
                   if (zoomMode === 'fit') {
                     setZoomMode('scale');
@@ -1063,7 +1064,7 @@ export function AtlasCodeModal({ repo, file, closeOnKeyE = false, onClose }: Atl
           {codeState.loading ? (
             <div className="flex h-full flex-col items-center justify-center gap-3 p-8 text-zinc-400">
               <Loader2 className="h-6 w-6 animate-spin text-indigo-400" />
-              <div className="text-xs">Cargando código exacto de {file.name}…</div>
+              <div className="text-xs">{tr('Cargando código exacto de')} {file.name}…</div>
             </div>
           ) : codeState.result.status !== 'ready' ? (
             <div className="flex h-full flex-col items-center justify-center gap-3 p-8 text-center">
@@ -1079,7 +1080,7 @@ export function AtlasCodeModal({ repo, file, closeOnKeyE = false, onClose }: Atl
                     className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-xs font-medium text-zinc-200 hover:border-zinc-500 hover:text-white"
                   >
                     <Download className="h-3.5 w-3.5" />
-                    Descargar archivo
+                    {tr('Descargar archivo')}
                   </a>
                 )}
                 {!repo.isDemo && (
@@ -1090,18 +1091,18 @@ export function AtlasCodeModal({ repo, file, closeOnKeyE = false, onClose }: Atl
                     className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-500/40 bg-indigo-500/15 px-3 py-1.5 text-xs font-medium text-indigo-200 hover:bg-indigo-500/25"
                   >
                     <ExternalLink className="h-3.5 w-3.5" />
-                    Abrir en GitHub
+                    {tr('Abrir en GitHub')}
                   </a>
                 )}
               </div>
             </div>
           ) : visibleLines.length === 0 ? (
-            <div className="p-8 text-center text-xs text-zinc-500">Archivo vacío (0 líneas).</div>
+            <div className="p-8 text-center text-xs text-zinc-500">{tr('Archivo vacío (0 líneas).')}</div>
           ) : (
             <div className="py-3">
               {codeState.result.isDemo && (
                 <div className="mx-4 mb-3 rounded-lg border border-indigo-500/30 bg-indigo-500/10 px-3 py-1.5 font-sans text-[11px] text-indigo-200">
-                  Modo demo offline: este fragmento ilustra la estructura del módulo sin consultar GitHub. En repositorios reales verás el archivo completo exacto.
+                  {tr('Modo demo offline: este fragmento ilustra la estructura del módulo sin consultar GitHub. En repositorios reales verás el archivo completo exacto.')}
                 </div>
               )}
               <table className="w-full border-collapse">
@@ -1150,14 +1151,14 @@ export function AtlasCodeModal({ repo, file, closeOnKeyE = false, onClose }: Atl
               {!showAllLines && totalLines > INITIAL_LINE_LIMIT && (
                 <div className="flex items-center justify-center gap-3 border-t border-zinc-800/80 px-4 py-4 font-sans text-xs text-zinc-400">
                   <span>
-                    Mostrando {formatExactInt(INITIAL_LINE_LIMIT)} de {formatExactInt(totalLines)} líneas
+                    {tr('Mostrando')} {formatExactInt(INITIAL_LINE_LIMIT)} {tr('de')} {formatExactInt(totalLines)} {tr('líneas')}
                   </span>
                   <button
                     type="button"
                     onClick={() => setShowAllLines(true)}
                     className="rounded-lg border border-indigo-500/40 bg-indigo-500/15 px-3 py-1 font-medium text-indigo-200 hover:bg-indigo-500/25"
                   >
-                    Mostrar todas las líneas
+                    {tr('Mostrar todas las líneas')}
                   </button>
                 </div>
               )}
@@ -1170,16 +1171,16 @@ export function AtlasCodeModal({ repo, file, closeOnKeyE = false, onClose }: Atl
       <div className="flex flex-wrap items-center justify-between gap-2 border-t border-zinc-800/80 bg-[#101018] px-4 py-2 font-mono text-[10px] text-zinc-500">
         <span>
           {showingImageView
-            ? 'Esc para cerrar · Rueda o clic en la imagen para hacer zoom · Doble clic en cualquier archivo del mapa'
-            : 'Esc para cerrar · Doble clic en cualquier archivo del mapa para abrirlo aquí'}
+            ? tr('Esc para cerrar · Rueda o clic en la imagen para hacer zoom · Doble clic en cualquier archivo del mapa')
+            : tr('Esc para cerrar · Doble clic en cualquier archivo del mapa para abrirlo aquí')}
         </span>
         <span>
           {showingImageView
             ? imgDims
               ? `${formatExactInt(imgDims.w)} × ${formatExactInt(imgDims.h)} px · ${formatBytes(file.size)}`
-              : `${file.language} · ${formatBytes(file.size)}`
+              : `${translateLabel(file.language)} · ${formatBytes(file.size)}`
             : codeState.result?.status === 'ready'
-              ? `${formatExactInt(codeState.result.lines.length)} líneas cargadas`
+              ? tr('{0} líneas cargadas', formatExactInt(codeState.result.lines.length))
               : file.language}
         </span>
       </div>

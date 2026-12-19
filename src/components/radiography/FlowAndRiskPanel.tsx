@@ -1,3 +1,4 @@
+import { tr } from '../../i18n';
 import { AlertTriangle, GitMerge, Hourglass, Users } from 'lucide-react';
 import {
   Bar,
@@ -31,19 +32,19 @@ export function FlowAndRiskPanel({ metrics, health, loading }: FlowAndRiskPanelP
   const netDelta = metrics.created30d - metrics.closed30d;
   const flowData = [
     {
-      name: 'Entradas (30d)',
+      name: tr('Entradas (30d)'),
       value: metrics.created30d,
       color: '#818cf8',
     },
     {
-      name: 'Salidas (30d)',
+      name: tr('Salidas (30d)'),
       value: metrics.closed30d,
       color: '#10b981',
     },
     ...(metrics.mergedPrs30d !== null
       ? [
           {
-            name: 'PRs mergeados',
+            name: tr('PRs mergeados'),
             value: metrics.mergedPrs30d,
             color: '#38bdf8',
           },
@@ -61,8 +62,8 @@ export function FlowAndRiskPanel({ metrics, health, loading }: FlowAndRiskPanelP
   const highBusFactorRisk = busFactor.top2Pct > 70 && busFactor.totalSampled >= 5;
   const busFactorTooltip =
     busFactor.source === 'recent_commits'
-      ? `Mide qué porcentaje de los últimos ${busFactor.totalSampled} commits concentran el top 1, top 2 y top 3 de autores. Si el top 2 supera el 70% (con ≥5 commits), existe riesgo de concentración.`
-      : `Mide la concentración de actividad entre los top contribuidores históricos del repositorio (${busFactor.totalSampled} commits contabilizados). Si el top 2 supera el 70%, existe dependencia crítica.`;
+      ? tr('Mide qué porcentaje de los últimos {0} commits concentran el top 1, top 2 y top 3 de autores. Si el top 2 supera el 70% (con ≥5 commits), existe riesgo de concentración.', busFactor.totalSampled)
+      : tr('Mide la concentración de actividad entre los top contribuidores históricos del repositorio ({0} commits contabilizados). Si el top 2 supera el 70%, existe dependencia crítica.', busFactor.totalSampled);
 
   return (
     <section className="grid grid-cols-1 gap-4 lg:grid-cols-2">
@@ -72,18 +73,18 @@ export function FlowAndRiskPanel({ metrics, health, loading }: FlowAndRiskPanelP
           <div>
             <div className="flex items-center gap-1.5">
               <h2 className="rp-report-title">
-                Flujo de entradas vs. salidas (30d)
+                {tr('Flujo de entradas vs. salidas (30d)')}
               </h2>
-              <InfoTooltip text="Compara issues y PRs creados frente a los cerrados en los últimos 30 días. Si las salidas superan o igualan las entradas, la cola no crece." />
+              <InfoTooltip text={tr('Compara issues y PRs creados frente a los cerrados en los últimos 30 días. Si las salidas superan o igualan las entradas, la cola no crece.')} />
             </div>
             <p className="mt-0.5 text-xs text-zinc-500">
-              Balance neto:{' '}
+              {tr('Balance neto:')}{' '}
               <span
                 className={`font-mono font-medium ${
                   netDelta <= 0 ? 'text-emerald-400' : 'text-amber-400'
                 }`}
               >
-                {netDelta > 0 ? `+${netDelta} en cola` : `${netDelta} en cola`}
+                {netDelta > 0 ? tr('+{0} en cola', netDelta) : tr('{0} en cola', netDelta)}
               </span>
             </p>
           </div>
@@ -123,7 +124,7 @@ export function FlowAndRiskPanel({ metrics, health, loading }: FlowAndRiskPanelP
                 }}
                 labelStyle={{ color: '#a1a1aa', fontWeight: 500, marginBottom: '2px' }}
                 itemStyle={{ color: '#f4f4f5', fontWeight: 600 }}
-                formatter={(value: number) => [`${value} elementos`, 'Volumen']}
+                formatter={(value: number) => [tr('{0} elementos', value), tr('Volumen')]}
               />
               <Bar dataKey="value" radius={[6, 6, 0, 0]} maxBarSize={54}>
                 {flowData.map((entry) => (
@@ -143,10 +144,10 @@ export function FlowAndRiskPanel({ metrics, health, loading }: FlowAndRiskPanelP
             <div className="flex items-center gap-1.5">
               <Hourglass className="h-3.5 w-3.5 text-zinc-400" />
               <h2 className="rp-report-title">
-                Cola estancada (+60 días sin actividad)
+                {tr('Cola estancada (+60 días sin actividad)')}
               </h2>
               <InfoTooltip
-                text="Porcentaje de PRs e issues abiertos cuya última actualización fue hace más de 60 días. Verde: ≤ 30% (pilar Frescura ≥70). Ámbar: 31–60%. Rojo: > 60%."
+                text={tr('Porcentaje de PRs e issues abiertos cuya última actualización fue hace más de 60 días. Verde: ≤ 30% (pilar Frescura ≥70). Ámbar: 31–60%. Rojo: > 60%.')}
                 align="right"
               />
             </div>
@@ -162,9 +163,8 @@ export function FlowAndRiskPanel({ metrics, health, loading }: FlowAndRiskPanelP
             />
           </div>
           <p className="mt-1.5 text-xs text-zinc-500">
-            <span className="font-mono text-zinc-300">{metrics.staleOpen60d}</span> de{' '}
-            <span className="font-mono text-zinc-300">{totalOpen}</span> tickets abiertos llevan
-            más de 2 meses sin movimiento.
+            <span className="font-mono text-zinc-300">{metrics.staleOpen60d}</span> {tr('de')}{' '}
+            <span className="font-mono text-zinc-300">{totalOpen}</span> {tr('tickets abiertos llevan más de 2 meses sin movimiento.')}
           </p>
         </div>
 
@@ -176,7 +176,7 @@ export function FlowAndRiskPanel({ metrics, health, loading }: FlowAndRiskPanelP
             <div className="flex items-center gap-1.5">
               <Users className="h-3.5 w-3.5 text-zinc-400" />
               <h3 className="text-sm font-semibold text-zinc-100">
-                Concentración / Bus Factor
+                {tr('Concentración / Bus Factor')}
               </h3>
               <InfoTooltip
                 text={busFactorTooltip}
@@ -185,14 +185,14 @@ export function FlowAndRiskPanel({ metrics, health, loading }: FlowAndRiskPanelP
             </div>
             <span className="font-mono text-[11px] text-zinc-500">
               {busFactor.source === 'recent_commits'
-                ? `Últimos ${busFactor.totalSampled} commits`
-                : 'Top contribuidores'}
+                ? tr('Últimos {0} commits', busFactor.totalSampled)
+                : tr('Top contribuidores')}
             </span>
           </div>
 
           <div className="mt-3 grid grid-cols-3 gap-2">
             <div className="rounded-xl border border-zinc-800/80 bg-zinc-950/60 px-2.5 py-2">
-              <div className="text-[11px] text-zinc-500">Top 1 autor</div>
+              <div className="text-[11px] text-zinc-500">{tr('Top 1 autor')}</div>
               <div className="mt-0.5 font-mono text-lg font-bold tabular-nums text-zinc-100">
                 {busFactor.top1Pct.toFixed(0)}%
               </div>
@@ -204,7 +204,7 @@ export function FlowAndRiskPanel({ metrics, health, loading }: FlowAndRiskPanelP
                   : 'border-zinc-800/80 bg-zinc-950/60'
               }`}
             >
-              <div className="text-[11px] text-zinc-500">Top 2 autores</div>
+              <div className="text-[11px] text-zinc-500">{tr('Top 2 autores')}</div>
               <div
                 className={`mt-0.5 font-mono text-lg font-bold tabular-nums ${
                   highBusFactorRisk ? 'text-amber-300' : 'text-zinc-100'
@@ -214,7 +214,7 @@ export function FlowAndRiskPanel({ metrics, health, loading }: FlowAndRiskPanelP
               </div>
             </div>
             <div className="rounded-xl border border-zinc-800/80 bg-zinc-950/60 px-2.5 py-2">
-              <div className="text-[11px] text-zinc-500">Top 3 autores</div>
+              <div className="text-[11px] text-zinc-500">{tr('Top 3 autores')}</div>
               <div className="mt-0.5 font-mono text-lg font-bold tabular-nums text-zinc-100">
                 {busFactor.top3Pct.toFixed(0)}%
               </div>
@@ -225,9 +225,8 @@ export function FlowAndRiskPanel({ metrics, health, loading }: FlowAndRiskPanelP
             <div className="mt-3 flex items-start gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
               <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-400" />
               <span>
-                Riesgo de concentración: 1–2 personas concentran el{' '}
-                <strong className="font-mono">{busFactor.top2Pct.toFixed(0)}%</strong> de la
-                actividad reciente.
+                {tr('Riesgo de concentración: 1–2 personas concentran el')}{' '}
+                <strong className="font-mono">{busFactor.top2Pct.toFixed(0)}%</strong> {tr('de la actividad reciente.')}
               </span>
             </div>
           )}

@@ -1,3 +1,4 @@
+import { type Message, tr, translateLabel, locale } from '../../i18n';
 import { PortfolioSummary } from '../PortfolioSummary';
 import { DemoSpotlight } from '../DemoSpotlight';
 import {
@@ -95,7 +96,7 @@ export function ProfileExplorerView({
   onOpenShareCard,
 }: ProfileExplorerViewProps) {
   const [query, setQuery] = useState(profile?.login ?? '');
-  const [inputError, setInputError] = useState<string | null>(null);
+  const [inputError, setInputError] = useState<Message | null>(null);
 
   // Picker filters
   const [pickerExpanded, setPickerExpanded] = useState(true);
@@ -164,7 +165,7 @@ export function ProfileExplorerView({
         if (!q) return true;
         return (
           r.name.toLowerCase().includes(q) ||
-          (r.description ?? '').toLowerCase().includes(q) ||
+          (profile?.isDemo ? translateLabel(r.description ?? '') : r.description ?? '').toLowerCase().includes(q) ||
           (r.language ?? '').toLowerCase().includes(q)
         );
       })
@@ -173,7 +174,7 @@ export function ProfileExplorerView({
         if (sortBy === 'name') return a.name.localeCompare(b.name);
         return new Date(b.pushedAt).getTime() - new Date(a.pushedAt).getTime();
       });
-  }, [repos, repoFilter, hideForks, hideArchived, sortBy]);
+  }, [repos, repoFilter, hideForks, hideArchived, sortBy, profile?.isDemo, locale]);
 
   const analyzedList = useMemo(() => {
     return Object.values(analyses)
@@ -210,7 +211,7 @@ export function ProfileExplorerView({
       {detail && activeAnalysis && (
         <div className="space-y-4">
           <button type="button" ref={back} className="rp-control" onClick={() => setDetail(false)}>
-            <ArrowLeft size={16} /> Volver {analyzedList.length > 1 ? 'al Radar' : 'al perfil'}
+            <ArrowLeft size={16} /> {tr('Volver')} {analyzedList.length > 1 ? tr('al Radar') : tr('al perfil')}
           </button>
           {error && <p role="alert" className="text-sm text-rose-300">{error.message}</p>}
           <RepoReport
@@ -231,10 +232,10 @@ export function ProfileExplorerView({
         <div className="space-y-5">
           <QueryPanel
             mode="profile"
-            title="Usuario / Org"
-            demoLabel="Probar perfil demo (storytold)"
+            title={tr('Usuario / Org')}
+            demoLabel={tr('Probar perfil demo (storytold)')}
             onDemo={onLoadDemoProfile}
-            editLabel="Buscar otro perfil"
+            editLabel={tr('Buscar otro perfil')}
             result={loadingProfile ? null : profile?.name || profile?.login || null}
           >
             <section className="rp-lookup">
@@ -248,8 +249,8 @@ export function ProfileExplorerView({
                       setQuery(e.target.value);
                       if (inputError) setInputError(null);
                     }}
-                    placeholder="Usuario o URL"
-                    aria-label="Usuario u organización de GitHub"
+                    placeholder={tr('Usuario o URL')}
+                    aria-label={tr('Usuario u organización de GitHub')}
                     className="w-full rounded-xl border border-zinc-800 bg-zinc-950 py-2.5 pl-10 pr-4 font-mono text-sm text-zinc-100 placeholder-zinc-500 transition-colors focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500/40"
                   />
                 </div>
@@ -261,19 +262,19 @@ export function ProfileExplorerView({
                   {loadingProfile ? (
                     <>
                       <Loader2 className="h-4 w-4 animate-spin" />
-                      Buscando...
+                      {tr('Buscando...')}
                     </>
                   ) : (
-                    <>Cargar repos <ArrowRight size={17} /></>
+                    <>{tr('Cargar repos')} <ArrowRight size={17} /></>
                   )}
                 </button>
               </form>
 
-              {inputError && <p className="mt-2 text-xs text-rose-400">{inputError}</p>}
+              {inputError && <p className="mt-2 text-xs text-rose-400">{tr(inputError)}</p>}
 
               {/* Quick profile presets */}
               <div className="mt-5 flex flex-wrap items-center gap-2">
-                <span className="text-[11px] font-medium text-zinc-500">Perfiles en GitHub</span>
+                <span className="text-[11px] font-medium text-zinc-500">{tr('Perfiles en GitHub')}</span>
                 {PROFILE_PRESETS.map((preset) => {
                   const isActive = profile?.login.toLowerCase() === preset.toLowerCase();
                   return (
@@ -359,23 +360,23 @@ export function ProfileExplorerView({
                         <ExternalLink className="h-3.5 w-3.5 text-zinc-500" />
                       </a>
                       <span className="rounded-full border border-zinc-700/80 bg-zinc-900 px-2 py-0.5 text-[10px] font-medium text-zinc-300">
-                        {profile.type === 'Organization' ? 'Organización' : 'Usuario'}
+                        {profile.type === 'Organization' ? tr('Organización') : tr('Usuario')}
                       </span>
                     </div>
                     {pickerExpanded && profile.bio && (
-                      <p className="mt-1 line-clamp-2 text-xs text-zinc-400">{profile.bio}</p>
+                      <p className="mt-1 line-clamp-2 text-xs text-zinc-400">{profile.isDemo ? translateLabel(profile.bio) : profile.bio}</p>
                     )}
                     <div className="mt-1.5 flex flex-wrap items-center gap-3 text-[11px] text-zinc-500">
                       <span className="font-mono text-zinc-300">
-                        {repos.length} repos cargados{' '}
+                        {repos.length} {tr('repos cargados')}{' '}
                         {profile.publicRepos > repos.length
-                          ? `(de ${profile.publicRepos} públicos)`
+                          ? tr('(de {0} públicos)', profile.publicRepos)
                           : ''}
                       </span>
                       {pickerExpanded && profile.followers > 0 && (
                         <span className="inline-flex items-center gap-1 font-mono">
                           <Users className="h-3 w-3" />
-                          {formatCompactNumber(profile.followers)} seguidores
+                          {formatCompactNumber(profile.followers)} {tr('seguidores')}
                         </span>
                       )}
                     </div>
@@ -385,7 +386,7 @@ export function ProfileExplorerView({
                 <div className="flex flex-wrap items-center gap-2">
                   {!pickerExpanded && hasResults && (
                     <button type="button" className="rp-control" onClick={() => onSendAllToComparator(analyzedList)}>
-                      <BarChart3 size={15} /> Enviar al Comparador ({analyzedList.length})
+                      <BarChart3 size={15} /> {tr('Enviar al Comparador (')}{analyzedList.length})
                     </button>
                   )}
                   {onOpenBotMonitor && (
@@ -397,8 +398,8 @@ export function ProfileExplorerView({
                       <Bot className="h-3.5 w-3.5" />
                       <span>
                         {profile.login.toLowerCase() === 'storytold'
-                          ? 'Monitorizar AutoCraft Bot'
-                          : 'Monitorizar bots'}
+                          ? tr('Monitorizar AutoCraft Bot')
+                          : tr('Monitorizar bots')}
                       </span>
                     </button>
                   )}
@@ -408,7 +409,7 @@ export function ProfileExplorerView({
                     onClick={() => setPickerExpanded((prev) => !prev)}
                     className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-800 bg-zinc-900/70 px-3 py-1.5 text-xs font-medium text-zinc-300 transition-colors hover:border-zinc-700 hover:text-zinc-100"
                   >
-                    <span>{pickerExpanded ? 'Ocultar selector' : 'Mostrar selector de repos'}</span>
+                    <span>{pickerExpanded ? tr('Ocultar selector') : tr('Mostrar selector de repos')}</span>
                     {pickerExpanded ? (
                       <ChevronUp className="h-3.5 w-3.5" />
                     ) : (
@@ -429,20 +430,20 @@ export function ProfileExplorerView({
                           type="text"
                           value={repoFilter}
                           onChange={(e) => setRepoFilter(e.target.value)}
-                          placeholder="Filtrar repos..."
+                          placeholder={tr('Filtrar repos...')}
                           className="w-44 rounded-lg border border-zinc-800 bg-zinc-950 py-1.5 pl-8 pr-2.5 text-xs text-zinc-100 placeholder-zinc-500 focus:border-indigo-500 focus:outline-none sm:w-52"
                         />
                       </div>
 
                       <select
-                        aria-label="Ordenar repositorios"
+                        aria-label={tr('Ordenar repositorios')}
                         value={sortBy}
                         onChange={(e) => setSortBy(e.target.value as RepoSortBy)}
                         className="rounded-lg border border-zinc-800 bg-zinc-950 px-2.5 py-1.5 text-xs text-zinc-200 focus:border-indigo-500 focus:outline-none"
                       >
-                        <option value="pushed">Orden: Último push</option>
-                        <option value="stars">Orden: Más estrellas</option>
-                        <option value="name">Orden: Nombre</option>
+                        <option value="pushed">{tr('Orden: Último push')}</option>
+                        <option value="stars">{tr('Orden: Más estrellas')}</option>
+                        <option value="name">{tr('Orden: Nombre')}</option>
                       </select>
 
                       <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-zinc-800/80 bg-zinc-950/60 px-2.5 py-1.5 text-xs text-zinc-300">
@@ -452,7 +453,7 @@ export function ProfileExplorerView({
                           onChange={(e) => setHideForks(e.target.checked)}
                           className="h-3.5 w-3.5 rounded accent-indigo-500"
                         />
-                        Sin forks
+                        {tr('Sin forks')}
                       </label>
 
                       <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-zinc-800/80 bg-zinc-950/60 px-2.5 py-1.5 text-xs text-zinc-300">
@@ -462,13 +463,13 @@ export function ProfileExplorerView({
                           onChange={(e) => setHideArchived(e.target.checked)}
                           className="h-3.5 w-3.5 rounded accent-indigo-500"
                         />
-                        Sin archivados
+                        {tr('Sin archivados')}
                       </label>
                     </div>
 
                     {/* Quick select shortcuts */}
                     <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-                      <span className="text-zinc-500">Selección rápida:</span>
+                      <span className="text-zinc-500">{tr('Selección rápida:')}</span>
                       <button
                         type="button"
                         onClick={() =>
@@ -493,7 +494,7 @@ export function ProfileExplorerView({
                           onClick={() => onSetSelectedRepos([])}
                           className="rounded-md border border-zinc-800 px-2 py-1 text-zinc-400 hover:text-rose-300"
                         >
-                          Limpiar
+                          {tr('Limpiar')}
                         </button>
                       )}
                     </div>
@@ -502,7 +503,7 @@ export function ProfileExplorerView({
                   {/* Selectable Repo Grid */}
                   {filteredRepos.length === 0 ? (
                     <div className="mt-4 rounded-xl border border-dashed border-zinc-800 py-8 text-center text-xs text-zinc-500">
-                      Ningún repositorio coincide con los filtros actuales. Prueba desactivar «Sin forks» o limpiar el filtro.
+                      {tr('Ningún repositorio coincide con los filtros actuales. Prueba desactivar «Sin forks» o limpiar el filtro.')}
                     </div>
                   ) : (
                     <div className="mt-4 grid max-h-[340px] grid-cols-1 gap-2.5 overflow-y-auto pr-1 sm:grid-cols-2 lg:grid-cols-3">
@@ -558,7 +559,7 @@ export function ProfileExplorerView({
 
                             {repo.description && (
                               <p className="mt-1.5 line-clamp-1 text-[11px] text-zinc-500">
-                                {repo.description}
+                                {profile.isDemo ? translateLabel(repo.description) : repo.description}
                               </p>
                             )}
 
@@ -582,7 +583,7 @@ export function ProfileExplorerView({
                               )}
                               {repo.archived && (
                                 <span className="rounded bg-zinc-800 px-1 text-[9px] text-zinc-400">
-                                  archivado
+                                  {tr('archivado')}
                                 </span>
                               )}
                             </div>
@@ -598,24 +599,24 @@ export function ProfileExplorerView({
                       <span className="inline-flex items-center gap-1.5 font-medium text-zinc-200">
                         <CheckSquare className="h-4 w-4 text-indigo-400" />
                         <strong className="font-mono">{selectedCount}</strong>{' '}
-                        {selectedCount === 1 ? 'repo seleccionado' : 'repos seleccionados'}
+                        {selectedCount === 1 ? tr('repo seleccionado') : tr('repos seleccionados')}
                       </span>
 
-                      {profile.isDemo ? <span className="text-indigo-300">Demo local</span> : hasToken ? (
+                      {profile.isDemo ? <span className="text-indigo-300">{tr('Demo local')}</span> : hasToken ? (
                         <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[11px] text-emerald-300">
                           <Zap className="h-3 w-3" />
-                          GraphQL rápido (~{estGraphqlPts} pts de 5.000/h)
+                          {tr('GraphQL rápido (~')}{estGraphqlPts} {tr('pts de 5.000/h)')}
                         </span>
                       ) : (
                         <span className="inline-flex flex-wrap items-center gap-1.5 text-[11px] text-amber-300/90">
-                          <span>Sin token: máx. 2–3 repos recomendados</span>
+                          <span>{tr('Sin token: máx. 2–3 repos recomendados')}</span>
                           <button
                             type="button"
                             onClick={onOpenTokenModal}
                             className="inline-flex items-center gap-1 underline hover:text-amber-200"
                           >
                             <KeyRound className="h-3 w-3" />
-                            Añadir Token
+                            {tr('Añadir Token')}
                           </button>
                         </span>
                       )}
@@ -629,7 +630,7 @@ export function ProfileExplorerView({
                           className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-2 text-xs font-medium text-zinc-200 transition-colors hover:border-indigo-500/40 hover:text-indigo-200"
                         >
                           <BarChart3 className="h-3.5 w-3.5" />
-                          Enviar al Comparador ({analyzedList.length})
+                          {tr('Enviar al Comparador (')}{analyzedList.length})
                         </button>
                       )}
 
@@ -640,7 +641,7 @@ export function ProfileExplorerView({
                           className="inline-flex items-center gap-1.5 rounded-lg border border-rose-500/40 bg-rose-500/15 px-4 py-2 text-xs font-semibold text-rose-200 hover:bg-rose-500/25"
                         >
                           <Square className="h-3 w-3 fill-current" />
-                          Detener ({progress?.completed ?? 0}/{progress?.total ?? selectedCount})
+                          {tr('Detener (')}{progress?.completed ?? 0}/{progress?.total ?? selectedCount})
                         </button>
                       ) : (
                         <button
@@ -653,7 +654,7 @@ export function ProfileExplorerView({
                           className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-500 px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-indigo-400 disabled:cursor-not-allowed disabled:opacity-40"
                         >
                           <Play className="h-3.5 w-3.5 fill-current" />
-                          Analizar seleccionados ({selectedCount})
+                          {tr('Analizar seleccionados (')}{selectedCount})
                         </button>
                       )}
                     </div>
@@ -669,7 +670,7 @@ export function ProfileExplorerView({
               <div className="flex items-center gap-2">
                 <Loader2 className="h-4 w-4 animate-spin text-indigo-400" />
                 <span>
-                  Analizando repositorios seleccionados ({progress.completed}/{progress.total})...
+                  {tr('Analizando repositorios seleccionados (')}{progress.completed}/{progress.total})...
                 </span>
               </div>
               <div className="h-1.5 w-32 overflow-hidden rounded-full bg-zinc-900">
@@ -703,10 +704,10 @@ export function ProfileExplorerView({
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <h2 className="text-sm font-semibold text-zinc-100">
-                    Repositorios analizados ({analyzedList.length})
+                    {tr('Repositorios analizados (')}{analyzedList.length})
                   </h2>
                   <p className="text-xs text-zinc-500">
-                    Abre una radiografía y vuelve al mismo punto con tus filtros.
+                    {tr('Abre una radiografía y vuelve al mismo punto con tus filtros.')}
                   </p>
                 </div>
               </div>
@@ -750,7 +751,7 @@ export function ProfileExplorerView({
                                   : 'text-rose-400/90'
                             }`}
                           >
-                            {item.health?.diagnosis.label}
+                            {translateLabel(item.health?.diagnosis.label ?? '')}
                           </div>
                         </div>
                         <span
@@ -774,7 +775,7 @@ export function ProfileExplorerView({
                           </div>
                         </div>
                         <div>
-                          <div className="text-[10px] text-zinc-500">Absorción</div>
+                          <div className="text-[10px] text-zinc-500">{tr('Absorción')}</div>
                           <div className="text-zinc-200">
                             {Math.round(item.health?.derived.absorptionRate30d ?? 0)}%
                           </div>

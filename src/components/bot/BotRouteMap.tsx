@@ -1,3 +1,4 @@
+import { tr } from '../../i18n';
 import { usePanelVisible } from '../ModePanel';
 import {
   ArrowRight,
@@ -226,7 +227,7 @@ export function BotRouteMap({
   if (events.length === 0) {
     return (
       <div className="mt-4 rounded-xl border border-dashed border-zinc-800 bg-zinc-950/60 px-6 py-12 text-center text-xs text-zinc-400">
-        No hay eventos registrados del bot en el rango y filtros actuales.
+        {tr('No hay eventos registrados del bot en el rango y filtros actuales.')}
       </div>
     );
   }
@@ -245,21 +246,21 @@ export function BotRouteMap({
           >
             {isPlaying ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
             {isPlaying
-              ? 'Pausar'
+              ? tr('Pausar')
               : progress >= maxIdx - 0.05 && maxIdx > 0
-                ? 'Reproducir ruta'
-                : 'Continuar'}
+                ? tr('Reproducir ruta')
+                : tr('Continuar')}
           </button>
 
           <button
             type="button"
             onClick={handleReset}
             disabled={maxIdx <= 0}
-            title="Volver al inicio del rango"
+            title={tr('Volver al inicio del rango')}
             className="inline-flex items-center gap-1 rounded-lg border border-zinc-800 bg-zinc-900/90 px-2.5 py-1.5 text-xs font-medium text-zinc-300 transition-colors hover:border-zinc-700 hover:text-white disabled:opacity-40"
           >
             <RotateCcw className="h-3.5 w-3.5" />
-            Inicio
+            {tr('Inicio')}
           </button>
 
           <div className="inline-flex items-center rounded-lg border border-zinc-800 bg-zinc-900/80 p-0.5 font-mono text-[11px]">
@@ -285,7 +286,7 @@ export function BotRouteMap({
           <div className="inline-flex items-center rounded-lg border border-zinc-800 bg-zinc-900/80 p-0.5 text-[11px]">
             {(
               [
-                { key: 'all', label: 'Todo' },
+                { key: 'all', label: tr('Todo') },
                 { key: 'prs', label: 'PRs' },
                 { key: 'solved', label: 'Issues ✓' },
                 { key: 'triage', label: 'Triage' },
@@ -317,14 +318,14 @@ export function BotRouteMap({
             }`}
           >
             <Route className="h-3 w-3" />
-            Estelas
+            {tr('Estelas')}
           </button>
 
           <button
             type="button"
             onClick={() => setShowComets((v) => !v)}
             aria-pressed={showComets}
-            title="Mostrar paquetes luminosos por tipo de acción, ondas al aterrizar y +1 flotantes"
+            title={tr('Mostrar paquetes luminosos por tipo de acción, ondas al aterrizar y +1 flotantes')}
             className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-[11px] font-medium transition-colors ${
               showComets
                 ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-200'
@@ -332,14 +333,14 @@ export function BotRouteMap({
             }`}
           >
             <Sparkles className="h-3 w-3" />
-            Cometas
+            {tr('Cometas')}
           </button>
 
           <button
             type="button"
             onClick={() => setHopsOnlyPlayback((v) => !v)}
             aria-pressed={hopsOnlyPlayback}
-            title="Saltar acciones repetidas en el mismo repo y animar solo los saltos entre repositorios"
+            title={tr('Saltar acciones repetidas en el mismo repo y animar solo los saltos entre repositorios')}
             className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-[11px] font-medium transition-colors ${
               hopsOnlyPlayback
                 ? 'border-cyan-500/40 bg-cyan-500/15 text-cyan-200'
@@ -347,7 +348,7 @@ export function BotRouteMap({
             }`}
           >
             <Sparkles className="h-3 w-3" />
-            Solo saltos
+            {tr('Solo saltos')}
           </button>
         </div>
       </div>
@@ -358,7 +359,7 @@ export function BotRouteMap({
           viewBox={`0 0 ${SVG_W} ${SVG_H}`}
           className="block h-auto w-full select-none"
           role="img"
-          aria-label={`Mapa animado de movimiento del bot ${botHandle} entre repositorios`}
+          aria-label={tr('Mapa animado de movimiento del bot {0} entre repositorios', botHandle)}
         >
           <defs>
             <radialGradient id="rpBotArenaGlow" cx="50%" cy="50%" r="55%">
@@ -444,7 +445,7 @@ export function BotRouteMap({
               fontFamily="JetBrains Mono, monospace"
               letterSpacing="1.2"
             >
-              TELEMETRÍA DE RUTA
+              {tr('TELEMETRÍA DE RUTA')}
             </text>
             <text
               x="0"
@@ -466,7 +467,7 @@ export function BotRouteMap({
               fontFamily="JetBrains Mono, monospace"
             >
               {snap.runningTotals.switches}{' '}
-              {snap.runningTotals.switches === 1 ? 'cambio de repo' : 'cambios de repo'}
+              {snap.runningTotals.switches === 1 ? tr('cambio de repo') : tr('cambios de repo')}
             </text>
           </g>
 
@@ -858,10 +859,10 @@ export function BotRouteMap({
           </span>
           <span className="inline-flex items-center gap-1.5 font-mono font-medium text-indigo-300">
             <Bot className="h-3.5 w-3.5" />
-            {snap.currentEvent ? formatEventDateTime(snap.currentEvent.timestamp) : 'Sin eventos'}
+            {snap.currentEvent ? formatEventDateTime(snap.currentEvent.timestamp) : tr('Sin eventos')}
             {snap.isInTransit && snap.nextEvent && (
               <span className="text-zinc-400">
-                · viajando a <strong className="text-zinc-100">{snap.nextEvent.repoShortName}</strong>
+                {tr('· viajando a')} <strong className="text-zinc-100">{snap.nextEvent.repoShortName}</strong>
               </span>
             )}
           </span>
@@ -881,7 +882,7 @@ export function BotRouteMap({
               setIsPlaying(false);
               setProgress(Number(e.target.value));
             }}
-            aria-label="Línea temporal de movimiento del bot"
+            aria-label={tr('Línea temporal de movimiento del bot')}
             className="rp-slider w-full cursor-pointer"
           />
           {/* Subtle vertical tick markers on the scrubber where the bot switched repos */}
@@ -951,7 +952,7 @@ export function BotRouteMap({
             </>
           ) : (
             <span className="text-xs text-zinc-500">
-              Pulsa «Reproducir ruta» para ver el desplazamiento del bot paso a paso.
+              {tr('Pulsa «Reproducir ruta» para ver el desplazamiento del bot paso a paso.')}
             </span>
           )}
         </div>
@@ -960,13 +961,13 @@ export function BotRouteMap({
       {/* Top Repo-to-Repo Transition Corridors */}
       {samplingStrategy === 'stratified' && (
         <div className="rounded-lg border border-indigo-500/25 bg-indigo-500/[0.06] px-3 py-2 text-[11px] text-indigo-200">
-          Ventana de muy alto volumen: el mapa anima una <strong>muestra estratificada de {events.length} eventos</strong> repartidos de forma equilibrada por todos los tramos del rango (de inicio a fin), mientras que los KPIs, la barra superior y la gráfica temporal muestran <strong>conteos 100% exactos</strong> vía GraphQL.
+          {tr('Ventana de muy alto volumen: el mapa anima una')} <strong>{tr('muestra estratificada de')} {events.length} {tr('eventos')}</strong> {tr('repartidos de forma equilibrada por todos los tramos del rango (de inicio a fin), mientras que los KPIs, la barra superior y la gráfica temporal muestran')} <strong>{tr('conteos 100% exactos')}</strong> {tr('vía GraphQL.')}
         </div>
       )}
 
       {routes.length > 0 && (
         <div className="flex flex-wrap items-center gap-2 text-[11px]">
-          <span className="font-medium text-zinc-500">Saltos más frecuentes:</span>
+          <span className="font-medium text-zinc-500">{tr('Saltos más frecuentes:')}</span>
           {routes.slice(0, 6).map((rt) => {
             const fromColor = stationMap.get(rt.fromRepo.toLowerCase())?.color ?? '#818cf8';
             const toColor = stationMap.get(rt.toRepo.toLowerCase())?.color ?? '#10b981';

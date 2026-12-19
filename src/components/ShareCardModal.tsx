@@ -1,3 +1,4 @@
+import { tr, translateLabel } from '../i18n';
 import { Check, Copy, Download, Sparkles, X } from 'lucide-react';
 import { useLayoutEffect, useRef, useState } from 'react';
 import { useSlidingIndicator } from '../hooks/useSlidingIndicator';
@@ -15,21 +16,21 @@ interface ShareCardModalProps {
 const THEMES: Array<{ key: ShareCardTheme; label: string; bg: string; border: string; accent: string }> = [
   {
     key: 'telemetry',
-    label: 'Telemetría Oscura',
+    get label() { return tr('Telemetría Oscura'); },
     bg: 'linear-gradient(135deg, #141326 0%, #09090f 58%, #1c1633 100%)',
     border: 'rgba(139, 92, 246, 0.45)',
     accent: '#a78bfa',
   },
   {
     key: 'neon',
-    label: 'Neón Pulso',
+    get label() { return tr('Neón Pulso'); },
     bg: 'linear-gradient(135deg, #0f172a 0%, #171036 52%, #082f49 100%)',
     border: 'rgba(56, 189, 248, 0.55)',
     accent: '#38bdf8',
   },
   {
     key: 'minimal',
-    label: 'Minimalista',
+    get label() { return tr('Minimalista'); },
     bg: 'linear-gradient(135deg, #18181b 0%, #09090b 100%)',
     border: 'rgba(113, 113, 122, 0.55)',
     accent: '#e4e4e7',
@@ -134,16 +135,16 @@ export function ShareCardModal({ payload, onClose }: ShareCardModalProps) {
           <div>
             <div className="inline-flex items-center gap-1.5 text-xs font-medium text-indigo-300">
               <Sparkles className="h-3.5 w-3.5" />
-              Tarjeta visual 2× HiDPI (1200×630 PNG)
+              {tr('Tarjeta visual 2× HiDPI (1200×630 PNG)')}
             </div>
             <h2 id="share-card-modal-title" className="mt-0.5 text-base font-semibold text-zinc-100">
-              Exportar ficha de telemetría
+              {tr('Exportar ficha de telemetría')}
             </h2>
           </div>
           <button
             type="button"
             onClick={onClose}
-            aria-label="Cerrar exportador de tarjeta"
+            aria-label={tr('Cerrar exportador de tarjeta')}
             className="rounded-lg p-1 text-zinc-400 transition-colors hover:bg-zinc-800 hover:text-zinc-100"
           >
             <X className="h-4 w-4" />
@@ -177,7 +178,7 @@ export function ShareCardModal({ payload, onClose }: ShareCardModalProps) {
             ))}
           </div>
           <span className="font-mono text-[11px] text-zinc-500">
-            Mueve el ratón sobre la tarjeta
+            {tr('Mueve el ratón sobre la tarjeta')}
           </span>
         </div>
 
@@ -273,7 +274,7 @@ export function ShareCardModal({ payload, onClose }: ShareCardModalProps) {
                   {payload.languages.map((lang) => (
                     <span key={lang.language} className="inline-flex items-center gap-1">
                       <span className="h-2 w-2 rounded-sm" style={{ backgroundColor: lang.color }} />
-                      {lang.language} {lang.percentage.toFixed(1)}%
+                      {translateLabel(lang.language)} {lang.percentage.toFixed(1)}%
                     </span>
                   ))}
                 </div>
@@ -285,7 +286,7 @@ export function ShareCardModal({ payload, onClose }: ShareCardModalProps) {
         {/* Actions */}
         <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
           <span className="font-mono text-[11px] text-zinc-500">
-            100% local · sin servidor ni subida de datos
+            {tr('100% local · sin servidor ni subida de datos')}
           </span>
           <div className="flex flex-wrap items-center gap-2">
             <button
@@ -296,14 +297,14 @@ export function ShareCardModal({ payload, onClose }: ShareCardModalProps) {
               {copyState === 'copied' ? (
                 <>
                   <Check className="h-3.5 w-3.5 text-emerald-400" />
-                  Imagen copiada
+                  {tr('Imagen copiada')}
                 </>
               ) : copyState === 'unsupported' ? (
-                <span>Usa «Descargar PNG» en este navegador</span>
+                <span>{tr('Usa «Descargar PNG» en este navegador')}</span>
               ) : (
                 <>
                   <Copy className="h-3.5 w-3.5" />
-                  Copiar imagen
+                  {tr('Copiar imagen')}
                 </>
               )}
             </button>
@@ -315,12 +316,12 @@ export function ShareCardModal({ payload, onClose }: ShareCardModalProps) {
               {downloaded ? (
                 <>
                   <Check className="h-3.5 w-3.5" />
-                  PNG descargado
+                  {tr('PNG descargado')}
                 </>
               ) : (
                 <>
                   <Download className="h-3.5 w-3.5" />
-                  Descargar PNG
+                  {tr('Descargar PNG')}
                 </>
               )}
             </button>

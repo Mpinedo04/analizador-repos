@@ -379,7 +379,7 @@ describe('buildHealthTimeline', () => {
       range: '24h',
       now: NOW,
     });
-    expect(pts24h[pts24h.length - 1].label).toBe('Ahora');
+    expect(pts24h[pts24h.length - 1].label).toBe('Now');
     expect(new Set(pts24h.map((p) => p.pointKey)).size).toBe(pts24h.length);
     expect(new Set(pts24h.map((p) => p.label)).size).toBe(pts24h.length);
 

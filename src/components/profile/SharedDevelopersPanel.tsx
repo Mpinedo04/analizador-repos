@@ -1,3 +1,4 @@
+import { tr } from '../../i18n';
 import {
   AlertTriangle,
   ArrowDownWideNarrow,
@@ -34,17 +35,17 @@ interface SharedDevelopersPanelProps {
 }
 
 const DEV_RANGES: Array<{ key: DeveloperRangeKey; label: string; description: string }> = [
-  { key: '24h', label: 'Últimas 24h', description: 'Commits de las últimas 24 horas' },
-  { key: '7d', label: '1 semana', description: 'Commits de los últimos 7 días' },
-  { key: '30d', label: '1 mes', description: 'Commits de los últimos 30 días' },
-  { key: '90d', label: '3 meses', description: 'Commits de los últimos 90 días' },
-  { key: 'all', label: 'Desde creación', description: 'Historial completo desde la creación de cada repo' },
+  { key: '24h', get label() { return tr('Últimas 24h'); }, get description() { return tr('Commits de las últimas 24 horas'); } },
+  { key: '7d', get label() { return tr('1 semana'); }, get description() { return tr('Commits de los últimos 7 días'); } },
+  { key: '30d', get label() { return tr('1 mes'); }, get description() { return tr('Commits de los últimos 30 días'); } },
+  { key: '90d', get label() { return tr('3 meses'); }, get description() { return tr('Commits de los últimos 90 días'); } },
+  { key: 'all', get label() { return tr('Desde creación'); }, get description() { return tr('Historial completo desde la creación de cada repo'); } },
 ];
 
 const SORT_OPTIONS: Array<{ key: DeveloperSortBy; label: string }> = [
-  { key: 'repos', label: 'Nº repos' },
+  { key: 'repos', get label() { return tr('Nº repos'); } },
   { key: 'commits', label: 'Commits' },
-  { key: 'repoPct', label: '% proyecto' },
+  { key: 'repoPct', get label() { return tr('% proyecto'); } },
 ];
 
 export function SharedDevelopersPanel({
@@ -129,7 +130,7 @@ export function SharedDevelopersPanel({
         setError(
           err instanceof Error
             ? err.message
-            : 'No se pudieron cargar los commits por rango desde GitHub.'
+            : tr('No se pudieron cargar los commits por rango desde GitHub.')
         );
       })
       .finally(() => {
@@ -239,7 +240,7 @@ export function SharedDevelopersPanel({
           <div className="flex flex-wrap items-center gap-1.5">
             <span className="inline-flex items-center gap-1 text-[11px] font-medium text-zinc-400">
               <Calendar className="h-3.5 w-3.5 text-indigo-400" />
-              Rango:
+              {tr('Rango:')}
             </span>
             {DEV_RANGES.map((r) => (
               <button
@@ -272,14 +273,14 @@ export function SharedDevelopersPanel({
             }`}
           >
             <Users className="h-3 w-3" />
-            Solo compartidos (≥2 repos)
+            {tr('Solo compartidos (≥2 repos)')}
           </button>
         </div>
 
         {/* Row 2: Sort Selector + Project Picker (when sorting by %) + Direction Toggle */}
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-zinc-800/70 pt-3">
           <div className="flex flex-wrap items-center gap-1.5">
-            <span className="text-[11px] font-medium text-zinc-400">Ordenar por:</span>
+            <span className="text-[11px] font-medium text-zinc-400">{tr('Ordenar por:')}</span>
             <div className="inline-flex items-center rounded-lg border border-zinc-800 bg-zinc-900/80 p-0.5 text-[11px]">
               {SORT_OPTIONS.map((opt) => (
                 <button
@@ -299,17 +300,17 @@ export function SharedDevelopersPanel({
 
             {sortBy === 'repoPct' && (
               <select
-                aria-label="Seleccionar proyecto para ordenar por porcentaje"
+                aria-label={tr('Seleccionar proyecto para ordenar por porcentaje')}
                 value={targetRepoFullName ?? '__any__'}
                 onChange={(e) =>
                   setTargetRepoFullName(e.target.value === '__any__' ? null : e.target.value)
                 }
                 className="rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1 font-mono text-[11px] text-zinc-100 outline-none transition-colors focus:border-indigo-500"
               >
-                <option value="__any__">Máx. % (cualquier proyecto)</option>
+                <option value="__any__">{tr('Máx. % (cualquier proyecto)')}</option>
                 {visibleEntries.map((entry) => (
                   <option key={entry.fullName} value={entry.fullName}>
-                    % en {entry.shortName}
+                    {tr('% en')} {entry.shortName}
                   </option>
                 ))}
               </select>
@@ -320,17 +321,17 @@ export function SharedDevelopersPanel({
             type="button"
             onClick={() => setSortDir((prev) => (prev === 'desc' ? 'asc' : 'desc'))}
             className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-800 bg-zinc-900/80 px-2.5 py-1 text-[11px] font-medium text-zinc-300 transition-colors hover:border-zinc-700 hover:text-white"
-            title="Cambiar dirección del orden"
+            title={tr('Cambiar dirección del orden')}
           >
             {sortDir === 'desc' ? (
               <>
                 <ArrowDownWideNarrow className="h-3.5 w-3.5 text-indigo-400" />
-                Mayor a menor
+                {tr('Mayor a menor')}
               </>
             ) : (
               <>
                 <ArrowUpNarrowWide className="h-3.5 w-3.5 text-indigo-400" />
-                Menor a mayor
+                {tr('Menor a mayor')}
               </>
             )}
           </button>
@@ -346,14 +347,14 @@ export function SharedDevelopersPanel({
               <span className="text-zinc-600">·</span>
               <span>
                 {visibleRepoStats.loadedVisibleCount < visibleEntries.length
-                  ? `${visibleRepoStats.loadedVisibleCount} de ${visibleEntries.length} repos visibles cargados`
-                  : `${visibleEntries.length} ${visibleEntries.length === 1 ? 'repo visible' : 'repos visibles'}`}
+                  ? tr('{0} de {1} repos visibles cargados', visibleRepoStats.loadedVisibleCount, visibleEntries.length)
+                  : `${visibleEntries.length} ${visibleEntries.length === 1 ? tr('repo visible') : tr('repos visibles')}`}
               </span>
               <span className="text-zinc-600">·</span>
               <span>
                 {visibleRepoStats.totalDevs}{' '}
-                {visibleRepoStats.totalDevs === 1 ? 'desarrollador' : 'desarrolladores'} (
-                {visibleRepoStats.sharedCount} compartidos)
+                {visibleRepoStats.totalDevs === 1 ? tr('desarrollador') : tr('desarrolladores')} (
+                {visibleRepoStats.sharedCount} {tr('compartidos)')}
               </span>
               <span className="text-zinc-600">·</span>
               <span className="font-mono text-zinc-300">
@@ -368,16 +369,16 @@ export function SharedDevelopersPanel({
             {activeBundle.source === 'demo' ? (
               <span className="inline-flex items-center gap-1 text-indigo-400">
                 <Sparkles className="h-3 w-3" />
-                Datos demo
+                {tr('Datos demo')}
               </span>
             ) : activeBundle.source === 'graphql' ? (
               <span className="inline-flex items-center gap-1 text-emerald-400">
                 <Zap className="h-3 w-3" />
-                GraphQL · coste {activeBundle.graphqlCost} pts
+                {tr('GraphQL · coste')} {activeBundle.graphqlCost} pts
               </span>
             ) : (
               <span className="text-zinc-400">
-                {range === 'all' ? 'REST Core · historial completo' : 'REST Core (sin token)'}
+                {range === 'all' ? tr('REST Core · historial completo') : tr('REST Core (sin token)')}
               </span>
             )}
           </span>
@@ -387,9 +388,8 @@ export function SharedDevelopersPanel({
       {/* Truncation Transparency Note (when a busy repo exceeds sample cap) */}
       {visibleRepoStats.truncatedRepos.length > 0 && (
         <div className="rounded-lg border border-amber-500/20 bg-amber-500/[0.05] px-3 py-1.5 text-[11px] text-amber-200/90">
-          Muestra acotada en repos muy activos:{' '}
-          <span className="font-mono">{visibleRepoStats.truncatedRepos.join(', ')}</span>. Los %
-          corresponden a los commits analizados dentro del rango elegido.
+          {tr('Muestra acotada en repos muy activos:')}{' '}
+          <span className="font-mono">{visibleRepoStats.truncatedRepos.join(', ')}</span>{tr('. Los % corresponden a los commits analizados dentro del rango elegido.')}
         </div>
       )}
 
@@ -398,8 +398,8 @@ export function SharedDevelopersPanel({
         <div className="flex h-48 flex-col items-center justify-center gap-2 rounded-xl border border-zinc-800/80 bg-zinc-950/60 text-xs text-indigo-300">
           <Loader2 className="h-5 w-5 animate-spin" />
           <span>
-            Analizando commits de {activeRangeMeta.label.toLowerCase()} en{' '}
-            {entries.length} repositorios...
+            {tr('Analizando commits de')} {activeRangeMeta.label.toLowerCase()} {tr('en')}{' '}
+            {entries.length} {tr('repositorios...')}
           </span>
         </div>
       ) : error ? (
@@ -417,7 +417,7 @@ export function SharedDevelopersPanel({
               }}
               className="rounded-lg border border-rose-500/40 bg-rose-500/15 px-3 py-1.5 text-xs font-medium text-rose-100 hover:bg-rose-500/25"
             >
-              Reintentar
+              {tr('Reintentar')}
             </button>
             {!hasToken && (
               <button
@@ -426,7 +426,7 @@ export function SharedDevelopersPanel({
                 className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-500 px-3 py-1.5 text-xs font-medium text-white hover:bg-indigo-400"
               >
                 <KeyRound className="h-3.5 w-3.5" />
-                Conectar GitHub Token
+                {tr('Conectar GitHub Token')}
               </button>
             )}
           </div>
@@ -434,22 +434,22 @@ export function SharedDevelopersPanel({
       ) : displayedDevelopers.length === 0 ? (
         <div className="rounded-xl border border-zinc-800/80 bg-zinc-950/60 p-6 text-center text-xs text-zinc-400">
           {onlyShared
-            ? `Ningún desarrollador hizo commits en 2 o más repos visibles durante "${activeRangeMeta.label}".`
-            : `No se registraron commits en los repositorios visibles durante "${activeRangeMeta.label}".`}
+            ? tr('Ningún desarrollador hizo commits en 2 o más repos visibles durante "{0}".', activeRangeMeta.label)
+            : tr('No se registraron commits en los repositorios visibles durante "{0}".', activeRangeMeta.label)}
           {onlyShared && (
             <button
               type="button"
               onClick={() => setOnlyShared(false)}
               className="ml-2 font-medium text-indigo-400 hover:text-indigo-300"
             >
-              Mostrar todos
+              {tr('Mostrar todos')}
             </button>
           )}
         </div>
       ) : (
         <>
           <div className="text-[10px] text-zinc-500">
-            Barra superior: reparto del propio desarrollador entre repos · Píldoras (%): peso de sus commits en cada repositorio.
+            {tr('Barra superior: reparto del propio desarrollador entre repos · Píldoras (%): peso de sus commits en cada repositorio.')}
           </div>
           <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
             {displayedDevelopers.map((dev) => {
@@ -482,7 +482,7 @@ export function SharedDevelopersPanel({
                       </span>
                       {dev.repos.length >= 2 && (
                         <span className="shrink-0 rounded bg-indigo-500/15 px-1.5 py-0.5 text-[9px] font-medium text-indigo-300">
-                          compartido
+                          {tr('compartido')}
                         </span>
                       )}
                     </div>
@@ -505,26 +505,25 @@ export function SharedDevelopersPanel({
                       {targetShortName ? (
                         dev.inTargetRepo ? (
                           <span>
-                            Aporta{' '}
+                            {tr('Aporta')}{' '}
                             <strong className="font-mono text-indigo-300">
                               {dev.targetRepoPct.toFixed(1)}%
                             </strong>{' '}
-                            de los commits de{' '}
+                            {tr('de los commits de')}{' '}
                             <span className="font-mono text-zinc-200">{targetShortName}</span>
                           </span>
                         ) : (
                           <span className="text-zinc-500">
-                            Sin commits en <span className="font-mono">{targetShortName}</span> en
-                            este rango
+                            {tr('Sin commits en')} <span className="font-mono">{targetShortName}</span> {tr('en este rango')}
                           </span>
                         )
                       ) : (
                         <span>
-                          Mayor peso:{' '}
+                          {tr('Mayor peso:')}{' '}
                           <strong className="font-mono text-indigo-300">
                             {dev.maxRepoPct.toFixed(1)}%
                           </strong>{' '}
-                          en <span className="font-mono text-zinc-200">{dev.topRepoShortName}</span>
+                          {tr('en')} <span className="font-mono text-zinc-200">{dev.topRepoShortName}</span>
                         </span>
                       )}
                     </div>
@@ -540,7 +539,7 @@ export function SharedDevelopersPanel({
                         return (
                           <div
                             key={`bar-${dev.login}-${r.fullName}`}
-                            title={`${r.shortName}: ${r.commits} commits (${devSharePct.toFixed(0)}% de ${dev.login})`}
+                            title={tr('{0}: {1} commits ({2}% de {3})', r.shortName, r.commits, devSharePct.toFixed(0), dev.login)}
                             style={{
                               width: `${Math.max(devSharePct, 2)}%`,
                               backgroundColor: r.color,
@@ -571,7 +570,7 @@ export function SharedDevelopersPanel({
                           onClick={() => onSelectRepo(r.fullName)}
                           onMouseEnter={() => onHoverRepo(r.fullName)}
                           onMouseLeave={() => onHoverRepo(null)}
-                          title={`${dev.login}: ${r.commits} commits en ${r.shortName} (${r.percentage.toFixed(1)}% del proyecto en ${activeRangeMeta.label}) · Clic para abrir radiografía`}
+                          title={tr('{0}: {1} commits en {2} ({3}% del proyecto en {4}) · Clic para abrir radiografía', dev.login, r.commits, r.shortName, r.percentage.toFixed(1), activeRangeMeta.label)}
                           style={{
                             borderColor: isHovered || isTargetHighlight ? r.color : undefined,
                             boxShadow: isHovered ? `0 0 10px ${r.color}40` : undefined,
@@ -614,8 +613,8 @@ export function SharedDevelopersPanel({
                 className="rounded-lg border border-zinc-800 bg-zinc-950/80 px-3 py-1.5 text-xs font-medium text-zinc-300 transition-colors hover:border-zinc-700 hover:text-white"
               >
                 {showAllDevs
-                  ? 'Mostrar menos'
-                  : `Ver todos los desarrolladores (${sortedDevelopers.length})`}
+                  ? tr('Mostrar menos')
+                  : tr('Ver todos los desarrolladores ({0})', sortedDevelopers.length)}
               </button>
             </div>
           )}

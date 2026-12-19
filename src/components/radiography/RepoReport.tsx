@@ -1,3 +1,4 @@
+import { tr } from '../../i18n';
 import { useEffect, useRef, useState } from 'react';
 import { ChartNoAxesCombined, Columns3, LayoutDashboard, SlidersHorizontal } from 'lucide-react';
 import { useSlidingIndicator } from '../../hooks/useSlidingIndicator';
@@ -75,10 +76,10 @@ export function RepoReport({
 
   if (!metadata) return null;
   const sections = [
-    ['Resumen', summary, LayoutDashboard],
-    ['Pilares', pillars, Columns3],
-    ['Evolución', timeline, ChartNoAxesCombined],
-    ['Simulador', simulator, SlidersHorizontal],
+    [tr('Resumen'), summary, LayoutDashboard],
+    [tr('Pilares'), pillars, Columns3],
+    [tr('Evolución'), timeline, ChartNoAxesCombined],
+    [tr('Simulador'), simulator, SlidersHorizontal],
   ] as const;
 
   return (
@@ -91,7 +92,7 @@ export function RepoReport({
           }}
           data-has-slider={sectionSlider.ready ? 'true' : 'false'}
           className="rp-section-nav sticky z-20"
-          aria-label="Secciones de la radiografía"
+          aria-label={tr('Secciones de la radiografía')}
         >
           <span aria-hidden="true" className="rp-slide-pill" style={sectionSlider.indicatorStyle} />
           {sections.map(([label, ref, Icon], index) => (

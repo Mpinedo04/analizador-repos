@@ -1,3 +1,4 @@
+import { tr, locale } from '../../i18n';
 import {
   CheckCircle2,
   CircleDot,
@@ -88,30 +89,30 @@ export function BotWorkLog({
 
   const filterOptions: Array<{ key: LogFilterKind; label: string; count: number }> = useMemo(() => {
     return [
-      { key: 'all', label: 'Todo', count: events.length },
+      { key: 'all', label: tr('Todo'), count: events.length },
       {
         key: 'open_only',
-        label: 'En curso (abiertos)',
+        label: tr('En curso (abiertos)'),
         count: openUniqueEvents.length,
       },
       {
         key: 'pr_created',
-        label: 'PRs creados',
+        label: tr('PRs creados'),
         count: events.filter((e) => e.kind === 'pr_created').length,
       },
       {
         key: 'pr_merged',
-        label: 'PRs mergeados',
+        label: tr('PRs mergeados'),
         count: events.filter((e) => e.kind === 'pr_merged').length,
       },
       {
         key: 'issue_solved',
-        label: 'Issues solucionados',
+        label: tr('Issues solucionados'),
         count: events.filter((e) => e.kind === 'issue_solved').length,
       },
       {
         key: 'issue_created',
-        label: 'Issues creados',
+        label: tr('Issues creados'),
         count: events.filter((e) => e.kind === 'issue_created').length,
       },
       {
@@ -120,13 +121,13 @@ export function BotWorkLog({
         count: events.filter((e) => e.kind === 'triage_comment').length,
       },
     ];
-  }, [events, openUniqueEvents.length]);
+  }, [locale, events, openUniqueEvents.length]);
 
   return (
     <div className="mt-4 space-y-3">
       {samplingStrategy === 'stratified' && (
         <div className="rounded-lg border border-indigo-500/25 bg-indigo-500/[0.06] px-3 py-2 text-[11px] text-indigo-200">
-          Ventana de alto volumen: este registro muestra la <strong>muestra estratificada ({events.length} eventos representativos)</strong> de todo el rango. Los totales exactos están en los KPIs y la cinta superior.
+          {tr('Ventana de alto volumen: este registro muestra la')} <strong>{tr('muestra estratificada (')}{events.length} {tr('eventos representativos)')}</strong> {tr('de todo el rango. Los totales exactos están en los KPIs y la cinta superior.')}
         </div>
       )}
       {/* Filter Pills + Search */}
@@ -158,7 +159,7 @@ export function BotWorkLog({
             type="text"
             value={searchText}
             onChange={(e) => setSearchText(e.target.value)}
-            placeholder="Filtrar por título, #num, etiqueta..."
+            placeholder={tr('Filtrar por título, #num, etiqueta...')}
             className="w-full rounded-lg border border-zinc-800 bg-zinc-950 py-1.5 pl-8 pr-3 text-xs text-zinc-200 placeholder-zinc-500 focus:border-indigo-500/50 focus:outline-none"
           />
         </div>
@@ -167,7 +168,7 @@ export function BotWorkLog({
       {/* Chronological Event Cards */}
       {visibleEvents.length === 0 ? (
         <div className="rounded-xl border border-dashed border-zinc-800 bg-zinc-950/50 px-5 py-10 text-center text-xs text-zinc-500">
-          Ninguna acción coincide con los filtros actuales.
+          {tr('Ninguna acción coincide con los filtros actuales.')}
         </div>
       ) : (
         <div className="space-y-2">
@@ -214,7 +215,7 @@ export function BotWorkLog({
 
                     {ev.state === 'OPEN' && ev.kind === 'pr_created' && (
                       <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 font-mono text-[10px] text-emerald-300">
-                        Abierto
+                        {tr('Abierto')}
                       </span>
                     )}
                   </div>
@@ -243,7 +244,7 @@ export function BotWorkLog({
                       <span className="text-emerald-400">+{ev.additions}</span>{' '}
                       <span className="text-rose-400">-{ev.deletions}</span>
                       {typeof ev.changedFiles === 'number' && (
-                        <span className="ml-1.5 text-zinc-500">({ev.changedFiles} arch.)</span>
+                        <span className="ml-1.5 text-zinc-500">({ev.changedFiles} {tr('arch.)')}</span>
                       )}
                     </span>
                   )}
@@ -263,7 +264,7 @@ export function BotWorkLog({
                           className="inline-flex items-center gap-1 rounded-md border border-cyan-500/30 bg-cyan-500/10 px-2 py-0.5 font-mono text-[10px] text-cyan-200 transition-colors hover:bg-cyan-500/20"
                         >
                           <CheckCircle2 className="h-2.5 w-2.5" />
-                          Soluciona #{iss.number}
+                          {tr('Soluciona #')}{iss.number}
                         </a>
                       ))}
 
@@ -290,7 +291,7 @@ export function BotWorkLog({
             onClick={() => setLimit((prev) => prev + 40)}
             className="rounded-lg border border-zinc-800 bg-zinc-900/80 px-4 py-1.5 text-xs font-medium text-zinc-300 transition-colors hover:border-zinc-700 hover:text-white"
           >
-            Mostrar más ({filteredEvents.length - visibleEvents.length} restantes)
+            {tr('Mostrar más (')}{filteredEvents.length - visibleEvents.length} {tr('restantes)')}
           </button>
         </div>
       )}

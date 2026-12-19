@@ -1,3 +1,4 @@
+import { tr } from '../../i18n';
 import { AtlasFileSprites, AtlasSphereSprites, paintFile } from './atlasFileSprites';
 import { useAtlasSimulation } from './useAtlasSimulation';
 import { Focus, Maximize2, Minimize2, Minus, Plus } from 'lucide-react';
@@ -50,14 +51,14 @@ interface CodeAtlas2DCanvasProps {
 
 function shortNodeMetric(node: AtlasGraphNode, metric: AtlasSizeMetric): string {
   if (node.touches !== undefined) {
-    return node.touches === 0 && node.partialHeat ? 'Sin datos' : `${node.touches}${node.partialHeat ? '+' : ''} ${node.touches === 1 && !node.partialHeat ? 'commit' : 'commits'}`;
+    return node.touches === 0 && node.partialHeat ? tr('Sin datos') : `${node.touches}${node.partialHeat ? '+' : ''} ${node.touches === 1 && !node.partialHeat ? 'commit' : 'commits'}`;
   }
   if (metric === 'bytes') {
     const b = node.dirAgg?.size ?? node.fileEntry?.size ?? 0;
     return formatBytes(b);
   }
   if (metric === 'files') {
-    if (node.dirAgg) return `${formatCompactNumber(node.dirAgg.files)} arch.`;
+    if (node.dirAgg) return tr('{0} arch.', formatCompactNumber(node.dirAgg.files));
     if (node.fileEntry) return formatBytes(node.fileEntry.size);
   }
   if (node.kind === 'file' && node.fileEntry) {
@@ -1051,12 +1052,12 @@ export function CodeAtlas2DCanvas({
               ? 'cursor-grab'
               : 'cursor-move active:cursor-grabbing'
         }`}
-        aria-label="Mapa flotante 2D de repositorios, carpetas y archivos"
+        aria-label={tr('Mapa flotante 2D de repositorios, carpetas y archivos')}
       />
 
       {/* Top-left subtle interaction hint */}
       <div className="rp-atlas-hint pointer-events-none absolute left-3 top-3 z-10 rounded-lg border border-zinc-800/80 bg-zinc-950/75 px-2.5 py-1 text-[10px] text-zinc-400 backdrop-blur-sm">
-        2D · Clic en bola: desplegar · Arrastrar bola: mover y fijar · Arrastrar fondo: desplazar · Rueda: zoom
+        {tr('2D · Clic en bola: desplegar · Arrastrar bola: mover y fijar · Arrastrar fondo: desplazar · Rueda: zoom')}
       </div>
 
       {/* Top-right zoom, frame & real fullscreen buttons */}
@@ -1066,8 +1067,8 @@ export function CodeAtlas2DCanvas({
           onClick={() => {
             cameraRef.current.targetZoom = Math.min(3.5, cameraRef.current.targetZoom * 1.25);
           }}
-          title="Acercar"
-          aria-label="Acercar vista 2D"
+          title={tr('Acercar')}
+          aria-label={tr('Acercar vista 2D')}
           className="rounded-lg p-1.5 text-zinc-300 transition-colors hover:bg-zinc-800 hover:text-white"
         >
           <Plus className="h-3.5 w-3.5" />
@@ -1077,8 +1078,8 @@ export function CodeAtlas2DCanvas({
           onClick={() => {
             cameraRef.current.targetZoom = Math.max(0.18, cameraRef.current.targetZoom * 0.8);
           }}
-          title="Alejar"
-          aria-label="Alejar vista 2D"
+          title={tr('Alejar')}
+          aria-label={tr('Alejar vista 2D')}
           className="rounded-lg p-1.5 text-zinc-300 transition-colors hover:bg-zinc-800 hover:text-white"
         >
           <Minus className="h-3.5 w-3.5" />
@@ -1086,8 +1087,8 @@ export function CodeAtlas2DCanvas({
         <button
           type="button"
           onClick={fitView}
-          title="Encuadrar todo en el lienzo"
-          aria-label="Encuadrar vista 2D"
+          title={tr('Encuadrar todo en el lienzo')}
+          aria-label={tr('Encuadrar vista 2D')}
           className="rounded-lg p-1.5 text-zinc-300 transition-colors hover:bg-zinc-800 hover:text-white"
         >
           <Focus className="h-3.5 w-3.5" />
@@ -1096,8 +1097,8 @@ export function CodeAtlas2DCanvas({
         <button
           type="button"
           onClick={onToggleFullscreen}
-          title={isFullscreen ? 'Salir de pantalla completa (Esc)' : 'Pantalla completa'}
-          aria-label={isFullscreen ? 'Salir de pantalla completa' : 'Abrir en pantalla completa'}
+          title={isFullscreen ? tr('Salir de pantalla completa (Esc)') : tr('Pantalla completa')}
+          aria-label={isFullscreen ? tr('Salir de pantalla completa') : tr('Abrir en pantalla completa')}
           className={`rounded-lg p-1.5 transition-colors ${
             isFullscreen
               ? 'bg-indigo-500/20 text-indigo-300 hover:bg-indigo-500/30'

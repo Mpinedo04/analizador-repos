@@ -1,3 +1,4 @@
+import { tr } from '../i18n';
 import { AlertTriangle, Clock, KeyRound, Sparkles } from 'lucide-react';
 import { formatResetCountdown } from '../utils/format';
 
@@ -28,12 +29,12 @@ export function RateLimitBanner({
           <div className="space-y-1">
             <div className="flex flex-wrap items-center gap-2">
               <h3 className="text-sm font-semibold text-amber-200">
-                {isRateLimit ? 'Límite de API de GitHub alcanzado (403 / 429)' : 'No se pudieron obtener datos en directo'}
+                {isRateLimit ? tr('Límite de API de GitHub alcanzado (403 / 429)') : tr('No se pudieron obtener datos en directo')}
               </h3>
               {countdown && (
                 <span className="inline-flex items-center gap-1 rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 font-mono text-[11px] text-amber-300">
                   <Clock className="h-3 w-3" />
-                  Reset en {countdown}
+                  {tr('Reset en')} {countdown}
                 </span>
               )}
             </div>
@@ -48,7 +49,7 @@ export function RateLimitBanner({
             className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-2 text-xs font-medium text-zinc-100 transition-colors hover:bg-zinc-800"
           >
             <KeyRound className="h-3.5 w-3.5 text-indigo-400" />
-            Añadir GitHub Token
+            {tr('Añadir GitHub Token')}
           </button>
           <button
             type="button"
@@ -56,7 +57,7 @@ export function RateLimitBanner({
             className="inline-flex items-center gap-1.5 rounded-lg bg-amber-500 px-3 py-2 text-xs font-semibold text-zinc-950 transition-colors hover:bg-amber-400"
           >
             <Sparkles className="h-3.5 w-3.5" />
-            Cargar datos demo
+            {tr('Cargar datos demo')}
           </button>
         </div>
       </div>

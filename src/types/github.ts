@@ -151,6 +151,9 @@ export interface ProfileRepoItem {
 }
 
 export interface AttentionTimelinePoint {
+  // Older cached timelines only carry formatted labels.
+  startMs?: number;
+  endMs?: number;
   label: string;
   fullRange: string;
   totalClosed: number;

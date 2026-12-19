@@ -1,3 +1,4 @@
+import { tr, translateLabel } from '../../i18n';
 import { AtlasInstances } from './AtlasInstances';
 import { useAtlasSimulation } from './useAtlasSimulation';
 import { AlertTriangle, Focus, Maximize2, Minimize2, Minus, Plus } from 'lucide-react';
@@ -55,14 +56,14 @@ interface CodeAtlas3DCanvasProps {
 
 function shortNodeMetric(node: AtlasGraphNode, metric: AtlasSizeMetric): string {
   if (node.touches !== undefined) {
-    return node.touches === 0 && node.partialHeat ? 'Sin datos' : `${node.touches}${node.partialHeat ? '+' : ''} ${node.touches === 1 && !node.partialHeat ? 'commit' : 'commits'}`;
+    return node.touches === 0 && node.partialHeat ? tr('Sin datos') : `${node.touches}${node.partialHeat ? '+' : ''} ${node.touches === 1 && !node.partialHeat ? 'commit' : 'commits'}`;
   }
   if (metric === 'bytes') {
     const b = node.dirAgg?.size ?? node.fileEntry?.size ?? 0;
     return formatBytes(b);
   }
   if (metric === 'files') {
-    if (node.dirAgg) return `${formatCompactNumber(node.dirAgg.files)} arch.`;
+    if (node.dirAgg) return tr('{0} arch.', formatCompactNumber(node.dirAgg.files));
     if (node.fileEntry) return formatBytes(node.fileEntry.size);
   }
   if (node.kind === 'file' && node.fileEntry) {
@@ -285,7 +286,7 @@ export default function CodeAtlas3DCanvas({
         powerPreference: 'high-performance',
       });
     } catch {
-      setWebglError('Tu navegador no pudo iniciar un contexto WebGL para la vista 3D.');
+      setWebglError(tr('Tu navegador no pudo iniciar un contexto WebGL para la vista 3D.'));
       return;
     }
 
@@ -863,18 +864,18 @@ export default function CodeAtlas3DCanvas({
         }
         el.style.display = 'inline-flex';
         el.style.transform = `translate3d(${Math.max(12, Math.min(wView - 260, sx)).toFixed(1)}px, ${sy.toFixed(1)}px, 0) translateY(-100%)`;
-        const nextText = `${prefix} · ${sec.count} (mayor → menor)`;
+        const nextText = tr('{0} · {1} (mayor → menor)', prefix, sec.count);
         if (el.textContent !== nextText) el.textContent = nextText;
       };
-      updateSection3D(foldersHeaderRef.current, gl3d?.folders ?? null, '● CARPETAS Y REPOS');
+      updateSection3D(foldersHeaderRef.current, gl3d?.folders ?? null, tr('● CARPETAS Y REPOS'));
       updateSection3D(
         filesHeaderRef.current,
         gl3d?.files ?? null,
         gl3d?.clustersOnly
-          ? '■ PACKS SIN DESPLEGAR (+N)'
+          ? tr('■ PACKS SIN DESPLEGAR (+N)')
           : gl3d?.filteredLanguage
-            ? `■ ARCHIVOS · ${gl3d.filteredLanguage}`
-            : '■ ARCHIVOS'
+            ? tr('■ ARCHIVOS · {0}', gl3d.filteredLanguage)
+            : tr('■ ARCHIVOS')
       );
 
       // Update crisp non-overlapping HTML projected labels overlay (zero React state churn per frame!)
@@ -1110,7 +1111,7 @@ export default function CodeAtlas3DCanvas({
           onClick={onFallbackTo2D}
           className="rounded-lg bg-indigo-500 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-400"
         >
-          Cambiar a vista 2D
+          {tr('Cambiar a vista 2D')}
         </button>
       </div>
     );
@@ -1120,7 +1121,7 @@ export default function CodeAtlas3DCanvas({
     <div
       ref={containerRef}
       className="relative h-full w-full overflow-hidden bg-[#08080e]"
-      aria-label="Mapa flotante 3D WebGL de repositorios, carpetas y archivos"
+      aria-label={tr('Mapa flotante 3D WebGL de repositorios, carpetas y archivos')}
     >
       {/* Crisp projected Retina HTML labels layer */}
       <div ref={labelOverlayRef} className="pointer-events-none absolute inset-0 z-10 overflow-hidden" />
@@ -1148,9 +1149,9 @@ export default function CodeAtlas3DCanvas({
         !graph.nodes.some((n) => n.kind === 'file' && n.fileEntry?.language === languageFilter) && (
           <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center p-6">
             <div className="rounded-xl border border-zinc-800/90 bg-[#101019]/92 px-4 py-3 text-center text-xs text-zinc-300 shadow-xl backdrop-blur-md">
-              No hay archivos de <strong className="text-white">{languageFilter}</strong> en los nodos desplegados actualmente.
+              {tr('No hay archivos de')} <strong className="text-white">{translateLabel(languageFilter)}</strong> {tr('en los nodos desplegados actualmente.')}
               <div className="mt-1 text-[11px] text-zinc-400">
-                Pulsa <strong>Desplegar</strong> para abrir más carpetas o quita el filtro para ver la cuadrícula completa.
+                {tr('Pulsa')} <strong>{tr('Desplegar')}</strong> {tr('para abrir más carpetas o quita el filtro para ver la cuadrícula completa.')}
               </div>
             </div>
           </div>
@@ -1159,8 +1160,8 @@ export default function CodeAtlas3DCanvas({
       {/* Top-left 3D interaction hint */}
       <div className="rp-atlas-hint pointer-events-none absolute left-3 top-3 z-20 max-w-[calc(100%-175px)] truncate rounded-lg border border-zinc-800/80 bg-zinc-950/75 px-2.5 py-1 text-[10px] text-zinc-400 backdrop-blur-sm">
         {layoutMode === 'grid'
-          ? '3D WebGL · Cuadrícula mayor → menor · Hover archivo: vista previa · Doble clic: abrir · Arrastrar: orbitar 3D'
-          : '3D WebGL · Clic bola: desplegar · Doble clic archivo: código / imagen · Arrastrar fondo: orbitar 360° · Rueda: zoom'}
+          ? tr('3D WebGL · Cuadrícula mayor → menor · Hover archivo: vista previa · Doble clic: abrir · Arrastrar: orbitar 3D')
+          : tr('3D WebGL · Clic bola: desplegar · Doble clic archivo: código / imagen · Arrastrar fondo: orbitar 360° · Rueda: zoom')}
       </div>
 
       {/* Top-right 3D zoom, frame & real fullscreen controls */}
@@ -1168,8 +1169,8 @@ export default function CodeAtlas3DCanvas({
         <button
           type="button"
           onClick={() => zoomStep(0.78)}
-          title="Acercar"
-          aria-label="Acercar cámara 3D"
+          title={tr('Acercar')}
+          aria-label={tr('Acercar cámara 3D')}
           className="rounded-lg p-1.5 text-zinc-300 transition-colors hover:bg-zinc-800 hover:text-white"
         >
           <Plus className="h-3.5 w-3.5" />
@@ -1177,8 +1178,8 @@ export default function CodeAtlas3DCanvas({
         <button
           type="button"
           onClick={() => zoomStep(1.28)}
-          title="Alejar"
-          aria-label="Alejar cámara 3D"
+          title={tr('Alejar')}
+          aria-label={tr('Alejar cámara 3D')}
           className="rounded-lg p-1.5 text-zinc-300 transition-colors hover:bg-zinc-800 hover:text-white"
         >
           <Minus className="h-3.5 w-3.5" />
@@ -1186,8 +1187,8 @@ export default function CodeAtlas3DCanvas({
         <button
           type="button"
           onClick={() => fitCamera3D(false)}
-          title="Encuadrar todo en el lienzo"
-          aria-label="Encuadrar vista 3D"
+          title={tr('Encuadrar todo en el lienzo')}
+          aria-label={tr('Encuadrar vista 3D')}
           className="rounded-lg p-1.5 text-zinc-300 transition-colors hover:bg-zinc-800 hover:text-white"
         >
           <Focus className="h-3.5 w-3.5" />
@@ -1196,8 +1197,8 @@ export default function CodeAtlas3DCanvas({
         <button
           type="button"
           onClick={onToggleFullscreen}
-          title={isFullscreen ? 'Salir de pantalla completa (Esc)' : 'Pantalla completa'}
-          aria-label={isFullscreen ? 'Salir de pantalla completa' : 'Abrir en pantalla completa'}
+          title={isFullscreen ? tr('Salir de pantalla completa (Esc)') : tr('Pantalla completa')}
+          aria-label={isFullscreen ? tr('Salir de pantalla completa') : tr('Abrir en pantalla completa')}
           className={`rounded-lg p-1.5 transition-colors ${
             isFullscreen
               ? 'bg-indigo-500/20 text-indigo-300 hover:bg-indigo-500/30'

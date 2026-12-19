@@ -1,3 +1,4 @@
+import { tr, translateLabel, locale } from '../../i18n';
 import {
   ArrowLeft,
   ChevronRight,
@@ -376,7 +377,7 @@ function createArtworkPlaceholderTexture(file: AtlasFileEntry): THREE.CanvasText
   ctx.font = '700 26px "JetBrains Mono", ui-monospace, monospace';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText(file.language.toUpperCase(), 256, 138);
+  ctx.fillText(translateLabel(file.language).toUpperCase(), 256, 138);
 
   ctx.fillStyle = '#e4e4e7';
   ctx.font = '600 22px "JetBrains Mono", ui-monospace, monospace';
@@ -384,7 +385,7 @@ function createArtworkPlaceholderTexture(file: AtlasFileEntry): THREE.CanvasText
 
   ctx.fillStyle = '#71717a';
   ctx.font = '500 18px "Inter", system-ui, sans-serif';
-  ctx.fillText(`Cargando vista previa · ${formatBytes(file.size)}`, 256, 224);
+  ctx.fillText(tr('Cargando vista previa · {0}', formatBytes(file.size)), 256, 224);
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -436,8 +437,8 @@ function createMonolithScreenTexture(
       ctx.fillText(text, bx + 7, 29);
       bx += w + 8;
     };
-    if (meta?.isLargestInRoom) drawChip('★ MAYOR DE LA SALA', 'rgba(251,191,36,0.22)', '#fde68a');
-    if (meta?.isGiantFile) drawChip('GIGANTE', 'rgba(244,63,94,0.22)', '#fda4af');
+    if (meta?.isLargestInRoom) drawChip(tr('★ MAYOR DE LA SALA'), 'rgba(251,191,36,0.22)', '#fde68a');
+    if (meta?.isGiantFile) drawChip(tr('GIGANTE'), 'rgba(244,63,94,0.22)', '#fda4af');
     if ((meta?.heatCount ?? 0) > 0) {
       drawChip(`🔥 ${meta!.heatCount} commits 30d`, 'rgba(249,115,22,0.25)', '#fed7aa');
     }
@@ -452,8 +453,8 @@ function createMonolithScreenTexture(
 
   ctx.fillStyle = file.languageColor;
   ctx.font = '600 17px "Inter", system-ui, sans-serif';
-  ctx.fillText(file.language, 22, 95);
-  const langW = ctx.measureText(file.language).width;
+  ctx.fillText(translateLabel(file.language), 22, 95);
+  const langW = ctx.measureText(translateLabel(file.language)).width;
 
   ctx.fillStyle = '#a1a1aa';
   ctx.font = '500 17px "JetBrains Mono", ui-monospace, monospace';
@@ -473,12 +474,12 @@ function createMonolithScreenTexture(
       ? codeLines.slice(0, 15)
       : [
           `// ${file.path}`,
-          `// ${file.language} · ${metricLabel}`,
+          `// ${translateLabel(file.language)} · ${metricLabel}`,
           '',
-          'Cargando vista previa de código…',
+          tr('Cargando vista previa de código…'),
           '',
-          'Pulsa Clic o [E] para abrir',
-          'el visor completo en página.',
+          tr('Pulsa Clic o [E] para abrir'),
+          tr('el visor completo en página.'),
         ];
 
   linesToDraw.forEach((raw, idx) => {
@@ -514,7 +515,7 @@ function createMonolithScreenTexture(
   ctx.fillStyle = '#e4e4e7';
   ctx.textAlign = 'center';
   ctx.font = '600 16px "Inter", system-ui, sans-serif';
-  ctx.fillText('Clic o [E] → Abrir visor completo', 224, 557);
+  ctx.fillText(tr('Clic o [E] → Abrir visor completo'), 224, 557);
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -720,12 +721,12 @@ export default function CodeAtlasWalkCanvas({
         searchQuery,
         heat,
       }),
-    [visibleRepos, location, metric, languageFilter, searchQuery, heat]
+    [locale, visibleRepos, location, metric, languageFilter, searchQuery, heat]
   );
 
   const searchCatalog = useMemo(
     () => (teleportOpen ? buildWalkSearchCatalog(visibleRepos, metric, heat) : []),
-    [teleportOpen, visibleRepos, metric, heat]
+    [locale, teleportOpen, visibleRepos, metric, heat]
   );
 
   const roomPlanRef = useRef(roomPlan);
@@ -1034,7 +1035,7 @@ export default function CodeAtlasWalkCanvas({
         powerPreference: 'high-performance',
       });
     } catch {
-      setWebglError('Tu navegador no pudo iniciar WebGL para el modo Recorrer 3D.');
+      setWebglError(tr('Tu navegador no pudo iniciar WebGL para el modo Recorrer 3D.'));
       return;
     }
 
@@ -1314,7 +1315,7 @@ export default function CodeAtlasWalkCanvas({
 
     const onContextLost = (e: Event) => {
       e.preventDefault();
-      setWebglError('Se perdió el contexto WebGL.');
+      setWebglError(tr('Se perdió el contexto WebGL.'));
     };
 
     renderer.domElement.addEventListener('pointerdown', onPointerDown);
@@ -1749,7 +1750,7 @@ export default function CodeAtlasWalkCanvas({
 
     // Room Header Banner mounted high on the North wall
     const bannerTex = createRoomBannerTexture(
-      roomPlan.totalWings > 1 ? `${roomPlan.title} · Ala ${roomPlan.wing + 1}/${roomPlan.totalWings}` : roomPlan.title,
+      roomPlan.totalWings > 1 ? tr('{0} · Ala {1}/{2}', roomPlan.title, roomPlan.wing + 1, roomPlan.totalWings) : roomPlan.title,
       roomPlan.subtitle,
       accentColor
     );
@@ -2302,7 +2303,7 @@ export default function CodeAtlasWalkCanvas({
           onClick={onFallbackTo2D}
           className="rounded-lg border border-indigo-500/50 bg-indigo-500/20 px-3 py-1.5 font-medium text-indigo-100 hover:bg-indigo-500/30"
         >
-          Volver a 2D
+          {tr('Volver a 2D')}
         </button>
       </div>
     );
@@ -2313,7 +2314,7 @@ export default function CodeAtlasWalkCanvas({
   return (
     <div className="relative h-full w-full select-none overflow-hidden bg-[#07070d]">
       {/* Live Three.js First-Person Canvas Container */}
-      <div ref={containerRef} className="h-full w-full" aria-label="Galería 3D en primera persona" />
+      <div ref={containerRef} className="h-full w-full" aria-label={tr('Galería 3D en primera persona')} />
 
       {/* Smooth 130ms fade overlay during doorway room transitions */}
       <div
@@ -2347,7 +2348,7 @@ export default function CodeAtlasWalkCanvas({
           className="pointer-events-auto absolute left-1/2 top-14 z-20 inline-flex -translate-x-1/2 items-center gap-1.5 rounded-full border border-indigo-400/50 bg-[#0d0d17]/95 px-3 py-1.5 text-[11px] font-medium text-indigo-100 shadow-xl backdrop-blur-md transition-colors hover:bg-indigo-500/25"
         >
           <Crosshair className="h-3.5 w-3.5 text-indigo-300" />
-          Haz clic en la escena para retomar cámara FPS
+          {tr('Haz clic en la escena para retomar cámara FPS')}
         </button>
       )}
 
@@ -2360,16 +2361,16 @@ export default function CodeAtlasWalkCanvas({
               stopAutoTour();
               triggerRoomTransition(parentDoor.destination);
             }}
-            title="Subir a la sala anterior (tecla B)"
+            title={tr('Subir a la sala anterior (tecla B)')}
             className="inline-flex items-center gap-1 rounded-lg border border-zinc-700/90 bg-[#0d0d16]/90 px-2 py-1 text-[11px] font-medium text-zinc-200 backdrop-blur-md hover:border-indigo-400/60 hover:text-white"
           >
             <ArrowLeft className="h-3.5 w-3.5" />
-            Subir
+            {tr('Subir')}
           </button>
         )}
 
         <nav
-          aria-label="Ruta actual en la galería 3D"
+          aria-label={tr('Ruta actual en la galería 3D')}
           className="flex flex-wrap items-center gap-0.5 rounded-lg border border-zinc-800/90 bg-[#0d0d16]/90 px-2.5 py-1 font-mono text-[11px] text-zinc-300 shadow-lg backdrop-blur-md"
         >
           <span
@@ -2407,11 +2408,11 @@ export default function CodeAtlasWalkCanvas({
           <button
             type="button"
             onClick={toggleAerialMode}
-            title="Volver a la altura de ojos (Tab)"
+            title={tr('Volver a la altura de ojos (Tab)')}
             className="inline-flex items-center gap-1 rounded-lg border border-sky-400/50 bg-sky-500/20 px-2 py-1 font-mono text-[10px] font-medium text-sky-100 backdrop-blur-md hover:bg-sky-500/30"
           >
             <Eye className="h-3 w-3" />
-            Vista aérea · Tab
+            {tr('Vista aérea · Tab')}
           </button>
         )}
 
@@ -2426,12 +2427,12 @@ export default function CodeAtlasWalkCanvas({
                 triggerRoomTransition({ ...roomPlan.location, wing: roomPlan.wing - 1 })
               }
               className="rounded px-1 hover:bg-zinc-800 disabled:opacity-35"
-              title="Ala anterior"
+              title={tr('Ala anterior')}
             >
               ‹
             </button>
             <span>
-              Ala {roomPlan.wing + 1}/{roomPlan.totalWings}
+              {tr('Ala')} {roomPlan.wing + 1}/{roomPlan.totalWings}
             </span>
             <button
               type="button"
@@ -2441,7 +2442,7 @@ export default function CodeAtlasWalkCanvas({
                 triggerRoomTransition({ ...roomPlan.location, wing: roomPlan.wing + 1 })
               }
               className="rounded px-1 hover:bg-zinc-800 disabled:opacity-35"
-              title="Siguiente ala"
+              title={tr('Siguiente ala')}
             >
               ›
             </button>
@@ -2458,8 +2459,8 @@ export default function CodeAtlasWalkCanvas({
             aria-pressed={pointerLocked}
             title={
               pointerLocked
-                ? 'Soltar ratón de cámara FPS (Esc)'
-                : 'Activar cámara libre FPS a pantalla completa (Esc para soltar)'
+                ? tr('Soltar ratón de cámara FPS (Esc)')
+                : tr('Activar cámara libre FPS a pantalla completa (Esc para soltar)')
             }
             className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium transition-colors ${
               pointerLocked
@@ -2468,18 +2469,18 @@ export default function CodeAtlasWalkCanvas({
             }`}
           >
             <Crosshair className="h-3.5 w-3.5" />
-            {pointerLocked ? 'FPS activo' : 'Cámara FPS'}
+            {pointerLocked ? tr('FPS activo') : tr('Cámara FPS')}
           </button>
 
           <button
             type="button"
             onClick={openTeleportOverlay}
-            title="Teletransporte rápido a cualquier archivo o sala (tecla T)"
-            aria-label="Teletransporte rápido (T)"
+            title={tr('Teletransporte rápido a cualquier archivo o sala (tecla T)')}
+            aria-label={tr('Teletransporte rápido (T)')}
             className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium text-zinc-300 transition-colors hover:bg-zinc-800 hover:text-white"
           >
             <Search className="h-3.5 w-3.5" />
-            <span className="hidden xl:inline">Ir a</span>
+            <span className="hidden xl:inline">{tr('Ir a')}</span>
             <kbd className="rounded bg-zinc-800/90 px-1 font-mono text-[9px] text-zinc-400">T</kbd>
           </button>
 
@@ -2487,8 +2488,8 @@ export default function CodeAtlasWalkCanvas({
             type="button"
             onClick={toggleMapOverlay}
             aria-pressed={mapOpen}
-            title="Abrir mapa ampliado de la sala y árbol del repo (tecla M)"
-            aria-label="Mapa ampliado (M)"
+            title={tr('Abrir mapa ampliado de la sala y árbol del repo (tecla M)')}
+            aria-label={tr('Mapa ampliado (M)')}
             className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium transition-colors ${
               mapOpen
                 ? 'bg-indigo-500/25 text-indigo-100'
@@ -2503,7 +2504,7 @@ export default function CodeAtlasWalkCanvas({
             type="button"
             onClick={() => (tourIndex >= 0 ? stopAutoTour() : startAutoTour())}
             aria-pressed={tourIndex >= 0}
-            title="Piloto automático: recorrido guiado por los archivos más grandes o calientes"
+            title={tr('Piloto automático: recorrido guiado por los archivos más grandes o calientes')}
             className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium transition-colors ${
               tourIndex >= 0
                 ? 'bg-violet-500/25 text-violet-100'
@@ -2520,8 +2521,8 @@ export default function CodeAtlasWalkCanvas({
               onClick={onToggleHeat}
               disabled={heatLoading}
               aria-pressed={heatActive}
-              title="Activar/desactivar Calor · 30 días en monolitos y puertas"
-              aria-label="Calor 30 días"
+              title={tr('Activar/desactivar Calor · 30 días en monolitos y puertas')}
+              aria-label={tr('Calor 30 días')}
               className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium transition-colors ${
                 heatActive
                   ? 'bg-orange-500/25 text-orange-100'
@@ -2529,7 +2530,7 @@ export default function CodeAtlasWalkCanvas({
               }`}
             >
               <Flame className="h-3.5 w-3.5" />
-              <span className="hidden 2xl:inline">Calor</span>
+              <span className="hidden 2xl:inline">{tr('Calor')}</span>
             </button>
           )}
 
@@ -2537,8 +2538,8 @@ export default function CodeAtlasWalkCanvas({
             type="button"
             onClick={toggleAerialMode}
             aria-pressed={aerialMode}
-            title="Vista aérea rápida de la sala (tecla Tab)"
-            aria-label="Vista aérea (Tab)"
+            title={tr('Vista aérea rápida de la sala (tecla Tab)')}
+            aria-label={tr('Vista aérea (Tab)')}
             className={`rounded-lg p-1.5 transition-colors ${
               aerialMode
                 ? 'bg-sky-500/25 text-sky-100'
@@ -2554,10 +2555,10 @@ export default function CodeAtlasWalkCanvas({
             aria-pressed={lightMode === 'light'}
             title={
               lightMode === 'light'
-                ? 'Cambiar a Noche neón (tecla L)'
-                : 'Cambiar a Galería clara de museo (tecla L)'
+                ? tr('Cambiar a Noche neón (tecla L)')
+                : tr('Cambiar a Galería clara de museo (tecla L)')
             }
-            aria-label="Cambiar iluminación de galería (L)"
+            aria-label={tr('Cambiar iluminación de galería (L)')}
             className={`rounded-lg p-1.5 transition-colors ${
               lightMode === 'light'
                 ? 'bg-amber-400/25 text-amber-100'
@@ -2571,8 +2572,8 @@ export default function CodeAtlasWalkCanvas({
             type="button"
             onClick={toggleSound}
             aria-pressed={!soundMuted}
-            title={soundMuted ? 'Activar sonido ambiental (pasos y portales)' : 'Silenciar sonido ambiental'}
-            aria-label={soundMuted ? 'Activar sonido' : 'Silenciar sonido'}
+            title={soundMuted ? tr('Activar sonido ambiental (pasos y portales)') : tr('Silenciar sonido ambiental')}
+            aria-label={soundMuted ? tr('Activar sonido') : tr('Silenciar sonido')}
             className={`rounded-lg p-1.5 transition-colors ${
               !soundMuted
                 ? 'bg-emerald-500/25 text-emerald-100'
@@ -2588,8 +2589,8 @@ export default function CodeAtlasWalkCanvas({
             aria-pressed={inspectorOpen}
             title={
               inspectorOpen
-                ? 'Ocultar panel Inspector (tecla I)'
-                : 'Mostrar panel Inspector (tecla I)'
+                ? tr('Ocultar panel Inspector (tecla I)')
+                : tr('Mostrar panel Inspector (tecla I)')
             }
             className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium transition-colors ${
               inspectorOpen
@@ -2608,8 +2609,8 @@ export default function CodeAtlasWalkCanvas({
           <button
             type="button"
             onClick={onToggleFullscreen}
-            title={isFullscreen ? 'Salir de pantalla completa (Esc)' : 'Pantalla completa'}
-            aria-label={isFullscreen ? 'Salir de pantalla completa' : 'Abrir pantalla completa'}
+            title={isFullscreen ? tr('Salir de pantalla completa (Esc)') : tr('Pantalla completa')}
+            aria-label={isFullscreen ? tr('Salir de pantalla completa') : tr('Abrir pantalla completa')}
             className={`inline-flex items-center gap-1 rounded-lg transition-colors ${
               isFullscreen
                 ? 'bg-zinc-800/90 px-2 py-1 text-[11px] font-medium text-zinc-100 hover:bg-zinc-700 hover:text-white'
@@ -2619,7 +2620,7 @@ export default function CodeAtlasWalkCanvas({
             {isFullscreen ? (
               <>
                 <Minimize2 className="h-3.5 w-3.5" />
-                <span>Salir</span>
+                <span>{tr('Salir')}</span>
               </>
             ) : (
               <Maximize2 className="h-3.5 w-3.5" />
@@ -2632,16 +2633,16 @@ export default function CodeAtlasWalkCanvas({
           <button
             type="button"
             onClick={toggleMapOverlay}
-            title="Ampliar mapa y árbol del repositorio (tecla M)"
+            title={tr('Ampliar mapa y árbol del repositorio (tecla M)')}
             className="mb-1 flex w-full items-center justify-between gap-2 rounded px-1 py-0.5 font-mono text-[9px] text-zinc-400 hover:bg-zinc-800/70 hover:text-zinc-100"
           >
             <span className="inline-flex items-center gap-1">
               <Compass className="h-2.5 w-2.5 text-indigo-400" />
-              <span>PLANO</span>
+              <span>{tr('PLANO')}</span>
               <kbd className="rounded bg-zinc-800 px-1 text-[8px] text-zinc-300">M</kbd>
             </span>
             <span className="shrink-0">
-              {roomPlan.frames.length + roomPlan.exhibits.length} obj · {roomPlan.doors.length} pta
+              {roomPlan.frames.length + roomPlan.exhibits.length} obj · {roomPlan.doors.length} {tr('pta')}
             </span>
           </button>
           <svg width="140" height="140" viewBox="0 0 140 140" className="block rounded-lg bg-[#07070d]">
@@ -2716,7 +2717,7 @@ export default function CodeAtlasWalkCanvas({
                     triggerRoomTransition(d.destination);
                   }}
                 >
-                  <title>{`${d.label} — Clic para ir`}</title>
+                  <title>{tr('{0} — Clic para ir', d.label)}</title>
                 </rect>
               );
             })}
@@ -2752,7 +2753,7 @@ export default function CodeAtlasWalkCanvas({
                 </div>
               </div>
               <span className="ml-1 rounded-md border border-indigo-400/40 bg-indigo-500/20 px-2 py-0.5 font-mono text-[10px] font-semibold text-indigo-100">
-                Clic / E → Entrar
+                {tr('Clic / E → Entrar')}
               </span>
             </>
           ) : aimedTarget.kind === 'frame' ? (
@@ -2761,11 +2762,11 @@ export default function CodeAtlasWalkCanvas({
               <div>
                 <div className="font-mono font-semibold text-white">{aimedTarget.frame.file.name}</div>
                 <div className="text-[10px] text-zinc-400">
-                  {aimedTarget.frame.file.language} · {aimedTarget.frame.metricLabel}
+                  {translateLabel(aimedTarget.frame.file.language)} · {aimedTarget.frame.metricLabel}
                 </div>
               </div>
               <span className="ml-1 rounded-md border border-teal-400/40 bg-teal-500/20 px-2 py-0.5 font-mono text-[10px] font-semibold text-teal-100">
-                {isSvgPath(aimedTarget.frame.file.path) ? 'Clic / E → Ver SVG' : 'Clic / E → Ver imagen'}
+                {isSvgPath(aimedTarget.frame.file.path) ? tr('Clic / E → Ver SVG') : tr('Clic / E → Ver imagen')}
               </span>
             </>
           ) : (
@@ -2775,7 +2776,7 @@ export default function CodeAtlasWalkCanvas({
                 <div className="font-mono font-semibold text-white">
                   {aimedTarget.exhibit.file.name}
                   {aimedTarget.exhibit.isLargestInRoom && (
-                    <span className="ml-1.5 text-[10px] text-amber-300">★ Mayor</span>
+                    <span className="ml-1.5 text-[10px] text-amber-300">{tr('★ Mayor')}</span>
                   )}
                   {aimedTarget.exhibit.heatCount > 0 && (
                     <span className="ml-1.5 text-[10px] text-orange-300">
@@ -2784,22 +2785,22 @@ export default function CodeAtlasWalkCanvas({
                   )}
                 </div>
                 <div className="text-[10px] text-zinc-400">
-                  {aimedTarget.exhibit.file.language} · {aimedTarget.exhibit.metricLabel} ·{' '}
+                  {translateLabel(aimedTarget.exhibit.file.language)} · {aimedTarget.exhibit.metricLabel} ·{' '}
                   {formatBytes(aimedTarget.exhibit.file.size)}
                 </div>
               </div>
               <span className="ml-1 rounded-md border border-indigo-400/40 bg-indigo-500/20 px-2 py-0.5 font-mono text-[10px] font-semibold text-indigo-100">
                 {isGltfModelPath(aimedTarget.exhibit.file.path)
-                  ? 'Clic / E → Inspeccionar 3D'
+                  ? tr('Clic / E → Inspeccionar 3D')
                   : isHdriPath(aimedTarget.exhibit.file.path)
-                    ? 'Clic / E → Ver entorno 360°'
+                    ? tr('Clic / E → Ver entorno 360°')
                     : isPlayableAudioPath(aimedTarget.exhibit.file.path)
-                      ? 'Clic / E → Reproducir audio'
+                      ? tr('Clic / E → Reproducir audio')
                       : isPlayableVideoPath(aimedTarget.exhibit.file.path)
-                        ? 'Clic / E → Reproducir vídeo'
+                        ? tr('Clic / E → Reproducir vídeo')
                         : isPreviewableImagePath(aimedTarget.exhibit.file.path)
-                          ? 'Clic / E → Ver imagen'
-                          : 'Clic / E → Abrir'}
+                          ? tr('Clic / E → Ver imagen')
+                          : tr('Clic / E → Abrir')}
               </span>
             </>
           )}
@@ -2828,7 +2829,7 @@ export default function CodeAtlasWalkCanvas({
       >
         <MousePointerClick className="h-3 w-3 text-indigo-400" />
         <span>
-          WASD: caminar · Espacio/C: saltar/agachar · Tab: aérea · T: buscar · M: mapa · L: luz · E: abrir · I: inspector
+          {tr('WASD: caminar · Espacio/C: saltar/agachar · Tab: aérea · T: buscar · M: mapa · L: luz · E: abrir · I: inspector')}
         </span>
       </div>
 
@@ -2870,7 +2871,7 @@ export default function CodeAtlasWalkCanvas({
         roomPlan.frames.length === 0 &&
         roomPlan.exhibits.length === 0 && (
           <div className="pointer-events-none absolute left-1/2 top-1/2 z-10 -translate-x-1/2 -translate-y-1/2 rounded-xl border border-zinc-800 bg-[#0e0e17]/90 px-4 py-3 text-center text-xs text-zinc-300 backdrop-blur-md">
-            Esta carpeta no contiene archivos directos ni subcarpetas ({formatExactInt(roomPlan.totalFilesInDir)}).
+            {tr('Esta carpeta no contiene archivos directos ni subcarpetas (')}{formatExactInt(roomPlan.totalFilesInDir)}).
           </div>
         )}
     </div>

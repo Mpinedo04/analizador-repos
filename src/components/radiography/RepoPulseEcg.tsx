@@ -1,3 +1,4 @@
+import { tr, locale } from '../../i18n';
 import { Activity } from 'lucide-react';
 import { useEffect, useMemo, useRef } from 'react';
 import type { HealthScoreResult, RepoActivityMetrics, RepoMetadata } from '../../types/github';
@@ -15,7 +16,7 @@ export function RepoPulseEcg({ health, metrics, metadata }: RepoPulseEcgProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const profile = useMemo(
     () => buildRepoEcgProfile({ health, metrics, metadata }),
-    [health, metrics, metadata]
+    [locale, health, metrics, metadata]
   );
 
   useEffect(() => {
@@ -135,7 +136,7 @@ export function RepoPulseEcg({ health, metrics, metadata }: RepoPulseEcgProps) {
   return (
     <div
       className="mt-4 rounded-xl border border-zinc-800/80 bg-[#0b0b12]/85 px-3 py-2.5"
-      title={`Monitor de pulso real derivado de salud (${health.globalScore}/100) y flujo de 30 días: ${profile.summary}`}
+      title={tr('Monitor de pulso real derivado de salud ({0}/100) y flujo de 30 días: {1}', health.globalScore, profile.summary)}
     >
       <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px]">
         <div className="inline-flex items-center gap-2">
@@ -158,14 +159,14 @@ export function RepoPulseEcg({ health, metrics, metadata }: RepoPulseEcgProps) {
           <span>{profile.summary}</span>
           {profile.bpm > 0 && (
             <span className="rounded bg-zinc-900 px-1.5 py-0.5 text-[10px] text-zinc-300">
-              {profile.bpm} ppm
+              {profile.bpm} {tr('ppm')}
             </span>
           )}
         </div>
       </div>
       <canvas
         ref={canvasRef}
-        aria-label={`Electrocardiograma de actividad del repositorio: ${profile.label}`}
+        aria-label={tr('Electrocardiograma de actividad del repositorio: {0}', profile.label)}
         className="block h-[50px] w-full rounded-lg border border-zinc-800/60 bg-[#07070c]"
       />
     </div>

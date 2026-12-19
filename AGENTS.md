@@ -6,10 +6,10 @@
 
 - **Project:** **RepoPulse v2.1** — 100% client-side GitHub repository & org/family health analyzer (separates stars/hype from open PRs, open issues, 30-day absorption, stale +60d queue, Bus Factor, and cross-repo developer attention).
 - **Stack:** React 18 · TypeScript 5 · Vite 6 · Tailwind CSS 3 · Recharts 2 · Three.js · Lucide React · Vitest 2.
-- **UI Language & Theme:** All user-facing copy, tooltips, and labels are in **Spanish**. Dark theme (`#09090b` page, `#111114` cards, `#27272a` borders, `JetBrains Mono` for metrics).
+- **UI Language & Theme:** The UI defaults to **English**. The header offers English and Spanish and saves the choice in `repopulse_language`. Dark theme (`#09090b` page, `#111114` cards, `#27272a` borders, `JetBrains Mono` for metrics).
 - **Commands:**
   - `npm run dev` — Vite dev server (default `http://localhost:5173`)
-  - `npm test` — Vitest unit test suite (`vitest run`, 26 files / 132 tests)
+  - `npm test` — Vitest unit test suite (`vitest run`, 27 files / 146 tests)
   - `npm run build` — TypeScript check + production bundle (`tsc -b && vite build`)
 
 ---
@@ -19,6 +19,7 @@
 ### Entry & Core Shell
 | File | Responsibility |
 | :--- | :--- |
+| `src/i18n/index.ts`, `en.ts` and `index.test.ts` | Typed Spanish source messages with English translations, locale selection, persistence and tests. Use `tr` for UI strings and `translateLabel` for known app-generated labels. Keep GitHub content, user input, cache keys and domain identifiers unchanged. Read translated labels at render time and include `locale` when memoizing formatted output. |
 | `src/App.tsx` | Root state & 5-mode switcher (`radiography` \| `profile` \| `comparator` \| `bot` \| `atlas`), repo loading, demo loaders, Token modal, Guide sidebar, global `Ctrl+K` / `⌘K` Command Palette (`atlasBridgeRef`) & Share Card modal state. |
 | `src/hooks/useSlidingIndicator.ts` | GPU sliding pill/underline hook (`useSlidingIndicator`, supporting horizontal & vertical tracking via `ResizeObserver`) + zero-rerender card pointer glow handler (`handleGlowPointerMove`). |
 | `src/index.css` | Local Inter and JetBrains Mono fonts, responsive report styles, shared controls, sliding indicators (`.rp-nav-indicator`, `.rp-slide-pill`), shimmer skeletons, card glow, radar pings, focus ripple, holographic 3D tilt, modal/drawer animations, keyboard focus, mobile navigation, reduced motion and range slider styles. |
@@ -71,7 +72,7 @@
 
 ### UI Components (`src/components/`)
 - **Shared Chrome:**
-  - `Header.tsx` — Top navigation with sliding indicator, ECG busy logo, `Ctrl K` launcher, rate-limit badge, GitHub Token button (with live `.rp-radar-ping`), Guide toggle. Shares the five mode labels, icons and order in `src/data/sections.ts` with the guide.
+  - `Header.tsx` — Language selector, top navigation with sliding indicator, ECG busy logo, `Ctrl K` launcher, rate-limit badge, GitHub Token button (with live `.rp-radar-ping`), Guide toggle. Shares the five mode labels, icons and order in `src/data/sections.ts` with the guide.
   - `CommandPaletteModal.tsx` — Universal glassmorphic `Ctrl+K` / `⌘K` `<dialog>` searching modes, actions, recent/open repos, and loaded Atlas files/folders.
   - `ShareCardModal.tsx` — Interactive 3D holographic tilt preview `<dialog>` with 3-theme sliding switcher, PNG download and clipboard image copy.
   - `GuideSidebar.tsx` — Docked guide on desktop and a native modal drawer on mobile. Mode walkthroughs, expandable answers, PR events, score, local history and GitHub token. Opening a topic leaves the current mode intact until the explicit navigation button is used.

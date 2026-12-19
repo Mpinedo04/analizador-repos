@@ -1,3 +1,4 @@
+import { tr } from '../i18n';
 import type { AppMode, AtlasViewDimension } from '../types/github';
 import type { AtlasSearchableItem } from '../components/atlas/CodeAtlasView';
 
@@ -44,40 +45,40 @@ export function buildCommandItems(params: BuildCommandPaletteParams): PaletteCom
     {
       id: 'mode-radiography',
       category: 'Modos',
-      label: 'Ir a Radiografía',
-      subtitle: 'Salud 0–100, ECG real, 5 pilares y simulador What-If',
+      label: tr('Ir a Radiografía'),
+      subtitle: tr('Salud 0–100, ECG real, 5 pilares y simulador What-If'),
       keywords: 'radiografia salud repo analizar ecg pilares what-if',
       run: () => params.onNavigate('radiography'),
     },
     {
       id: 'mode-profile',
       category: 'Modos',
-      label: 'Ir a Usuario / Org',
-      subtitle: 'Radar de atención del equipo y desarrolladores compartidos',
+      label: tr('Ir a Usuario / Org'),
+      subtitle: tr('Radar de atención del equipo y desarrolladores compartidos'),
       keywords: 'usuario organizacion perfil radar atencion equipo',
       run: () => params.onNavigate('profile'),
     },
     {
       id: 'mode-comparator',
       category: 'Modos',
-      label: 'Ir a Comparador',
-      subtitle: 'Comparativa multi-repo, rankings y listas de seguimiento',
+      label: tr('Ir a Comparador'),
+      subtitle: tr('Comparativa multi-repo, rankings y listas de seguimiento'),
       keywords: 'comparador comparar tabla listas watchlist',
       run: () => params.onNavigate('comparator'),
     },
     {
       id: 'mode-bot',
       category: 'Modos',
-      label: 'Ir a Monitor Bot',
-      subtitle: 'Saneamiento del backlog, mapa de cometas y registro',
+      label: tr('Ir a Monitor Bot'),
+      subtitle: tr('Saneamiento del backlog, mapa de cometas y registro'),
       keywords: 'bot monitor autocraft saneamiento ruta cometas backlog',
       run: () => params.onNavigate('bot'),
     },
     {
       id: 'mode-atlas',
       category: 'Modos',
-      label: 'Ir a Tamaño repos',
-      subtitle: 'Mapa interactivo 2D/3D WebGL, Calor 30d, Evolución y Tour',
+      label: tr('Ir a Tamaño repos'),
+      subtitle: tr('Mapa interactivo 2D/3D WebGL, Calor 30d, Evolución y Tour'),
       keywords: 'tamano tamaño repos atlas 2d 3d webgl lineas codigo',
       run: () => params.onNavigate('atlas'),
     },
@@ -88,8 +89,8 @@ export function buildCommandItems(params: BuildCommandPaletteParams): PaletteCom
     items.push({
       id: 'action-share-card',
       category: 'Acciones',
-      label: 'Exportar Tarjeta PNG (vista actual)',
-      subtitle: 'Previsualización 3D holográfica lista para descargar o copiar',
+      label: tr('Exportar Tarjeta PNG (vista actual)'),
+      subtitle: tr('Previsualización 3D holográfica lista para descargar o copiar'),
       keywords: 'exportar tarjeta png imagen compartir poster card',
       run: params.onOpenShareCard,
     });
@@ -100,8 +101,8 @@ export function buildCommandItems(params: BuildCommandPaletteParams): PaletteCom
     items.push({
       id: 'action-atlas-dim',
       category: 'Acciones',
-      label: `Cambiar Tamaño repos a ${nextDim}`,
-      subtitle: 'Alterna entre vista plana ortográfica y universo 3D',
+      label: tr('Cambiar Tamaño repos a {0}', nextDim),
+      subtitle: tr('Alterna entre vista plana ortográfica y universo 3D'),
       keywords: '2d 3d webgl dimension cambiar alternar atlas',
       run: () => {
         params.onNavigate('atlas');
@@ -114,8 +115,8 @@ export function buildCommandItems(params: BuildCommandPaletteParams): PaletteCom
     items.push({
       id: 'action-atlas-walk',
       category: 'Acciones',
-      label: 'Recorrer repositorio en 3D (primera persona)',
-      subtitle: 'Camina por habitaciones, cuadros de imágenes y monolitos de código',
+      label: tr('Recorrer repositorio en 3D (primera persona)'),
+      subtitle: tr('Camina por habitaciones, cuadros de imágenes y monolitos de código'),
       keywords: 'recorrer pasear caminar galeria habitaciones 3d primera persona fps atlas',
       run: () => {
         params.onNavigate('atlas');
@@ -130,11 +131,11 @@ export function buildCommandItems(params: BuildCommandPaletteParams): PaletteCom
       id: 'action-atlas-layout',
       category: 'Acciones',
       label: isGrid
-        ? 'Volver a vista grafo en Tamaño repos'
-        : 'Ordenar por tamaño (Cuadrícula) en Tamaño repos',
+        ? tr('Volver a vista grafo en Tamaño repos')
+        : tr('Ordenar por tamaño (Cuadrícula) en Tamaño repos'),
       subtitle: isGrid
-        ? 'Restaura la constelación flotante interactiva con físicas'
-        : 'Agrupa carpetas (bolas) y archivos (cuadrados) de mayor a menor',
+        ? tr('Restaura la constelación flotante interactiva con físicas')
+        : tr('Agrupa carpetas (bolas) y archivos (cuadrados) de mayor a menor'),
       keywords: 'ordenar tamaño cuadricula grid grafo constelacion mayor menor atlas',
       run: () => {
         params.onNavigate('atlas');
@@ -149,11 +150,11 @@ export function buildCommandItems(params: BuildCommandPaletteParams): PaletteCom
       id: 'action-atlas-gravity',
       category: 'Acciones',
       label: on
-        ? 'Desactivar gravedad central en Tamaño repos'
-        : 'Activar gravedad central en Tamaño repos',
+        ? tr('Desactivar gravedad central en Tamaño repos')
+        : tr('Activar gravedad central en Tamaño repos'),
       subtitle: on
-        ? 'Deja flotar las bolas libremente sin atraerlas al centro'
-        : 'Atrae suavemente la constelación hacia el origen (0,0)',
+        ? tr('Deja flotar las bolas libremente sin atraerlas al centro')
+        : tr('Atrae suavemente la constelación hacia el origen (0,0)'),
       keywords: 'gravedad centro origen flotar fisicas atlas 2d 3d',
       run: () => {
         params.onNavigate('atlas');
@@ -167,8 +168,8 @@ export function buildCommandItems(params: BuildCommandPaletteParams): PaletteCom
       {
         id: 'action-atlas-heat',
         category: 'Acciones',
-        label: 'Abrir Calor · 30 días en Tamaño repos',
-        subtitle: 'Colorea archivos por commits recientes con latido térmico',
+        label: tr('Abrir Calor · 30 días en Tamaño repos'),
+        subtitle: tr('Colorea archivos por commits recientes con latido térmico'),
         keywords: 'calor 30d actividad commits mapa termico atlas',
         run: () => {
           params.onNavigate('atlas');
@@ -178,8 +179,8 @@ export function buildCommandItems(params: BuildCommandPaletteParams): PaletteCom
       {
         id: 'action-atlas-history',
         category: 'Acciones',
-        label: 'Abrir Evolución en Tamaño repos',
-        subtitle: 'Reproduce versiones históricas en línea temporal',
+        label: tr('Abrir Evolución en Tamaño repos'),
+        subtitle: tr('Reproduce versiones históricas en línea temporal'),
         keywords: 'evolucion historia timeline versiones atlas',
         run: () => {
           params.onNavigate('atlas');
@@ -193,8 +194,8 @@ export function buildCommandItems(params: BuildCommandPaletteParams): PaletteCom
     items.push({
       id: 'action-atlas-tour',
       category: 'Acciones',
-      label: 'Iniciar Tour cinematográfico en Tamaño repos',
-      subtitle: 'Vuelo guiado automático por los módulos o archivos clave',
+      label: tr('Iniciar Tour cinematográfico en Tamaño repos'),
+      subtitle: tr('Vuelo guiado automático por los módulos o archivos clave'),
       keywords: 'tour guiado camara vuelo foco rayos x atlas',
       run: () => {
         params.onNavigate('atlas');
@@ -207,8 +208,8 @@ export function buildCommandItems(params: BuildCommandPaletteParams): PaletteCom
     {
       id: 'action-demo-atlas',
       category: 'Acciones',
-      label: 'Cargar Demo 5 repos (storytold) en Tamaño repos',
-      subtitle: 'Mapa completo sin conexión ni consumo de API',
+      label: tr('Cargar Demo 5 repos (storytold) en Tamaño repos'),
+      subtitle: tr('Mapa completo sin conexión ni consumo de API'),
       keywords: 'demo storytold offline atlas 5 repos ejemplo',
       run: () => {
         params.onNavigate('atlas');
@@ -218,8 +219,8 @@ export function buildCommandItems(params: BuildCommandPaletteParams): PaletteCom
     {
       id: 'action-demo-radio',
       category: 'Acciones',
-      label: 'Cargar Radiografía Demo (storytold)',
-      subtitle: 'Ejemplo completo sin conexión',
+      label: tr('Cargar Radiografía Demo (storytold)'),
+      subtitle: tr('Ejemplo completo sin conexión'),
       keywords: 'demo radiografia storytold offline ejemplo',
       run: () => {
         params.onNavigate('radiography');
@@ -229,16 +230,16 @@ export function buildCommandItems(params: BuildCommandPaletteParams): PaletteCom
     {
       id: 'action-token',
       category: 'Acciones',
-      label: 'Configurar GitHub Token',
-      subtitle: 'Amplía la cuota a 5.000 req/h y activa GraphQL',
+      label: tr('Configurar GitHub Token'),
+      subtitle: tr('Amplía la cuota a 5.000 req/h y activa GraphQL'),
       keywords: 'token pat github cuota api autenticar',
       run: params.onOpenToken,
     },
     {
       id: 'action-guide',
       category: 'Acciones',
-      label: 'Mostrar / ocultar Guía rápida',
-      subtitle: 'Paso a paso y fórmulas de puntuación',
+      label: tr('Mostrar / ocultar Guía rápida'),
+      subtitle: tr('Paso a paso y fórmulas de puntuación'),
       keywords: 'guia ayuda formulas puntuacion sidebar',
       run: params.onToggleGuide,
     }
@@ -254,7 +255,7 @@ export function buildCommandItems(params: BuildCommandPaletteParams): PaletteCom
       id: `repo-${key}`,
       category: 'Repositorios',
       label: fullName,
-      subtitle: 'Abrir Radiografía completa',
+      subtitle: tr('Abrir Radiografía completa'),
       keywords: `${fullName} repo abrir radiografia`,
       run: () => params.onOpenRepo(fullName),
     });

@@ -1,3 +1,4 @@
+import { tr, locale } from '../i18n';
 import type {
   AggregatedHistoryBucket,
   AggregatedHistoryBundle,
@@ -250,7 +251,7 @@ async function githubFetch<T>(
       throw err;
     }
     throw new GitHubApiError(
-      'No se pudo conectar con la API de GitHub. Revisa tu conexión o prueba el modo demostración.',
+      tr('No se pudo conectar con la API de GitHub. Revisa tu conexión o prueba el modo demostración.'),
       0,
       'network'
     );
@@ -266,17 +267,17 @@ async function githubFetch<T>(
 
     let detail = isSearch
       ? hasToken
-        ? 'Se alcanzó el límite de la API de búsqueda de GitHub (30 req/min).'
-        : 'Se alcanzó el límite de búsquedas sin token (10 req/min). Añade un GitHub Token o carga los datos de demostración.'
+        ? tr('Se alcanzó el límite de la API de búsqueda de GitHub (30 req/min).')
+        : tr('Se alcanzó el límite de búsquedas sin token (10 req/min). Añade un GitHub Token o carga los datos de demostración.')
       : hasToken
-        ? 'Se alcanzó el límite de peticiones de GitHub API.'
-        : 'Se alcanzó el límite gratuito de 60 req/h de GitHub API. Añade un GitHub Token (hasta 5.000 req/h) o usa los datos de demostración.';
+        ? tr('Se alcanzó el límite de peticiones de GitHub API.')
+        : tr('Se alcanzó el límite gratuito de 60 req/h de GitHub API. Añade un GitHub Token (hasta 5.000 req/h) o usa los datos de demostración.');
 
     try {
       const body = (await response.json()) as { message?: string };
       if (body?.message && /secondary rate limit/i.test(body.message)) {
         detail =
-          'GitHub activó un límite temporal por ráfaga (secondary rate limit). Espera unos segundos, añade un token o usa el modo demostración.';
+          tr('GitHub activó un límite temporal por ráfaga (secondary rate limit). Espera unos segundos, añade un token o usa el modo demostración.');
       }
     } catch {
       // Ignore JSON parse error
@@ -287,7 +288,7 @@ async function githubFetch<T>(
 
   if (response.status === 401) {
     throw new GitHubApiError(
-      'Tu GitHub Token no es válido o ha caducado (HTTP 401). Ábrelo en «GitHub Token» para corregirlo o eliminarlo.',
+      tr('Tu GitHub Token no es válido o ha caducado (HTTP 401). Ábrelo en «GitHub Token» para corregirlo o eliminarlo.'),
       401,
       'unknown'
     );
@@ -295,7 +296,7 @@ async function githubFetch<T>(
 
   if (response.status === 404) {
     throw new GitHubApiError(
-      'No se encontró el repositorio u organización en GitHub (comprueba que sea público y esté bien escrito).',
+      tr('No se encontró el repositorio u organización en GitHub (comprueba que sea público y esté bien escrito).'),
       404,
       'not_found'
     );
@@ -317,17 +318,17 @@ async function githubFetch<T>(
     if (response.status === 422) {
       const hasToken = Boolean(getStoredToken());
       const hint = hasToken
-        ? 'Si usas un Fine-Grained Token (github_pat_...), asegúrate de elegir «Public Repositories (read-only)» o usa un Classic Token sin marcar ningún permiso.'
-        : 'Comprueba que el repositorio sea público y tenga issues/PRs accesibles.';
+        ? tr('Si usas un Fine-Grained Token (github_pat_...), asegúrate de elegir «Public Repositories (read-only)» o usa un Classic Token sin marcar ningún permiso.')
+        : tr('Comprueba que el repositorio sea público y tenga issues/PRs accesibles.');
       throw new GitHubApiError(
-        `GitHub rechazó la consulta (HTTP 422)${apiDetail ? `: ${apiDetail}` : ''}. ${hint}`,
+        tr('GitHub rechazó la consulta (HTTP 422){0}. {1}', apiDetail ? `: ${apiDetail}` : '', hint),
         422,
         'unknown'
       );
     }
 
     throw new GitHubApiError(
-      `Error de GitHub API (HTTP ${response.status})${apiDetail ? `: ${apiDetail}` : ''}.`,
+      tr('Error de GitHub API (HTTP {0}){1}.', response.status, apiDetail ? `: ${apiDetail}` : ''),
       response.status,
       'unknown'
     );
@@ -493,7 +494,7 @@ async function fetchBusFactor(
 
       for (const item of commits) {
         const login =
-          item.author?.login ?? item.commit?.author?.name ?? 'desconocido';
+          item.author?.login ?? item.commit?.author?.name ?? tr('desconocido');
         const key = login.toLowerCase();
         const prev = counts.get(key);
         counts.set(key, {
@@ -1118,14 +1119,14 @@ export async function fetchPrBacklog(
   metadata: RepoMetadata, until: string, excludeBatches: boolean, signal?: AbortSignal
 ): Promise<PrBacklog> {
   const token = getStoredToken();
-  if (!token) throw new GitHubApiError('Se necesita un token de GitHub.', 401, 'unknown');
+  if (!token) throw new GitHubApiError(tr('Se necesita un token de GitHub.'), 401, 'unknown');
   const key = `${metadata.fullName.toLowerCase()}:days:${until}:${excludeBatches}`;
   const cached = getCachedPrData<PrBacklog>(key);
   if (cached) return cached;
 
   const fetchedAt = Date.now();
   const windows = prWindows(until, fetchedAt, Date.parse(metadata.createdAt));
-  if (!windows.length) throw new Error('Elige una fecha desde la creación del repositorio hasta hoy.');
+  if (!windows.length) throw new Error(tr('Elige una fecha desde la creación del repositorio hasta hoy.'));
   const base = prQuery(metadata.fullName, excludeBatches);
   // PRs still open now plus those that closed after the cutoff, excluding later creations.
   const cutoff = toGitHubISOTimestamp(windows[windows.length - 1].endMs);
@@ -1143,7 +1144,7 @@ export async function fetchPrBacklog(
   const days = windows.map((w, i) => {
     const closed = counts['out' + i];
     const merged = counts['merged' + i];
-    if (merged > closed) throw new Error('GitHub devolvió cifras incompatibles. Vuelve a intentarlo.');
+    if (merged > closed) throw new Error(tr('GitHub devolvió cifras incompatibles. Vuelve a intentarlo.'));
     return { ...w, created: counts['in' + i], closed, merged };
   });
   const result = { fetchedAt, openAtEnd: counts.open + counts.later, days };
@@ -1186,7 +1187,7 @@ export async function fetchPrDayDetail(
   onProgress?: (loaded: number) => void
 ): Promise<PrDayDetail> {
   const token = getStoredToken();
-  if (!token) throw new GitHubApiError('Se necesita un token de GitHub.', 401, 'unknown');
+  if (!token) throw new GitHubApiError(tr('Se necesita un token de GitHub.'), 401, 'unknown');
   const span = toGitHubISORange(day.startMs, day.endMs);
   const key = `${fullName.toLowerCase()}:closures:${span}:${excludeBatches}`;
   const cached = getCachedPrData<PrDayDetail>(key);
@@ -1206,7 +1207,7 @@ export async function fetchPrDayDetail(
     });
     if (!response.ok) {
       const limited = response.status === 403 || response.status === 429;
-      throw new GitHubApiError(limited ? 'Se alcanzó el límite de GitHub.' : 'No se pudieron consultar los cierres en GitHub.',
+      throw new GitHubApiError(limited ? tr('Se alcanzó el límite de GitHub.') : tr('No se pudieron consultar los cierres en GitHub.'),
         response.status, limited ? 'rate_limit' : 'network');
     }
     const result: {
@@ -1214,7 +1215,7 @@ export async function fetchPrDayDetail(
       data?: { search: { issueCount: number; nodes: (PrNode | null)[]; pageInfo: { hasNextPage: boolean; endCursor: string | null } } };
     } = await response.json();
     const search = result.data?.search;
-    if (result.errors?.length || !search) throw new Error('GitHub no pudo completar el detalle de cierres.');
+    if (result.errors?.length || !search) throw new Error(tr('GitHub no pudo completar el detalle de cierres.'));
     total = search.issueCount;
     for (const node of search.nodes) {
       if (!node?.closedAt) continue;
@@ -1325,7 +1326,7 @@ export async function fetchAggregatedHistoryGraphQL(
 ): Promise<AggregatedHistoryBundle> {
   const token = getStoredToken();
   if (!token) {
-    throw new GitHubApiError('GraphQL requiere un GitHub Token.', 401, 'unknown');
+    throw new GitHubApiError(tr('GraphQL requiere un GitHub Token.'), 401, 'unknown');
   }
 
   const fullName = `${owner}/${repo}`;
@@ -1369,7 +1370,7 @@ export async function fetchAggregatedHistoryGraphQL(
 
     if (!response.ok) {
       throw new GitHubApiError(
-        `Error en GitHub GraphQL (HTTP ${response.status}).`,
+        tr('Error en GitHub GraphQL (HTTP {0}).', response.status),
         response.status,
         response.status === 403 || response.status === 429 ? 'rate_limit' : 'unknown'
       );
@@ -1382,7 +1383,7 @@ export async function fetchAggregatedHistoryGraphQL(
 
     if (payload.errors?.length && !payload.data) {
       throw new GitHubApiError(
-        payload.errors[0]?.message ?? 'Error en consulta GraphQL.',
+        payload.errors[0]?.message ?? tr('Error en consulta GraphQL.'),
         422,
         'unknown'
       );
@@ -1516,7 +1517,7 @@ export function computeBusFactorFromGraphQLCommits(
   const counts = new Map<string, { login: string; commits: number; avatarUrl?: string }>();
   for (const node of nodes) {
     const login =
-      node?.author?.user?.login || node?.author?.name || 'desconocido';
+      node?.author?.user?.login || node?.author?.name || tr('desconocido');
     const key = login.toLowerCase();
     const prev = counts.get(key);
     counts.set(key, {
@@ -1609,7 +1610,7 @@ export async function analyzeRepositoriesBatchGraphQL(
 ): Promise<RepoAnalysis[]> {
   const token = getStoredToken();
   if (!token) {
-    throw new GitHubApiError('GraphQL en lote requiere un GitHub Token.', 401, 'unknown');
+    throw new GitHubApiError(tr('GraphQL en lote requiere un GitHub Token.'), 401, 'unknown');
   }
 
   const { forceRefresh = false, signal, onRepoComplete } = options;
@@ -1722,7 +1723,7 @@ export async function analyzeRepositoriesBatchGraphQL(
     } catch (err) {
       if ((err as Error)?.name === 'AbortError') throw err;
       throw new GitHubApiError(
-        'No se pudo conectar con GitHub GraphQL.',
+        tr('No se pudo conectar con GitHub GraphQL.'),
         0,
         'network'
       );
@@ -1730,7 +1731,7 @@ export async function analyzeRepositoriesBatchGraphQL(
 
     if (!response.ok) {
       throw new GitHubApiError(
-        `Error de GitHub GraphQL (HTTP ${response.status}).`,
+        tr('Error de GitHub GraphQL (HTTP {0}).', response.status),
         response.status,
         response.status === 403 || response.status === 429 ? 'rate_limit' : 'unknown'
       );
@@ -1743,7 +1744,7 @@ export async function analyzeRepositoriesBatchGraphQL(
 
     if (!payload.data && payload.errors?.length) {
       throw new GitHubApiError(
-        payload.errors[0]?.message ?? 'Error en consulta GraphQL en lote.',
+        payload.errors[0]?.message ?? tr('Error en consulta GraphQL en lote.'),
         422,
         'unknown'
       );
@@ -1757,7 +1758,7 @@ export async function analyzeRepositoriesBatchGraphQL(
     for (const err of payload.errors ?? []) {
       const rootAlias = typeof err.path?.[0] === 'string' ? err.path[0] : null;
       if (rootAlias && !errorByAlias.has(rootAlias)) {
-        errorByAlias.set(rootAlias, err.message ?? 'Error en consulta GraphQL.');
+        errorByAlias.set(rootAlias, err.message ?? tr('Error en consulta GraphQL.'));
       }
     }
 
@@ -1776,7 +1777,7 @@ export async function analyzeRepositoriesBatchGraphQL(
           metadata: null,
           metrics: null,
           health: null,
-          error: errorByAlias.get(`r${idx}`) ?? 'Repositorio no encontrado o sin permisos de lectura.',
+          error: errorByAlias.get(`r${idx}`) ?? tr('Repositorio no encontrado o sin permisos de lectura.'),
           errorType: 'not_found',
         };
         results.push(errAnalysis);
@@ -1840,7 +1841,7 @@ export async function analyzeRepositoriesBatchGraphQL(
             error:
               err instanceof Error
                 ? err.message
-                : 'No se pudieron obtener las métricas del repositorio renombrado.',
+                : tr('No se pudieron obtener las métricas del repositorio renombrado.'),
             errorType: err instanceof GitHubApiError ? err.type : 'unknown',
           };
           results.push(errAnalysis);
@@ -1857,7 +1858,7 @@ export async function analyzeRepositoriesBatchGraphQL(
           metadata: null,
           metrics: null,
           health: null,
-          error: `Error al consultar métricas en GraphQL: ${searchErr}`,
+          error: tr('Error al consultar métricas en GraphQL: {0}', searchErr),
           errorType: 'unknown',
         };
         results.push(errAnalysis);
@@ -1967,7 +1968,7 @@ export async function fetchPortfolioAttentionTimelineGraphQL(
 ): Promise<PortfolioAttentionTimeline> {
   const token = getStoredToken();
   if (!token) {
-    throw new GitHubApiError('El flujo temporal multi-repo requiere un GitHub Token.', 401, 'unknown');
+    throw new GitHubApiError(tr('El flujo temporal multi-repo requiere un GitHub Token.'), 401, 'unknown');
   }
 
   const targetRepos = repos.slice(0, 6);
@@ -1985,7 +1986,7 @@ export async function fetchPortfolioAttentionTimelineGraphQL(
 
   const weekWindows: Array<{ startMs: number; endMs: number; label: string; fullRange: string }> = [];
   const fmtDay = (ms: number) =>
-    new Date(ms).toLocaleDateString('es-ES', { day: '2-digit', month: 'short' });
+    new Date(ms).toLocaleDateString(locale, { day: '2-digit', month: 'short' });
 
   for (let w = weeks - 1; w >= 0; w -= 1) {
     const endMs = now - w * WEEK_MS;
@@ -1994,7 +1995,7 @@ export async function fetchPortfolioAttentionTimelineGraphQL(
     weekWindows.push({
       startMs,
       endMs,
-      label: w === 0 ? 'Esta sem.' : fmtDay(endMs),
+      label: w === 0 ? tr('Esta sem.') : fmtDay(endMs),
       fullRange: `${fmtDay(startMs)} – ${fmtDay(endMs)}`,
     });
   }
@@ -2031,7 +2032,7 @@ export async function fetchPortfolioAttentionTimelineGraphQL(
 
     if (!response.ok) {
       throw new GitHubApiError(
-        `Error en GitHub GraphQL (HTTP ${response.status}).`,
+        tr('Error en GitHub GraphQL (HTTP {0}).', response.status),
         response.status,
         response.status === 403 || response.status === 429 ? 'rate_limit' : 'unknown'
       );
@@ -2044,7 +2045,7 @@ export async function fetchPortfolioAttentionTimelineGraphQL(
 
     if (payload.errors?.length) {
       throw new GitHubApiError(
-        payload.errors[0]?.message ?? 'Error consultando flujo multi-repo en GraphQL.',
+        payload.errors[0]?.message ?? tr('Error consultando flujo multi-repo en GraphQL.'),
         422,
         'unknown'
       );
@@ -2088,6 +2089,8 @@ export async function fetchPortfolioAttentionTimelineGraphQL(
         totalClosed > 0 ? Math.round((c / totalClosed) * 1000) / 10 : 0;
     });
     return {
+      startMs: win.startMs,
+      endMs: win.endMs,
       label: win.label,
       fullRange: win.fullRange,
       totalClosed,
@@ -2119,7 +2122,7 @@ export async function fetchPortfolioMotionGraphQL(
 ): Promise<PortfolioMotionBundle> {
   const token = getStoredToken();
   if (!token) {
-    throw new GitHubApiError('La animación histórica multi-repo requiere un GitHub Token.', 401, 'unknown');
+    throw new GitHubApiError(tr('La animación histórica multi-repo requiere un GitHub Token.'), 401, 'unknown');
   }
 
   const valid = entries
@@ -2266,7 +2269,7 @@ export async function fetchPortfolioMotionGraphQL(
 
         if (!response.ok) {
           throw new GitHubApiError(
-            `Error en GitHub GraphQL (HTTP ${response.status}).`,
+            tr('Error en GitHub GraphQL (HTTP {0}).', response.status),
             response.status,
             response.status === 403 || response.status === 429 ? 'rate_limit' : 'unknown'
           );
@@ -2278,7 +2281,7 @@ export async function fetchPortfolioMotionGraphQL(
         };
         if (payload.errors?.length) {
           throw new GitHubApiError(
-            payload.errors[0]?.message ?? 'Error al cargar trayectorias GraphQL.',
+            payload.errors[0]?.message ?? tr('Error al cargar trayectorias GraphQL.'),
             422,
             'unknown'
           );
@@ -2489,7 +2492,7 @@ export async function fetchPortfolioDevelopersByRange(
             if (rem === '0' || response.status === 429) {
               const resetRaw = response.headers.get('x-ratelimit-reset');
               throw new GitHubApiError(
-                'Has agotado la cuota Core de GitHub al consultar los contribuidores históricos.',
+                tr('Has agotado la cuota Core de GitHub al consultar los contribuidores históricos.'),
                 response.status,
                 'rate_limit',
                 resetRaw ? Number(resetRaw) * 1000 : null,
@@ -2510,7 +2513,7 @@ export async function fetchPortfolioDevelopersByRange(
 
             const map = new Map<string, RawCommitAuthorAcc>();
             for (const c of fallbackItems) {
-              const login = c.author?.login || c.commit?.author?.name || 'Desconocido';
+              const login = c.author?.login || c.commit?.author?.name || tr('Desconocido');
               const key = login.toLowerCase();
               const prev = map.get(key);
               if (prev) {
@@ -2556,7 +2559,7 @@ export async function fetchPortfolioDevelopersByRange(
           for (const item of items) {
             const count = Number(item.contributions ?? 0);
             if (count <= 0) continue;
-            const login = item.login || 'Desconocido';
+            const login = item.login || tr('Desconocido');
             const key = login.toLowerCase();
             totalContribs += count;
             const prev = map.get(key);
@@ -2700,7 +2703,7 @@ export async function fetchPortfolioDevelopersByRange(
 
       if (!response.ok) {
         throw new GitHubApiError(
-          `Error consultando commits por rango en GitHub GraphQL (HTTP ${response.status}).`,
+          tr('Error consultando commits por rango en GitHub GraphQL (HTTP {0}).', response.status),
           response.status,
           response.status === 403 || response.status === 429 ? 'rate_limit' : 'unknown'
         );
@@ -2712,7 +2715,7 @@ export async function fetchPortfolioDevelopersByRange(
       };
       if (!payload.data && payload.errors?.length) {
         throw new GitHubApiError(
-          payload.errors[0]?.message ?? 'Error al cargar desarrolladores vía GraphQL.',
+          payload.errors[0]?.message ?? tr('Error al cargar desarrolladores vía GraphQL.'),
           422,
           'unknown'
         );
@@ -2737,7 +2740,7 @@ export async function fetchPortfolioDevelopersByRange(
             node?.author?.user?.login ||
             node?.author?.name ||
             node?.author?.email ||
-            'Desconocido';
+            tr('Desconocido');
           const avatarUrl = node?.author?.user?.avatarUrl ?? undefined;
           const key = login.toLowerCase();
           st.sampled += 1;
@@ -2827,7 +2830,7 @@ export async function fetchPortfolioDevelopersByRange(
         if (response.status === 403 || response.status === 429) {
           const resetRaw = response.headers.get('x-ratelimit-reset');
           throw new GitHubApiError(
-            'Has alcanzado el límite de peticiones sin token de GitHub. Añade un GitHub Token para consultar commits por rango en GraphQL.',
+            tr('Has alcanzado el límite de peticiones sin token de GitHub. Añade un GitHub Token para consultar commits por rango en GraphQL.'),
             response.status,
             'rate_limit',
             resetRaw ? Number(resetRaw) * 1000 : null,
@@ -2860,7 +2863,7 @@ export async function fetchPortfolioDevelopersByRange(
             item.author?.login ||
             item.commit?.author?.name ||
             item.commit?.author?.email ||
-            'Desconocido';
+            tr('Desconocido');
           const key = login.toLowerCase();
           const prev = map.get(key);
           if (prev) {
@@ -2965,7 +2968,7 @@ async function runGraphQLSearchCounts(
         if (resp.status === 403 || resp.status === 429) {
           const resetRaw = resp.headers.get('x-ratelimit-reset');
           throw new GitHubApiError(
-            'Se alcanzó el límite de peticiones de GitHub GraphQL al calcular conteos exactos por tramo.',
+            tr('Se alcanzó el límite de peticiones de GitHub GraphQL al calcular conteos exactos por tramo.'),
             resp.status,
             'rate_limit',
             resetRaw ? Number(resetRaw) * 1000 : null,
@@ -2974,13 +2977,13 @@ async function runGraphQLSearchCounts(
         }
         if (resp.status === 401) {
           throw new GitHubApiError(
-            'Tu GitHub Token no es válido o ha caducado (HTTP 401).',
+            tr('Tu GitHub Token no es válido o ha caducado (HTTP 401).'),
             401,
             'unknown'
           );
         }
         throw new GitHubApiError(
-          `Error en GitHub GraphQL al calcular conteos exactos (HTTP ${resp.status}).`,
+          tr('Error en GitHub GraphQL al calcular conteos exactos (HTTP {0}).', resp.status),
           resp.status,
           'network'
         );
@@ -2999,7 +3002,7 @@ async function runGraphQLSearchCounts(
           throw new GitHubApiError(
             aliasErr?.message ??
               json.errors[0]?.message ??
-              'GitHub GraphQL devolvió errores al calcular los conteos.',
+              tr('GitHub GraphQL devolvió errores al calcular los conteos.'),
             422,
             'unknown'
           );
@@ -3009,7 +3012,7 @@ async function runGraphQLSearchCounts(
       totalCost += Number(d.rateLimit?.cost ?? 1);
       for (const [alias] of chunk) {
         if (requireComplete && !Number.isInteger(d[alias]?.issueCount)) {
-          throw new GitHubApiError('GitHub devolvió conteos incompletos. Vuelve a intentarlo.', 422, 'unknown');
+          throw new GitHubApiError(tr('GitHub devolvió conteos incompletos. Vuelve a intentarlo.'), 422, 'unknown');
         }
         counts[alias] = Number(d[alias]?.issueCount ?? 0);
       }
@@ -3276,7 +3279,7 @@ export async function fetchBotActivityReport(options: {
   const parsedBot = parseBotHandle(options.botHandle);
   if (!parsedBot) {
     throw new GitHubApiError(
-      'Introduce un bot o usuario de GitHub válido (ej. autocraft-bot[bot]).',
+      tr('Introduce un bot o usuario de GitHub válido (ej. autocraft-bot[bot]).'),
       400,
       'unknown'
     );
@@ -3450,7 +3453,7 @@ export async function fetchBotActivityReport(options: {
 
       if (response.status === 401) {
         throw new GitHubApiError(
-          'Tu GitHub Token no es válido o ha caducado (HTTP 401).',
+          tr('Tu GitHub Token no es válido o ha caducado (HTTP 401).'),
           401,
           'unknown'
         );
@@ -3458,7 +3461,7 @@ export async function fetchBotActivityReport(options: {
       if (response.status === 403 || response.status === 429) {
         const resetRaw = response.headers.get('x-ratelimit-reset');
         throw new GitHubApiError(
-          'Se alcanzó el límite de peticiones de GitHub GraphQL.',
+          tr('Se alcanzó el límite de peticiones de GitHub GraphQL.'),
           response.status,
           'rate_limit',
           resetRaw ? Number(resetRaw) * 1000 : null,
@@ -3467,7 +3470,7 @@ export async function fetchBotActivityReport(options: {
       }
       if (!response.ok) {
         throw new GitHubApiError(
-          `Error consultando el monitor de bot en GitHub GraphQL (HTTP ${response.status}).`,
+          tr('Error consultando el monitor de bot en GitHub GraphQL (HTTP {0}).', response.status),
           response.status,
           'unknown'
         );
@@ -3497,7 +3500,7 @@ export async function fetchBotActivityReport(options: {
 
       if (!payload.data && payload.errors?.length) {
         throw new GitHubApiError(
-          payload.errors[0]?.message ?? 'Error al consultar el bot en GitHub GraphQL.',
+          payload.errors[0]?.message ?? tr('Error al consultar el bot en GitHub GraphQL.'),
           422,
           'unknown'
         );
@@ -4047,7 +4050,7 @@ export async function fetchBotActivityReport(options: {
           linkedIssues: linkedIssues.length > 0 ? linkedIssues : undefined,
           detail:
             linkedIssues.length > 0
-              ? `Solucionó ${linkedIssues.map((i) => `#${i.number}`).join(', ')}`
+              ? tr('Solucionó {0}', linkedIssues.map((i) => `#${i.number}`).join(', '))
               : undefined,
         });
 
@@ -4075,7 +4078,7 @@ export async function fetchBotActivityReport(options: {
             url: issue.url,
             state: 'CLOSED',
             labels: [],
-            detail: `Solucionado al mergear PR #${pr.number}`,
+            detail: tr('Solucionado al mergear PR #{0}', pr.number),
           });
         }
       }
@@ -4126,8 +4129,8 @@ export async function fetchBotActivityReport(options: {
         solvedIssueKeys.add(issueKey);
         const reasonDetail =
           issue.stateReason === 'NOT_PLANNED'
-            ? 'Cerrado directamente por el bot (duplicado / descartado)'
-            : 'Cerrado directamente por el bot como completado';
+            ? tr('Cerrado directamente por el bot (duplicado / descartado)')
+            : tr('Cerrado directamente por el bot como completado');
 
         pushUniqueEvent({
           id: `issue_solved:${issueKey}`,
@@ -4183,10 +4186,10 @@ export async function fetchBotActivityReport(options: {
           labels: normalizeGqlLabels(item.labels?.nodes),
           detail:
             matchingComments.length > 1
-              ? `${matchingComments.length} comentarios / acciones de triage en el rango`
+              ? tr('{0} comentarios / acciones de triage en el rango', matchingComments.length)
               : item.__typename === 'PullRequest'
-                ? 'Comentario / revisión automática en PR'
-                : 'Triage / comentario automático en issue',
+                ? tr('Comentario / revisión automática en PR')
+                : tr('Triage / comentario automático en issue'),
         });
       }
 
@@ -4485,11 +4488,11 @@ export async function fetchBotActivityReport(options: {
           repoShortName: repoShortFromFullName(issueRef.repoFullName),
           repoUrl: `https://github.com/${issueRef.repoFullName}`,
           number: issueRef.number,
-          title: `Issue #${issueRef.number} (enlazado en PR #${item.number})`,
+          title: tr('Issue #{0} (enlazado en PR #{1})', issueRef.number, item.number),
           url: issueRef.url,
           state: 'CLOSED',
           labels: [],
-          detail: `Referenciado con Fixes/Closes en PR #${item.number}`,
+          detail: tr('Referenciado con Fixes/Closes en PR #{0}', item.number),
         });
       }
     }
@@ -4535,7 +4538,7 @@ export async function fetchBotActivityReport(options: {
         state: 'CLOSED',
         stateReason: item.state_reason ?? null,
         labels: parseLabels(item.labels),
-        detail: 'Issue cerrado con participación directa del bot',
+        detail: tr('Issue cerrado con participación directa del bot'),
       });
     }
 
@@ -4646,7 +4649,7 @@ export async function fetchBotBacklogSanitation(options: {
   const token = getStoredToken();
   if (!token) {
     throw new GitHubApiError(
-      '«Saneamiento del Backlog» requiere un GitHub Token para ejecutar consultas exactas por tramos en GraphQL sin saturar el límite REST (10 req/min).',
+      tr('«Saneamiento del Backlog» requiere un GitHub Token para ejecutar consultas exactas por tramos en GraphQL sin saturar el límite REST (10 req/min).'),
       401,
       'unknown'
     );
@@ -4655,7 +4658,7 @@ export async function fetchBotBacklogSanitation(options: {
   const parsedBot = parseBotHandle(options.botHandle);
   if (!parsedBot) {
     throw new GitHubApiError(
-      'Introduce un bot o usuario de GitHub válido (ej. autocraft-bot[bot]).',
+      tr('Introduce un bot o usuario de GitHub válido (ej. autocraft-bot[bot]).'),
       400,
       'unknown'
     );
@@ -4808,7 +4811,7 @@ export async function fetchBotBacklogSanitation(options: {
 
   if (step1Resp.status === 401) {
     throw new GitHubApiError(
-      'Tu GitHub Token no es válido o ha caducado (HTTP 401).',
+      tr('Tu GitHub Token no es válido o ha caducado (HTTP 401).'),
       401,
       'unknown'
     );
@@ -4816,7 +4819,7 @@ export async function fetchBotBacklogSanitation(options: {
   if (step1Resp.status === 403 || step1Resp.status === 429) {
     const resetRaw = step1Resp.headers.get('x-ratelimit-reset');
     throw new GitHubApiError(
-      'Se alcanzó el límite de peticiones de GitHub GraphQL.',
+      tr('Se alcanzó el límite de peticiones de GitHub GraphQL.'),
       step1Resp.status,
       'rate_limit',
       resetRaw ? Number(resetRaw) * 1000 : null,
@@ -4825,7 +4828,7 @@ export async function fetchBotBacklogSanitation(options: {
   }
   if (!step1Resp.ok) {
     throw new GitHubApiError(
-      `Error consultando Saneamiento del Backlog en GitHub GraphQL (HTTP ${step1Resp.status}).`,
+      tr('Error consultando Saneamiento del Backlog en GitHub GraphQL (HTTP {0}).', step1Resp.status),
       step1Resp.status,
       'unknown'
     );
@@ -4861,7 +4864,7 @@ export async function fetchBotBacklogSanitation(options: {
 
   if (!step1Json.data && step1Json.errors?.length) {
     throw new GitHubApiError(
-      step1Json.errors[0]?.message ?? 'Error al consultar Saneamiento del Backlog en GraphQL.',
+      step1Json.errors[0]?.message ?? tr('Error al consultar Saneamiento del Backlog en GraphQL.'),
       422,
       'unknown'
     );
@@ -5260,7 +5263,7 @@ export async function fetchSanitationSubsetBuckets(options: {
 }): Promise<SanitationSubsetBuckets> {
   const token = getStoredToken();
   if (!token) {
-    throw new GitHubApiError('Requiere GitHub Token para recalcular subconjuntos en GraphQL.', 401, 'unknown');
+    throw new GitHubApiError(tr('Requiere GitHub Token para recalcular subconjuntos en GraphQL.'), 401, 'unknown');
   }
 
   const parsedScope = parseScopeInput(options.scope);
@@ -5764,7 +5767,7 @@ export async function fetchRepoSubtree(
       signal
     );
 
-  onProgress?.(`Cargando carpeta ${dirPath || `${owner}/${repo}`}…`);
+  onProgress?.(tr('Cargando carpeta {0}…', dirPath || `${owner}/${repo}`));
   const initialRes = await fetchTree(treeSha, true);
   const initialEntries = parseGitTreeEntries(initialRes.tree, dirPath);
 
@@ -5797,7 +5800,7 @@ export async function fetchRepoSubtree(
     signal,
     onProgress: ({ callsUsed, maxCalls: cap, currentDir }) => {
       onProgress?.(
-        `Completando ${dirPath || `${owner}/${repo}`} (${callsUsed}/${cap}): ${currentDir}…`
+        tr('Completando {0} ({1}/{2}): {3}…', dirPath || `${owner}/${repo}`, callsUsed, cap, currentDir)
       );
     },
     fetchTree,
@@ -5969,8 +5972,8 @@ export async function fetchRepoGitTree(
 
     onProgress?.(
       cleanExcluded.length > 0
-        ? `Árbol truncado en ${canonicalFullName}: completando carpetas (omitiendo ${cleanExcluded.join(', ')})…`
-        : `Árbol truncado por GitHub en ${canonicalFullName}: completando carpetas raíz y subárboles…`
+        ? tr('Árbol truncado en {0}: completando carpetas (omitiendo {1})…', canonicalFullName, cleanExcluded.join(', '))
+        : tr('Árbol truncado por GitHub en {0}: completando carpetas raíz y subárboles…', canonicalFullName)
     );
 
     const hydrated = await hydrateTruncatedGitTree({
@@ -5983,7 +5986,7 @@ export async function fetchRepoGitTree(
       signal,
       onProgress: ({ callsUsed, maxCalls: cap, currentDir }) => {
         onProgress?.(
-          `Completando árbol de ${canonicalFullName} (${callsUsed}/${cap}): ${currentDir}…`
+          tr('Completando árbol de {0} ({1}/{2}): {3}…', canonicalFullName, callsUsed, cap, currentDir)
         );
       },
       fetchTree,
@@ -6061,7 +6064,7 @@ export async function fetchBlobRawCDN(
     response = await fetch(url, { signal });
   } catch (err) {
     if ((err as Error)?.name === 'AbortError') throw err;
-    throw new GitHubApiError('Error de red al descargar archivo desde raw.githubusercontent.com.', 0, 'network');
+    throw new GitHubApiError(tr('Error de red al descargar archivo desde raw.githubusercontent.com.'), 0, 'network');
   }
 
   if (response.status === 429) {
@@ -6070,7 +6073,7 @@ export async function fetchBlobRawCDN(
       ? Date.now() + Number(retryAfter) * 1000
       : Date.now() + 60_000;
     throw new GitHubApiError(
-      'GitHub CDN aplicó una pausa temporal (HTTP 429).',
+      tr('GitHub CDN aplicó una pausa temporal (HTTP 429).'),
       429,
       'rate_limit',
       resetAt
@@ -6079,7 +6082,7 @@ export async function fetchBlobRawCDN(
 
   if (response.status === 404 || response.status === 403) {
     throw new GitHubApiError(
-      `Archivo no accesible vía raw CDN (HTTP ${response.status}).`,
+      tr('Archivo no accesible vía raw CDN (HTTP {0}).', response.status),
       response.status,
       'not_found'
     );
@@ -6087,7 +6090,7 @@ export async function fetchBlobRawCDN(
 
   if (!response.ok) {
     throw new GitHubApiError(
-      `No se pudo descargar ${path} (HTTP ${response.status}).`,
+      tr('No se pudo descargar {0} (HTTP {1}).', path, response.status),
       response.status,
       'unknown'
     );
@@ -6123,7 +6126,7 @@ export async function fetchBlobRawREST(
     );
   } catch (err) {
     if ((err as Error)?.name === 'AbortError') throw err;
-    throw new GitHubApiError('Error de red al descargar contenido de archivo.', 0, 'network');
+    throw new GitHubApiError(tr('Error de red al descargar contenido de archivo.'), 0, 'network');
   }
 
   updateBucketFromHeaders('core', response.headers);
@@ -6132,7 +6135,7 @@ export async function fetchBlobRawREST(
     const resetHeader = response.headers.get('x-ratelimit-reset');
     const resetAt = resetHeader ? Number(resetHeader) * 1000 : null;
     throw new GitHubApiError(
-      'Límite de peticiones de GitHub API alcanzado al contar líneas de código.',
+      tr('Límite de peticiones de GitHub API alcanzado al contar líneas de código.'),
       response.status,
       'rate_limit',
       resetAt,
@@ -6142,7 +6145,7 @@ export async function fetchBlobRawREST(
 
   if (!response.ok) {
     throw new GitHubApiError(
-      `No se pudo leer el blob ${sha.slice(0, 7)} (HTTP ${response.status}).`,
+      tr('No se pudo leer el blob {0} (HTTP {1}).', sha.slice(0, 7), response.status),
       response.status,
       response.status === 404 ? 'not_found' : 'unknown'
     );
@@ -6179,7 +6182,7 @@ export async function fetchBlobBinaryREST(
     );
   } catch (err) {
     if ((err as Error)?.name === 'AbortError') throw err;
-    throw new GitHubApiError('Error de red al descargar la imagen desde GitHub.', 0, 'network');
+    throw new GitHubApiError(tr('Error de red al descargar la imagen desde GitHub.'), 0, 'network');
   }
 
   updateBucketFromHeaders('core', response.headers);
@@ -6188,7 +6191,7 @@ export async function fetchBlobBinaryREST(
     const resetHeader = response.headers.get('x-ratelimit-reset');
     const resetAt = resetHeader ? Number(resetHeader) * 1000 : null;
     throw new GitHubApiError(
-      'Límite de peticiones de GitHub API alcanzado al cargar la imagen.',
+      tr('Límite de peticiones de GitHub API alcanzado al cargar la imagen.'),
       response.status,
       'rate_limit',
       resetAt,
@@ -6198,7 +6201,7 @@ export async function fetchBlobBinaryREST(
 
   if (!response.ok) {
     throw new GitHubApiError(
-      `No se pudo cargar el archivo binario ${sha.slice(0, 7)} (HTTP ${response.status}).`,
+      tr('No se pudo cargar el archivo binario {0} (HTTP {1}).', sha.slice(0, 7), response.status),
       response.status,
       response.status === 404 ? 'not_found' : 'unknown'
     );
@@ -6226,7 +6229,7 @@ export async function fetchBlobsBatchGraphQL(
 ): Promise<Map<string, GraphQLBlobFetchItem>> {
   const token = getStoredToken();
   if (!token) {
-    throw new GitHubApiError('GraphQL requiere un GitHub Token.', 401, 'unknown');
+    throw new GitHubApiError(tr('GraphQL requiere un GitHub Token.'), 401, 'unknown');
   }
 
   const cleanOwner = owner.replace(/"/g, '');
@@ -6255,7 +6258,7 @@ export async function fetchBlobsBatchGraphQL(
     });
   } catch (err) {
     if ((err as Error)?.name === 'AbortError') throw err;
-    throw new GitHubApiError('Error de red al consultar blobs vía GraphQL.', 0, 'network');
+    throw new GitHubApiError(tr('Error de red al consultar blobs vía GraphQL.'), 0, 'network');
   }
 
   updateBucketFromHeaders('core', response.headers);
@@ -6270,7 +6273,7 @@ export async function fetchBlobsBatchGraphQL(
           ? Number(resetHeader) * 1000
           : Date.now() + 60_000;
     throw new GitHubApiError(
-      'Límite de cuota (o pausa temporal anti-ráfaga) de GitHub GraphQL alcanzado al contar líneas.',
+      tr('Límite de cuota (o pausa temporal anti-ráfaga) de GitHub GraphQL alcanzado al contar líneas.'),
       response.status,
       'rate_limit',
       resetAt,
@@ -6280,7 +6283,7 @@ export async function fetchBlobsBatchGraphQL(
 
   if (!response.ok) {
     throw new GitHubApiError(
-      `Error al obtener blobs vía GraphQL (HTTP ${response.status}).`,
+      tr('Error al obtener blobs vía GraphQL (HTTP {0}).', response.status),
       response.status,
       'unknown'
     );
@@ -6306,7 +6309,7 @@ export async function fetchBlobsBatchGraphQL(
         ? Date.now() + Number(retryAfter) * 1000
         : Date.now() + 60_000;
     throw new GitHubApiError(
-      'Límite de cuota (o pausa temporal anti-ráfaga) de GitHub GraphQL alcanzado al contar líneas.',
+      tr('Límite de cuota (o pausa temporal anti-ráfaga) de GitHub GraphQL alcanzado al contar líneas.'),
       403,
       'rate_limit',
       resetAt,
@@ -6317,7 +6320,7 @@ export async function fetchBlobsBatchGraphQL(
   const repoObj = payload.data?.repository;
   if (!repoObj) {
     throw new GitHubApiError(
-      payload.errors?.[0]?.message ?? 'No se pudieron leer blobs vía GraphQL.',
+      payload.errors?.[0]?.message ?? tr('No se pudieron leer blobs vía GraphQL.'),
       422,
       'unknown'
     );

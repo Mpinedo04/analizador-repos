@@ -1,3 +1,4 @@
+import { tr } from '../i18n';
 import { useEffect, useRef, useState } from 'react';
 import { getScoreTone } from '../utils/healthScore';
 
@@ -61,7 +62,7 @@ export function ScoreDial({ score, loading = false }: { score: number; loading?:
       className="rp-dial"
       style={{ color, transition: 'color 300ms ease' }}
       role="img"
-      aria-label={loading ? 'Calculando salud' : `Índice de salud de ${clamped} sobre 100`}
+      aria-label={loading ? tr('Calculando salud') : tr('Índice de salud de {0} sobre 100', clamped)}
     >
       <svg viewBox="0 0 124 124" fill="none" aria-hidden="true">
         <circle

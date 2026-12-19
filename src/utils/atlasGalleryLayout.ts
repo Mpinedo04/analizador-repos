@@ -1,3 +1,4 @@
+import { tr, translateLabel } from '../i18n';
 import type {
   AtlasDirAgg,
   AtlasFileEntry,
@@ -180,15 +181,15 @@ export function buildDoorPreviewSummary(dir: AtlasDirAgg): string {
     else code += acc.files;
   }
   const parts: string[] = [];
-  if (code > 0) parts.push(`${formatExactInt(code)} cód`);
+  if (code > 0) parts.push(tr('{0} cód', formatExactInt(code)));
   if (images > 0) parts.push(`${formatExactInt(images)} img`);
   if (assets3d > 0) parts.push(`${formatExactInt(assets3d)} 3D`);
   if (media > 0) parts.push(`${formatExactInt(media)} med`);
   if (parts.length === 0 && dir.files > 0) {
-    parts.push(`${formatExactInt(dir.files)} arch`);
+    parts.push(tr('{0} arch', formatExactInt(dir.files)));
   }
   if (dir.childDirs.length > 0 && parts.length < 3) {
-    parts.push(`${dir.childDirs.length} ${dir.childDirs.length === 1 ? 'sala' : 'salas'}`);
+    parts.push(`${dir.childDirs.length} ${dir.childDirs.length === 1 ? tr('sala') : tr('salas')}`);
   }
   return parts.slice(0, 3).join(' · ');
 }
@@ -357,7 +358,7 @@ export function buildGalleryRoomPlan(params: {
         height: 3.35,
         label: repo.name,
         subtitle: root
-          ? `${formatDirLinesLabel(root, metric)} · ${formatExactInt(root.files)} arch.`
+          ? tr('{0} · {1} arch.', formatDirLinesLabel(root, metric), formatExactInt(root.files))
           : repo.fullName,
         previewSummary: root ? buildDoorPreviewSummary(root) : '',
         accentColor: h.color ?? getDepthPalette(0).color,
@@ -371,8 +372,8 @@ export function buildGalleryRoomPlan(params: {
 
     return {
       location: { kind: 'lobby' },
-      title: 'Vestíbulo de Repositorios',
-      subtitle: `${sortedRepos.length} ${sortedRepos.length === 1 ? 'repositorio' : 'repositorios'} listos para recorrer`,
+      title: tr('Vestíbulo de Repositorios'),
+      subtitle: tr('{0} {1} listos para recorrer', sortedRepos.length, sortedRepos.length === 1 ? tr('repositorio') : tr('repositorios')),
       depth: 0,
       accentColor: getDepthPalette(0).color,
       roomWidth,
@@ -385,7 +386,7 @@ export function buildGalleryRoomPlan(params: {
       frames: [],
       exhibits: [],
       colliders: [],
-      breadcrumbs: [{ label: 'Vestíbulo', location: { kind: 'lobby' } }],
+      breadcrumbs: [{ label: tr('Vestíbulo'), location: { kind: 'lobby' } }],
       languageSummary: [],
       totalFilesInDir: sortedRepos.reduce((sum, r) => sum + (r.dirs.get('')?.files ?? 0), 0),
       totalDirsInDir: sortedRepos.length,
@@ -485,7 +486,7 @@ export function buildGalleryRoomPlan(params: {
       width: 2.15,
       height: 3.25,
       label: child.name,
-      subtitle: `${formatDirLinesLabel(child, metric)} · ${formatExactInt(child.files)} arch.`,
+      subtitle: tr('{0} · {1} arch.', formatDirLinesLabel(child, metric), formatExactInt(child.files)),
       previewSummary: buildDoorPreviewSummary(child),
       accentColor: h.color ?? childPalette.color,
       languageStrip: strip,
@@ -525,7 +526,7 @@ export function buildGalleryRoomPlan(params: {
       width: 2.2,
       height: 3.15,
       label: `← ${parentLabel}`,
-      subtitle: 'Volver a la carpeta superior',
+      subtitle: tr('Volver a la carpeta superior'),
       previewSummary: parentAgg ? buildDoorPreviewSummary(parentAgg) : '',
       accentColor: getDepthPalette(Math.max(0, agg.depth - 1)).color,
       languageStrip: [],
@@ -544,9 +545,9 @@ export function buildGalleryRoomPlan(params: {
       yaw: Math.PI,
       width: 2.3,
       height: 3.15,
-      label: '← Vestíbulo',
-      subtitle: `Cambiar de repositorio (${visibleRepos.length})`,
-      previewSummary: `${visibleRepos.length} repositorios cargados`,
+      label: tr('← Vestíbulo'),
+      subtitle: tr('Cambiar de repositorio ({0})', visibleRepos.length),
+      previewSummary: tr('{0} repositorios cargados', visibleRepos.length),
       accentColor: getDepthPalette(0).color,
       languageStrip: [],
       destination: { kind: 'lobby' },
@@ -566,8 +567,8 @@ export function buildGalleryRoomPlan(params: {
       yaw: Math.PI,
       width: 2.0,
       height: 3.05,
-      label: `← Ala ${wing}/${totalWings}`,
-      subtitle: 'Galería anterior de esta carpeta',
+      label: tr('← Ala {0}/{1}', wing, totalWings),
+      subtitle: tr('Galería anterior de esta carpeta'),
       previewSummary: '',
       accentColor: depthInfo.color,
       languageStrip: [],
@@ -588,8 +589,8 @@ export function buildGalleryRoomPlan(params: {
       yaw: Math.PI,
       width: 2.0,
       height: 3.05,
-      label: `Ala ${wing + 2}/${totalWings} →`,
-      subtitle: 'Más archivos de esta carpeta',
+      label: tr('Ala {0}/{1} →', wing + 2, totalWings),
+      subtitle: tr('Más archivos de esta carpeta'),
       previewSummary: '',
       accentColor: depthInfo.color,
       languageStrip: [],
@@ -712,7 +713,7 @@ export function buildGalleryRoomPlan(params: {
   // 5. Clickable Breadcrumb Trail (Lobby -> Repo -> ... -> Current Dir)
   const breadcrumbs: GalleryBreadcrumb[] = [];
   if (visibleRepos.length > 1) {
-    breadcrumbs.push({ label: 'Vestíbulo', location: { kind: 'lobby' } });
+    breadcrumbs.push({ label: tr('Vestíbulo'), location: { kind: 'lobby' } });
   }
   breadcrumbs.push({
     label: repo.name,
@@ -734,7 +735,7 @@ export function buildGalleryRoomPlan(params: {
   return {
     location: { kind: 'dir', repoFullName: repo.fullName, dirPath, wing },
     title: dirPath ? agg.name : repo.fullName,
-    subtitle: `${formatDirLinesLabel(agg, metric)} · ${formatExactInt(agg.files)} arch. · ${formatBytes(agg.size)}`,
+    subtitle: tr('{0} · {1} arch. · {2}', formatDirLinesLabel(agg, metric), formatExactInt(agg.files), formatBytes(agg.size)),
     depth: agg.depth,
     accentColor: depthInfo.color,
     roomWidth,
@@ -932,7 +933,7 @@ export function buildWalkSearchCatalog(
         repoName: repo.name,
         path: '',
         name: repo.name,
-        subtitle: `${repo.fullName} · ${formatDirLinesLabel(root, metric)} · ${formatExactInt(root.files)} arch.`,
+        subtitle: tr('{0} · {1} · {2} arch.', repo.fullName, formatDirLinesLabel(root, metric), formatExactInt(root.files)),
         accentColor: h.color ?? getDepthPalette(0).color,
         location: { kind: 'dir', repoFullName: repo.fullName, dirPath: '', wing: 0 },
         targetId: null,
@@ -970,7 +971,7 @@ export function buildWalkSearchCatalog(
         repoName: repo.name,
         path: file.path,
         name: file.name,
-        subtitle: `${repo.name}/${file.path} · ${file.language} · ${formatFileLinesLabel(file, metric)}`,
+        subtitle: `${repo.name}/${file.path} · ${translateLabel(file.language)} · ${formatFileLinesLabel(file, metric)}`,
         accentColor: h.color ?? file.languageColor,
         location: { kind: 'dir', repoFullName: repo.fullName, dirPath: file.dir, wing },
         targetId,
@@ -1024,7 +1025,7 @@ export function buildWalkTourStops(params: {
         repoFullName: item.repo.fullName,
         path: item.file.path,
         title: `${item.repo.name}/${item.file.name}`,
-        caption: `🔥 ${item.touches} ${item.touches === 1 ? 'commit' : 'commits'} en 30d · ${item.file.language} · ${formatFileLinesLabel(item.file, metric)}`,
+        caption: tr('🔥 {0} {1} en 30d · {2} · {3}', item.touches, item.touches === 1 ? 'commit' : 'commits', translateLabel(item.file.language), formatFileLinesLabel(item.file, metric)),
         accentColor: item.color,
         heatCount: item.touches,
       });
@@ -1068,7 +1069,7 @@ export function buildWalkTourStops(params: {
       repoFullName: item.repo.fullName,
       path: item.file.path,
       title: `${item.repo.name}/${item.file.name}`,
-      caption: `${item.file.dir || 'Raíz'} · ${item.file.language} · ${formatFileLinesLabel(item.file, metric)} · ${formatBytes(item.file.size)}`,
+      caption: `${item.file.dir || tr('Raíz')} · ${translateLabel(item.file.language)} · ${formatFileLinesLabel(item.file, metric)} · ${formatBytes(item.file.size)}`,
       accentColor: item.file.languageColor,
       heatCount: 0,
     };

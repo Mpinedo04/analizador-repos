@@ -1,3 +1,4 @@
+import { tr } from '../../i18n';
 import {
   AlertTriangle,
   ArrowRight,
@@ -48,52 +49,52 @@ export function ActionableInsights({
   const candidates: BottleneckCandidate[] = [
     {
       id: 'absorcion',
-      name: 'Absorción mensual (30d)',
+      name: tr('Absorción mensual (30d)'),
       score: pillars.scoreAbsorcion,
       lostPoints: (100 - pillars.scoreAbsorcion) * PILLAR_WEIGHTS.absorcion,
-      actionLabel: 'Subir absorción al 100%',
+      actionLabel: tr('Subir absorción al 100%'),
       preset: {
         openPrs: metrics.openPrs,
         openIssues: metrics.openIssues,
         absorptionRate30d: 100,
         stalePercentage: baseStalePct,
-        reason: 'Escenario: acelerar cierres hasta igualar las entradas (100% absorción)',
+        reason: tr('Escenario: acelerar cierres hasta igualar las entradas (100% absorción)'),
       },
     },
     {
       id: 'prs',
-      name: 'Carga de PRs abiertos',
+      name: tr('Carga de PRs abiertos'),
       score: pillars.scorePRs,
       lostPoints: (100 - pillars.scorePRs) * PILLAR_WEIGHTS.prs,
-      actionLabel: 'Reducir PRs abiertos a la mitad',
+      actionLabel: tr('Reducir PRs abiertos a la mitad'),
       preset: {
         openPrs: Math.floor(metrics.openPrs * 0.5),
         openIssues: metrics.openIssues,
         absorptionRate30d: baseAbsorption,
         stalePercentage: baseStalePct,
-        reason: `Escenario: drenar la cola de PRs abiertos de ${metrics.openPrs} a ${Math.floor(metrics.openPrs * 0.5)}`,
+        reason: tr('Escenario: drenar la cola de PRs abiertos de {0} a {1}', metrics.openPrs, Math.floor(metrics.openPrs * 0.5)),
       },
     },
     {
       id: 'issues',
-      name: 'Carga de Issues abiertos',
+      name: tr('Carga de Issues abiertos'),
       score: pillars.scoreIssues,
       lostPoints: (100 - pillars.scoreIssues) * PILLAR_WEIGHTS.issues,
-      actionLabel: 'Limpiar 50% de issues abiertos',
+      actionLabel: tr('Limpiar 50% de issues abiertos'),
       preset: {
         openPrs: metrics.openPrs,
         openIssues: Math.floor(metrics.openIssues * 0.5),
         absorptionRate30d: baseAbsorption,
         stalePercentage: baseStalePct,
-        reason: `Escenario: triaje y cierre del 50% de issues (${metrics.openIssues} → ${Math.floor(metrics.openIssues * 0.5)})`,
+        reason: tr('Escenario: triaje y cierre del 50% de issues ({0} → {1})', metrics.openIssues, Math.floor(metrics.openIssues * 0.5)),
       },
     },
     {
       id: 'equilibrio',
-      name: 'Equilibrio PR / Issue',
+      name: tr('Equilibrio PR / Issue'),
       score: pillars.scoreEquilibrio,
       lostPoints: (100 - pillars.scoreEquilibrio) * PILLAR_WEIGHTS.equilibrio,
-      actionLabel: 'Equilibrar cola de PRs',
+      actionLabel: tr('Equilibrar cola de PRs'),
       preset: {
         openPrs:
           metrics.openIssues === 0
@@ -102,21 +103,21 @@ export function ActionableInsights({
         openIssues: metrics.openIssues,
         absorptionRate30d: baseAbsorption,
         stalePercentage: baseStalePct,
-        reason: 'Escenario: llevar el ratio PR/Issue a zona sana (≤ 0.5x)',
+        reason: tr('Escenario: llevar el ratio PR/Issue a zona sana (≤ 0.5x)'),
       },
     },
     {
       id: 'frescura',
-      name: 'Frescura de cola (+60d)',
+      name: tr('Frescura de cola (+60d)'),
       score: pillars.scoreFrescura,
       lostPoints: (100 - pillars.scoreFrescura) * PILLAR_WEIGHTS.frescura,
-      actionLabel: 'Limpiar deuda +60d al 15%',
+      actionLabel: tr('Limpiar deuda +60d al 15%'),
       preset: {
         openPrs: metrics.openPrs,
         openIssues: metrics.openIssues,
         absorptionRate30d: baseAbsorption,
         stalePercentage: Math.min(15, baseStalePct),
-        reason: 'Escenario: depurar tickets sin respuesta de más de 60 días',
+        reason: tr('Escenario: depurar tickets sin respuesta de más de 60 días'),
       },
     },
   ];
@@ -161,11 +162,11 @@ export function ActionableInsights({
           }`}
         >
           <CheckCircle2 className="h-3.5 w-3.5" />
-          <span>{strengthIsHealthy ? 'Mayor fortaleza' : 'Pilar menos afectado'}</span>
+          <span>{strengthIsHealthy ? tr('Mayor fortaleza') : tr('Pilar menos afectado')}</span>
         </div>
         <p className="mt-1.5 text-xs leading-relaxed text-zinc-300">
           <strong className="text-zinc-100">{topStrength.name}</strong>{' '}
-          {strengthIsHealthy ? 'lidera con ' : 'es el mejor valorado con '}
+          {strengthIsHealthy ? tr('lidera con ') : tr('es el mejor valorado con ')}
           <span
             className={`font-mono font-semibold ${
               strengthIsHealthy
@@ -179,16 +180,16 @@ export function ActionableInsights({
           </span>
           .{' '}
           {topStrength.score < 50
-            ? 'Aun así se encuentra en zona congestionada o crítica y requiere atención junto al resto de pilares.'
+            ? tr('Aun así se encuentra en zona congestionada o crítica y requiere atención junto al resto de pilares.')
             : topStrength.id === 'frescura'
               ? repoAgeDays < 60
-                ? `El repo es muy reciente (${repoAgeDays}d), sin tickets estancados +60d.`
-                : `Solo el ${Math.round(derived.stalePercentage)}% de la cola lleva +60 días sin actividad.`
+                ? tr('El repo es muy reciente ({0}d), sin tickets estancados +60d.', repoAgeDays)
+                : tr('Solo el {0}% de la cola lleva +60 días sin actividad.', Math.round(derived.stalePercentage))
               : topStrength.id === 'absorcion'
-                ? `El equipo cierra el ${Math.round(derived.absorptionRate30d)}% de lo que entra al mes.`
+                ? tr('El equipo cierra el {0}% de lo que entra al mes.', Math.round(derived.absorptionRate30d))
                 : topStrength.id === 'equilibrio'
-                  ? `Ratio PR/Issue equilibrado (${derived.prIssueRatio.toFixed(2)}x), sin atasco de revisión.`
-                  : 'Mantiene la presión controlada frente al tamaño de la comunidad.'}
+                  ? tr('Ratio PR/Issue equilibrado ({0}x), sin atasco de revisión.', derived.prIssueRatio.toFixed(2))
+                  : tr('Mantiene la presión controlada frente al tamaño de la comunidad.')}
         </p>
       </div>
 
@@ -197,12 +198,12 @@ export function ActionableInsights({
         <div>
           <div className="rp-tip-title flex items-center font-semibold text-amber-300">
             <AlertTriangle className="h-3.5 w-3.5" />
-            <span>Principal freno</span>
+            <span>{tr('Principal freno')}</span>
           </div>
           <p className="mt-1.5 text-xs leading-relaxed text-zinc-300">
             {topBottleneck.lostPoints < 2 ? (
               <>
-                Todos los pilares rinden cerca de su máximo.
+                {tr('Todos los pilares rinden cerca de su máximo.')}
               </>
             ) : (
               <>
@@ -210,19 +211,19 @@ export function ActionableInsights({
                 <span className="font-mono font-semibold text-amber-300">
                   {Math.round(topBottleneck.score)}/100
                 </span>
-                ) resta{' '}
+                {tr(') resta')}{' '}
                 <span className="font-mono font-semibold text-zinc-100">
                   {topBottleneck.lostPoints.toFixed(1)} pts
                 </span>{' '}
-                al total.
+                {tr('al total.')}
                 {potentialGain > 0 && (
                   <>
                     {' '}
-                    Al <em>{topBottleneck.actionLabel.toLowerCase()}</em> ganarías{' '}
+                    {tr('Al')} <em>{topBottleneck.actionLabel.replace(/^./, c => c.toLowerCase())}</em> {tr('ganarías')}{' '}
                     <span className="font-mono font-semibold text-emerald-300">
                       +{potentialGain} pts
                     </span>
-                    {hasCombinedPillarBoost ? ' (mejora combinada en varios pilares)' : ''}.
+                    {hasCombinedPillarBoost ? tr(' (mejora combinada en varios pilares)') : ''}.
                   </>
                 )}
               </>
@@ -242,7 +243,7 @@ export function ActionableInsights({
             className="mt-3 inline-flex w-fit items-center gap-1.5 rounded-lg border border-indigo-400/40 bg-indigo-600 px-3 py-2 text-xs font-semibold text-white transition-colors hover:bg-indigo-500"
           >
             <SlidersHorizontal className="h-3 w-3" />
-            Simular mejora · +{potentialGain} pts
+            {tr('Simular mejora · +')}{potentialGain} pts
             <ArrowRight className="h-3 w-3" />
           </button>
         )}
@@ -252,18 +253,18 @@ export function ActionableInsights({
       <div className="rounded-2xl bg-[#111114] p-4">
         <div className="rp-tip-title flex items-center font-semibold text-indigo-300">
           <Lightbulb className="h-3.5 w-3.5" />
-          <span>Contexto clave</span>
+          <span>{tr('Contexto clave')}</span>
         </div>
         <ul className="mt-1.5 space-y-1 text-xs text-zinc-400">
           <li>
-            Ritmo de entrada:{' '}
-            <strong className="font-mono text-zinc-200">{dailyPace}</strong> tickets/día
+            {tr('Ritmo de entrada:')}{' '}
+            <strong className="font-mono text-zinc-200">{dailyPace}</strong> {tr('tickets/día')}
             {repoAgeDays < 60 && (
-              <span className="ml-1 text-zinc-500">(repo joven: {repoAgeDays}d)</span>
+              <span className="ml-1 text-zinc-500">{tr('(repo joven:')} {repoAgeDays}d)</span>
             )}
           </li>
           <li>
-            Presión ponderada:{' '}
+            {tr('Presión ponderada:')}{' '}
             <strong className="font-mono text-zinc-200">
               {derived.weightedPressure1k.toFixed(1)}
             </strong>{' '}
@@ -272,19 +273,19 @@ export function ActionableInsights({
           <li>
             Bus Factor:{' '}
             {metrics.busFactor.totalSampled === 0 ? (
-              <strong className="font-mono text-zinc-400">Sin muestra reciente</strong>
+              <strong className="font-mono text-zinc-400">{tr('Sin muestra reciente')}</strong>
             ) : (
               <>
                 <strong
                   className={`font-mono ${highBusFactor ? 'text-amber-300' : 'text-zinc-200'}`}
                 >
-                  {Math.round(metrics.busFactor.top2Pct)}% en top 2
+                  {Math.round(metrics.busFactor.top2Pct)}{tr('% en top 2')}
                 </strong>
                 {metrics.busFactor.totalSampled < 5
-                  ? ` (muestra pequeña: ${metrics.busFactor.totalSampled} commits)`
+                  ? tr(' (muestra pequeña: {0} commits)', metrics.busFactor.totalSampled)
                   : highBusFactor
-                    ? ' (dependencia alta)'
-                    : ' (reparto sano)'}
+                    ? tr(' (dependencia alta)')
+                    : tr(' (reparto sano)')}
               </>
             )}
           </li>

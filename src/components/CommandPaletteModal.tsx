@@ -1,3 +1,4 @@
+import { tr } from '../i18n';
 import {
   Compass,
   FileCode2,
@@ -103,7 +104,7 @@ export function CommandPaletteModal({ commands, onClose }: CommandPaletteModalPr
     <dialog
       ref={dialogRef}
       aria-modal="true"
-      aria-label="Paleta de comandos de RepoPulse"
+      aria-label={tr('Paleta de comandos de RepoPulse')}
       onCancel={(e) => {
         e.preventDefault();
         onClose();
@@ -121,14 +122,14 @@ export function CommandPaletteModal({ commands, onClose }: CommandPaletteModalPr
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Buscar modo, acción, repo o archivo del Atlas…"
-            aria-label="Buscar comandos, repositorios o archivos"
+            placeholder={tr('Buscar modo, acción, repo o archivo del Atlas…')}
+            aria-label={tr('Buscar comandos, repositorios o archivos')}
             className="min-w-0 flex-1 bg-transparent text-sm text-zinc-100 placeholder-zinc-500 focus:outline-none"
           />
           <button
             type="button"
             onClick={onClose}
-            aria-label="Cerrar paleta de comandos"
+            aria-label={tr('Cerrar paleta de comandos')}
             className="rounded-lg p-1 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100"
           >
             <X className="h-4 w-4" />
@@ -138,12 +139,12 @@ export function CommandPaletteModal({ commands, onClose }: CommandPaletteModalPr
         <div className="max-h-[54dvh] overflow-y-auto p-2">
           {grouped.length === 0 ? (
             <div className="px-4 py-8 text-center text-xs text-zinc-500">
-              No hay coincidencias para «{query}».
+              {tr('No hay coincidencias para «')}{query}{tr('».')}
             </div>
           ) : (
             <div className="space-y-3">
               {grouped.map((group) => (
-                <div key={group.category}>
+                <div key={tr(group.category)}>
                   <div className="px-2.5 pb-1 text-[10px] font-semibold uppercase tracking-wider text-zinc-500">
                     {group.category}
                   </div>
@@ -189,8 +190,8 @@ export function CommandPaletteModal({ commands, onClose }: CommandPaletteModalPr
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-zinc-800/80 bg-[#0b0b12] px-4 py-2 font-mono text-[10px] text-zinc-500">
-          <span>↑↓ navegar · Enter ejecutar · Esc cerrar</span>
-          <span>Atajo global: Ctrl+K / ⌘K</span>
+          <span>{tr('↑↓ navegar · Enter ejecutar · Esc cerrar')}</span>
+          <span>{tr('Atajo global: Ctrl+K / ⌘K')}</span>
         </div>
       </div>
     </dialog>

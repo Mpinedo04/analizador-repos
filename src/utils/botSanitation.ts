@@ -1,3 +1,4 @@
+import { tr, locale } from '../i18n';
 import type {
   BotBacklogSanitationReport,
   RepoBotCoverageTier,
@@ -66,7 +67,7 @@ export function matchesBatchPattern(title: string, rawPattern: string): boolean 
 }
 
 function formatShortDay(ms: number): string {
-  return new Date(ms).toLocaleDateString('es-ES', {
+  return new Date(ms).toLocaleDateString(locale, {
     day: 'numeric',
     month: 'short',
   });
@@ -423,52 +424,52 @@ export function classifySanitationVerdict(params: {
     recentIncoming,
   } = params;
   const entityWord =
-    entity === 'prs' ? 'PRs reales' : entity === 'issues' ? 'issues' : 'PRs reales e issues';
+    entity === 'prs' ? tr('PRs reales') : entity === 'issues' ? 'issues' : tr('PRs reales e issues');
   const absDelta = Math.round((recentAbsorptionPct - beforeAbsorptionPct) * 10) / 10;
   const actorPhrase =
-    splitMode === 'bot_milestone' && hasBotActivity ? 'El bot ha recortado' : 'En el tramo reciente se recortó';
+    splitMode === 'bot_milestone' && hasBotActivity ? tr('El bot ha recortado') : tr('En el tramo reciente se recortó');
 
   if (recentIncoming === 0 && recentNetPerWeek === 0) {
     return {
       tone: 'draining',
-      badge: 'Sin entradas recientes',
-      title: `Sin actividad nueva de ${entityWord} en el tramo reciente`,
-      description: `No han entrado ${entityWord} nuevos en la parte reciente de la ventana; la cola abierta permanece sin crecimiento.`,
+      badge: tr('Sin entradas recientes'),
+      title: tr('Sin actividad nueva de {0} en el tramo reciente', entityWord),
+      description: tr('No han entrado {0} nuevos en la parte reciente de la ventana; la cola abierta permanece sin crecimiento.', entityWord),
     };
   }
 
   if (recentNetPerWeek < 0) {
     return {
       tone: 'draining',
-      badge: 'Drenando cola',
-      title: `Saneamiento activo: la cola de ${entityWord} se está reduciendo`,
-      description: `En el tramo reciente salen más ${entityWord} de los que entran (${Math.round(recentNetPerWeek)}/sem netos, absorción ${recentAbsorptionPct.toFixed(0)}%). El backlog acumulado está bajando.`,
+      badge: tr('Drenando cola'),
+      title: tr('Saneamiento activo: la cola de {0} se está reduciendo', entityWord),
+      description: tr('En el tramo reciente salen más {0} de los que entran ({1}/sem netos, absorción {2}%). El backlog acumulado está bajando.', entityWord, Math.round(recentNetPerWeek), recentAbsorptionPct.toFixed(0)),
     };
   }
 
   if (recentNetPerWeek === 0 && recentAbsorptionPct >= 100) {
     return {
       tone: 'draining',
-      badge: 'Cola equilibrada',
-      title: `Equilibrio alcanzado (100%): la cola de ${entityWord} ha dejado de crecer`,
-      description: `En el tramo reciente las salidas igualan a las entradas (0/sem netos, absorción ${recentAbsorptionPct.toFixed(0)}%). Con un poco más de empuje empezará a drenar el backlog acumulado.`,
+      badge: tr('Cola equilibrada'),
+      title: tr('Equilibrio alcanzado (100%): la cola de {0} ha dejado de crecer', entityWord),
+      description: tr('En el tramo reciente las salidas igualan a las entradas (0/sem netos, absorción {0}%). Con un poco más de empuje empezará a drenar el backlog acumulado.', recentAbsorptionPct.toFixed(0)),
     };
   }
 
   if (recentNetPerWeek < beforeNetPerWeek || absDelta >= 3) {
     return {
       tone: 'slowing',
-      badge: 'Frenando acumulación',
-      title: `Mejora real de absorción (${beforeAbsorptionPct.toFixed(0)}% → ${recentAbsorptionPct.toFixed(0)}%), pero aún entra más de lo que sale`,
-      description: `${actorPhrase} el crecimiento neto de ${entityWord} de +${Math.round(beforeNetPerWeek)}/sem a +${Math.round(recentNetPerWeek)}/sem. Todavía no alcanza el 100% para drenar la montaña acumulada.`,
+      badge: tr('Frenando acumulación'),
+      title: tr('Mejora real de absorción ({0}% → {1}%), pero aún entra más de lo que sale', beforeAbsorptionPct.toFixed(0), recentAbsorptionPct.toFixed(0)),
+      description: tr('{0} el crecimiento neto de {1} de +{2}/sem a +{3}/sem. Todavía no alcanza el 100% para drenar la montaña acumulada.', actorPhrase, entityWord, Math.round(beforeNetPerWeek), Math.round(recentNetPerWeek)),
     };
   }
 
   return {
     tone: 'expanding',
-    badge: 'Cola en expansión',
-    title: `El backlog de ${entityWord} sigue creciendo (+${Math.round(recentNetPerWeek)}/sem)`,
-    description: `La absorción reciente (${recentAbsorptionPct.toFixed(0)}%) no supera la tendencia anterior (${beforeAbsorptionPct.toFixed(0)}%). Revisa en la matriz qué repositorios concentran el atasco o siguen sin cobertura del bot.`,
+    badge: tr('Cola en expansión'),
+    title: tr('El backlog de {0} sigue creciendo (+{1}/sem)', entityWord, Math.round(recentNetPerWeek)),
+    description: tr('La absorción reciente ({0}%) no supera la tendencia anterior ({1}%). Revisa en la matriz qué repositorios concentran el atasco o siguen sin cobertura del bot.', recentAbsorptionPct.toFixed(0), beforeAbsorptionPct.toFixed(0)),
   };
 }
 
@@ -503,8 +504,8 @@ export function computeSanitationComparison(params: {
     });
     return {
       splitMode: 'half_split',
-      beforeLabel: 'Tramo inicial',
-      recentLabel: 'Tramo reciente',
+      beforeLabel: tr('Tramo inicial'),
+      recentLabel: tr('Tramo reciente'),
       splitIndex: 0,
       prAbsorption: {
         beforePct: prAbs,
@@ -576,8 +577,8 @@ export function computeSanitationComparison(params: {
 
   return {
     splitMode,
-    beforeLabel: splitMode === 'bot_milestone' ? 'Antes del bot' : 'Tramo inicial',
-    recentLabel: splitMode === 'bot_milestone' ? 'Con el bot' : 'Tramo reciente',
+    beforeLabel: splitMode === 'bot_milestone' ? tr('Antes del bot') : tr('Tramo inicial'),
+    recentLabel: splitMode === 'bot_milestone' ? tr('Con el bot') : tr('Tramo reciente'),
     splitIndex,
     prAbsorption: {
       beforePct: prBefore,
@@ -634,8 +635,8 @@ export function computeSanitationComparisonFromRepos(params: {
   const earlyBucket: SanitationTimeBucket = {
     startMs: fromMs,
     endMs: safeSplit,
-    label: 'Inicial',
-    fullRange: 'Inicial',
+    label: tr('Inicial'),
+    fullRange: tr('Inicial'),
     prsCreated: 0,
     prsMerged: 0,
     prsClosed: 0,
@@ -646,8 +647,8 @@ export function computeSanitationComparisonFromRepos(params: {
   const recentBucket: SanitationTimeBucket = {
     startMs: Math.min(toMs, safeSplit + 1000),
     endMs: toMs,
-    label: 'Reciente',
-    fullRange: 'Reciente',
+    label: tr('Reciente'),
+    fullRange: tr('Reciente'),
     prsCreated: 0,
     prsMerged: 0,
     prsClosed: 0,
@@ -764,34 +765,34 @@ export const DIAGNOSIS_META: Record<
   { label: string; badgeClass: string; description: string }
 > = {
   draining: {
-    label: 'Drenando',
+    get label() { return tr('Drenando'); },
     badgeClass: 'border-emerald-500/35 bg-emerald-500/15 text-emerald-300',
-    description: 'Resuelve más tickets de los que entran; la cola abierta está disminuyendo.',
+    get description() { return tr('Resuelve más tickets de los que entran; la cola abierta está disminuyendo.'); },
   },
   slowing: {
-    label: 'Frenando acumulación',
+    get label() { return tr('Frenando acumulación'); },
     badgeClass: 'border-amber-500/35 bg-amber-500/15 text-amber-300',
-    description: 'Mejoró su tasa de absorción y redujo el crecimiento semanal, pero aún entra más de lo que sale.',
+    get description() { return tr('Mejoró su tasa de absorción y redujo el crecimiento semanal, pero aún entra más de lo que sale.'); },
   },
   review_bottleneck: {
-    label: 'Cuello de botella de revisión',
+    get label() { return tr('Cuello de botella de revisión'); },
     badgeClass: 'border-purple-500/35 bg-purple-500/15 text-purple-300',
-    description: 'Alto ritmo de merges/batches del bot, pero la cola de PRs abiertos sigue muy congestionada.',
+    get description() { return tr('Alto ritmo de merges/batches del bot, pero la cola de PRs abiertos sigue muy congestionada.'); },
   },
   stuck_no_bot: {
-    label: 'Atasco sin bot',
+    get label() { return tr('Atasco sin bot'); },
     badgeClass: 'border-rose-500/35 bg-rose-500/15 text-rose-300',
-    description: 'Acumula backlog sin cobertura activa del bot en esta ventana.',
+    get description() { return tr('Acumula backlog sin cobertura activa del bot en esta ventana.'); },
   },
   expanding: {
-    label: 'Cola en expansión',
+    get label() { return tr('Cola en expansión'); },
     badgeClass: 'border-rose-500/35 bg-rose-500/15 text-rose-300',
-    description: 'Entran más tickets de los que se resuelven sin mejora clara respecto al tramo inicial.',
+    get description() { return tr('Entran más tickets de los que se resuelven sin mejora clara respecto al tramo inicial.'); },
   },
   stable: {
-    label: 'Estable',
+    get label() { return tr('Estable'); },
     badgeClass: 'border-sky-500/35 bg-sky-500/15 text-sky-300',
-    description: 'Cola pequeña y flujo equilibrado.',
+    get description() { return tr('Cola pequeña y flujo equilibrado.'); },
   },
 };
 
@@ -800,15 +801,15 @@ export const COVERAGE_META: Record<
   { label: string; badgeClass: string }
 > = {
   merge_train: {
-    label: 'Activo · Merge train',
+    get label() { return tr('Activo · Merge train'); },
     badgeClass: 'border-indigo-500/40 bg-indigo-500/15 text-indigo-200',
   },
   partial: {
-    label: 'Parcial',
+    get label() { return tr('Parcial'); },
     badgeClass: 'border-cyan-500/35 bg-cyan-500/10 text-cyan-200',
   },
   none: {
-    label: 'Sin cobertura',
+    get label() { return tr('Sin cobertura'); },
     badgeClass: 'border-zinc-700 bg-zinc-900 text-zinc-400',
   },
 };

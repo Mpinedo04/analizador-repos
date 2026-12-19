@@ -1,3 +1,4 @@
+import { tr, translateLabel, locale } from '../../i18n';
 import {
   ArrowUpRight,
   CheckCircle2,
@@ -150,12 +151,12 @@ export function AtlasInspectorPanel({
           color: getDepthPalette(d.depth).color,
           metricVal: getDirMetricValue(d, metric, false),
           bytes: d.size,
-          label: isPartialSubtree && d.files === 0 ? 'Bajo demanda' : formatDirLinesLabel(d, metric),
+          label: isPartialSubtree && d.files === 0 ? tr('Bajo demanda') : formatDirLinesLabel(d, metric),
           sub: isPartialSubtree
             ? d.files > 0
-              ? `${formatExactInt(d.files)} arch. · parcial (clic para completar)`
-              : 'Subárbol pendiente · clic para cargar'
-            : `${formatExactInt(d.files)} arch. · ${formatBytes(d.size)}`,
+              ? tr('{0} arch. · parcial (clic para completar)', formatExactInt(d.files))
+              : tr('Subárbol pendiente · clic para cargar')
+            : tr('{0} arch. · {1}', formatExactInt(d.files), formatBytes(d.size)),
           pending: d.pending,
         };
       });
@@ -173,7 +174,7 @@ export function AtlasInspectorPanel({
         metricVal: getFileMetricValue(f, metric, false),
         bytes: f.size,
         label: formatFileLinesLabel(f, metric),
-        sub: `${f.language} · ${formatBytes(f.size)}`,
+        sub: `${translateLabel(f.language)} · ${formatBytes(f.size)}`,
         pending: f.done ? 0 : 1,
       }));
 
@@ -188,7 +189,7 @@ export function AtlasInspectorPanel({
       return b.bytes - a.bytes;
     });
     return all;
-  }, [activeRepo, activeRepo?.revision, activeDirAgg, metric, childSort]);
+  }, [locale, activeRepo, activeRepo?.revision, activeDirAgg, metric, childSort]);
 
   const breadcrumbPaths = useMemo(() => {
     if (!activeRepo) return [];
@@ -218,7 +219,7 @@ export function AtlasInspectorPanel({
         <section className="p-3.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h3 className="text-[11px] font-semibold uppercase tracking-wider text-zinc-300">
-              Comparativa ({rows.length} repos)
+              {tr('Comparativa (')}{rows.length} repos)
             </h3>
             <span className="font-mono text-[11px] text-zinc-400">
               Total:{' '}
@@ -226,10 +227,10 @@ export function AtlasInspectorPanel({
                 {metric === 'bytes'
                   ? formatBytes(portfolioMerged.totalBytes)
                   : metric === 'files'
-                    ? `${formatExactInt(portfolioMerged.totalFiles)} archivos`
+                    ? tr('{0} archivos', formatExactInt(portfolioMerged.totalFiles))
                     : metric === 'nonBlank'
-                      ? `${formatExactInt(portfolioMerged.totalNonBlank)} sin vacías`
-                      : `${formatExactInt(portfolioMerged.totalLines)} líneas`}
+                      ? tr('{0} sin vacías', formatExactInt(portfolioMerged.totalNonBlank))
+                      : tr('{0} líneas', formatExactInt(portfolioMerged.totalLines))}
               </strong>
               {metric !== 'bytes' && metric !== 'files' && portfolioMerged.totalPending > 0 ? '+' : ''}
             </span>
@@ -268,14 +269,14 @@ export function AtlasInspectorPanel({
                   </div>
                   <div className="mt-1 flex items-center justify-between text-[10px] text-zinc-500">
                     <span>
-                      {formatExactInt(root?.files ?? 0)} archivos · {formatBytes(root?.size ?? 0)}
+                      {formatExactInt(root?.files ?? 0)} {tr('archivos ·')} {formatBytes(root?.size ?? 0)}
                     </span>
                     {repo.snapshotAt != null ? (
-                      <span className="text-indigo-300">{new Date(repo.snapshotAt).toLocaleDateString('es-ES', { timeZone: 'UTC' })}</span>
+                      <span className="text-indigo-300">{new Date(repo.snapshotAt).toLocaleDateString(locale, { timeZone: 'UTC' })}</span>
                     ) : pending === 0 ? (
-                      <span className="text-emerald-400">✓ 100% exacto</span>
+                      <span className="text-emerald-400">{tr('✓ 100% exacto')}</span>
                     ) : (
-                      <span className="text-amber-300">contando… faltan {pending}</span>
+                      <span className="text-amber-300">{tr('contando… faltan')} {pending}</span>
                     )}
                   </div>
                 </button>
@@ -290,7 +291,7 @@ export function AtlasInspectorPanel({
         <section className="p-3.5">
           {/* Breadcrumbs */}
           <nav
-            aria-label="Ruta en el repositorio"
+            aria-label={tr('Ruta en el repositorio')}
             className="flex flex-wrap items-center gap-1 font-mono text-[11px] text-zinc-400"
           >
             {breadcrumbPaths.map((dirPath, idx) => {
@@ -337,7 +338,7 @@ export function AtlasInspectorPanel({
                       className="h-2 w-2 rounded-[2px]"
                       style={{ backgroundColor: activeFile.languageColor }}
                     />
-                    {activeFile.language}
+                    {translateLabel(activeFile.language)}
                   </span>
                 ) : (
                   activeDirAgg && (
@@ -361,17 +362,17 @@ export function AtlasInspectorPanel({
                 {!historical && !activeFile && activeDirAgg && (
                   activeRepo.unexpandedTrees?.[activeDirAgg.path] ? (
                     <span className="inline-flex items-center gap-1 rounded-full border border-amber-500/40 bg-amber-500/15 px-2 py-0.5 text-[10px] text-amber-200">
-                      Subárbol parcial
+                      {tr('Subárbol parcial')}
                     </span>
                   ) : activeDirAgg.pending === 0 ? (
                     <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[10px] text-emerald-300">
                       <CheckCircle2 className="h-3 w-3" />
-                      100% exacto
+                      {tr('100% exacto')}
                     </span>
                   ) : (
                     <span className="inline-flex items-center gap-1 rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[10px] text-amber-200">
                       <Loader2 className="h-3 w-3 animate-spin" />
-                      Faltan {formatExactInt(activeDirAgg.pending)} archivos
+                      {tr('Faltan')} {formatExactInt(activeDirAgg.pending)} {tr('archivos')}
                     </span>
                   )
                 )}
@@ -394,10 +395,10 @@ export function AtlasInspectorPanel({
                     <FileCode2 className="h-3 w-3" />
                   )}
                   {!activeFile.symlink && isSvgPath(activeFile.path)
-                    ? 'Ver SVG'
+                    ? tr('Ver SVG')
                     : !activeFile.symlink && isPreviewableImagePath(activeFile.path)
-                      ? 'Ver imagen'
-                      : 'Ver código'}
+                      ? tr('Ver imagen')
+                      : tr('Ver código')}
                 </button>
               )}
               {selectedNode && (
@@ -407,7 +408,7 @@ export function AtlasInspectorPanel({
                   className="inline-flex items-center gap-1 rounded-lg border border-zinc-800 bg-zinc-900 px-2.5 py-1 text-[11px] font-medium text-zinc-200 hover:border-indigo-500/40 hover:text-indigo-200"
                 >
                   <Focus className="h-3 w-3" />
-                  Centrar
+                  {tr('Centrar')}
                 </button>
               )}
               {!activeFile && activeDirAgg && branchState.canExpandMore && (
@@ -416,35 +417,35 @@ export function AtlasInspectorPanel({
                   onClick={() => onExpandBranchOneLevel(activeRepo.fullName, activeDirAgg.path)}
                   title={
                     branchState.isExpanded
-                      ? `Desplegar +1 nivel dentro de ${activeDirAgg.name} sin tocar el resto del repo (${branchState.remainingDirsCount}${branchState.hasMoreThanCap ? '+' : ''} subcarpetas disponibles)`
-                      : `Desplegar ${activeDirAgg.name}`
+                      ? tr('Desplegar +1 nivel dentro de {0} sin tocar el resto del repo ({1}{2} subcarpetas disponibles)', activeDirAgg.name, branchState.remainingDirsCount, branchState.hasMoreThanCap ? '+' : '')
+                      : tr('Desplegar {0}', activeDirAgg.name)
                   }
                   className="inline-flex items-center gap-1 rounded-lg border border-indigo-500/40 bg-indigo-500/15 px-2.5 py-1 text-[11px] font-medium text-indigo-200 hover:bg-indigo-500/25"
                 >
                   <UnfoldVertical className="h-3 w-3" />
-                  {branchState.isExpanded ? 'Desplegar +1' : 'Desplegar'}
+                  {branchState.isExpanded ? tr('Desplegar +1') : tr('Desplegar')}
                 </button>
               )}
               {!activeFile && activeDirAgg && branchState.remainingDirsCount > 1 && (
                 <button
                   type="button"
                   onClick={() => onExpandBranchAll(activeRepo.fullName, activeDirAgg.path)}
-                  title={`Desplegar toda la ramificación dentro de ${activeDirAgg.name} sin desplegar otras carpetas de su nivel`}
+                  title={tr('Desplegar toda la ramificación dentro de {0} sin desplegar otras carpetas de su nivel', activeDirAgg.name)}
                   className="inline-flex items-center gap-1 rounded-lg border border-violet-500/40 bg-violet-500/15 px-2.5 py-1 text-[11px] font-medium text-violet-200 hover:bg-violet-500/25"
                 >
                   <ChevronsDown className="h-3 w-3" />
-                  Toda la rama
+                  {tr('Toda la rama')}
                 </button>
               )}
               {!activeFile && activeDirAgg && branchState.isExpanded && (
                 <button
                   type="button"
                   onClick={() => onCollapseBranch(activeRepo.fullName, activeDirAgg.path)}
-                  title={`Colapsar ${activeDirAgg.name} y todas sus subcarpetas`}
+                  title={tr('Colapsar {0} y todas sus subcarpetas', activeDirAgg.name)}
                   className="inline-flex items-center gap-1 rounded-lg border border-zinc-700/90 bg-zinc-900 px-2.5 py-1 text-[11px] font-medium text-zinc-200 hover:border-zinc-600 hover:text-white"
                 >
                   <FoldVertical className="h-3 w-3" />
-                  Colapsar
+                  {tr('Colapsar')}
                 </button>
               )}
               {!activeFile &&
@@ -455,11 +456,11 @@ export function AtlasInspectorPanel({
                 <button
                   type="button"
                   onClick={() => onExcludeFolder(activeRepo.fullName, activeDirAgg.path)}
-                  title={`Omitir "${activeDirAgg.path}" y todo su contenido de este análisis`}
+                  title={tr('Omitir "{0}" y todo su contenido de este análisis', activeDirAgg.path)}
                   className="inline-flex items-center gap-1 rounded-lg border border-rose-500/35 bg-rose-500/10 px-2.5 py-1 text-[11px] font-medium text-rose-200 hover:border-rose-400/55 hover:bg-rose-500/20"
                 >
                   <EyeOff className="h-3 w-3" />
-                  Omitir carpeta
+                  {tr('Omitir carpeta')}
                 </button>
               )}
               {!activeFile &&
@@ -473,7 +474,7 @@ export function AtlasInspectorPanel({
                   onClick={() => onHydrateSubtree(activeRepo.fullName, activeDirAgg.path)}
                   className="inline-flex items-center gap-1 rounded-lg border border-sky-500/40 bg-sky-500/15 px-2.5 py-1 text-[11px] font-medium text-sky-200 hover:bg-sky-500/25"
                 >
-                  Completar carpeta
+                  {tr('Completar carpeta')}
                 </button>
               )}
               {!activeFile && activeDirAgg && activeDirAgg.pending > 0 && !activeRepo.isDemo && !historical && (
@@ -482,7 +483,7 @@ export function AtlasInspectorPanel({
                   onClick={() => onCountFolderNow(activeRepo.fullName, activeDirAgg.path)}
                   className="inline-flex items-center gap-1 rounded-lg border border-amber-500/40 bg-amber-500/15 px-2.5 py-1 text-[11px] font-medium text-amber-200 hover:bg-amber-500/25"
                 >
-                  Priorizar conteo
+                  {tr('Priorizar conteo')}
                 </button>
               )}
               <button
@@ -491,7 +492,7 @@ export function AtlasInspectorPanel({
                 className="inline-flex items-center gap-1 rounded-lg border border-zinc-800 bg-zinc-900 px-2.5 py-1 text-[11px] font-medium text-zinc-300 hover:border-indigo-500/40 hover:text-indigo-200"
               >
                 <Radar className="h-3 w-3" />
-                Radiografía
+                {tr('Radiografía')}
                 <ArrowUpRight className="h-3 w-3" />
               </button>
               {githubUrl && !activeRepo.isDemo && (
@@ -513,7 +514,7 @@ export function AtlasInspectorPanel({
             <div className="mt-3 flex flex-wrap items-center gap-1.5 rounded-xl border border-rose-500/25 bg-rose-500/5 px-2.5 py-2 text-[10px]">
               <span className="inline-flex items-center gap-1 font-medium text-rose-200">
                 <EyeOff className="h-3 w-3 text-rose-400" />
-                Omitidas:
+                {tr('Omitidas:')}
               </span>
               {activeRepo.excludedDirs.map((pat) => (
                 <span
@@ -525,8 +526,8 @@ export function AtlasInspectorPanel({
                     <button
                       type="button"
                       onClick={() => onRestoreExcludedFolder(activeRepo.fullName, pat)}
-                      title={`Volver a incluir "${pat}"`}
-                      aria-label={`Restaurar carpeta ${pat}`}
+                      title={tr('Volver a incluir "{0}"', pat)}
+                      aria-label={tr('Restaurar carpeta {0}', pat)}
                       className="rounded text-rose-300 hover:bg-rose-500/20 hover:text-white"
                     >
                       <X className="h-2.5 w-2.5" />
@@ -541,7 +542,7 @@ export function AtlasInspectorPanel({
                   className="ml-auto inline-flex items-center gap-0.5 text-rose-300 hover:text-white hover:underline"
                 >
                   <RotateCcw className="h-2.5 w-2.5" />
-                  Restaurar todas
+                  {tr('Restaurar todas')}
                 </button>
               )}
             </div>
@@ -550,27 +551,27 @@ export function AtlasInspectorPanel({
           {/* Exact Metrics Grid */}
           {selectedNode?.touches !== undefined && (
             <p className="mt-3 text-xs text-orange-200">
-              {selectedNode.touches} commits {selectedNode.partialHeat ? 'en la muestra' : 'en 30 días'}
+              {selectedNode.touches} commits {selectedNode.partialHeat ? tr('en la muestra') : tr('en 30 días')}
             </p>
           )}
           {historical ? (
             <div className="mt-3 flex flex-wrap items-center justify-between gap-1 font-mono text-[11px] text-indigo-200">
               <span>{formatBytes(activeFile?.size ?? activeDirAgg?.size ?? 0)}
-                {!activeFile && ` · ${activeDirAgg?.files} ${activeDirAgg?.files === 1 ? 'archivo' : 'archivos'}`}</span>
-              <span title="Última versión de la muestra hasta esta fecha">
-                {new Date(activeRepo.snapshotAt!).toLocaleDateString('es-ES', { timeZone: 'UTC' })} · {activeRepo.ref.slice(0, 7)}
+                {!activeFile && ` · ${activeDirAgg?.files} ${activeDirAgg?.files === 1 ? tr('archivo') : tr('archivos')}`}</span>
+              <span title={tr('Última versión de la muestra hasta esta fecha')}>
+                {new Date(activeRepo.snapshotAt!).toLocaleDateString(locale, { timeZone: 'UTC' })} · {activeRepo.ref.slice(0, 7)}
               </span>
             </div>
           ) : activeFile ? (
             <div className="mt-3 grid grid-cols-2 gap-2 font-mono text-xs sm:grid-cols-4">
               <div className="rounded-xl border border-zinc-800/80 bg-zinc-950/70 p-2.5">
-                <div className="text-[10px] text-zinc-500">Líneas totales</div>
+                <div className="text-[10px] text-zinc-500">{tr('Líneas totales')}</div>
                 <div className="mt-1 font-semibold text-zinc-100">
                   {formatFileLinesLabel(activeFile, 'lines')}
                 </div>
               </div>
               <div className="rounded-xl border border-zinc-800/80 bg-zinc-950/70 p-2.5">
-                <div className="text-[10px] text-zinc-500">Sin vacías</div>
+                <div className="text-[10px] text-zinc-500">{tr('Sin vacías')}</div>
                 <div className="mt-1 font-semibold text-zinc-200">
                   {activeFile.done && !activeFile.binary && !activeFile.symlink
                     ? formatExactInt(activeFile.nonBlank)
@@ -578,7 +579,7 @@ export function AtlasInspectorPanel({
                 </div>
               </div>
               <div className="rounded-xl border border-zinc-800/80 bg-zinc-950/70 p-2.5">
-                <div className="text-[10px] text-zinc-500">Tamaño</div>
+                <div className="text-[10px] text-zinc-500">{tr('Tamaño')}</div>
                 <div className="mt-1 font-semibold text-zinc-200">
                   {formatBytes(activeFile.size)}
                 </div>
@@ -594,27 +595,27 @@ export function AtlasInspectorPanel({
             activeDirAgg && (
               <div className="mt-3 grid grid-cols-2 gap-2 font-mono text-xs sm:grid-cols-4">
                 <div className="rounded-xl border border-zinc-800/80 bg-zinc-950/70 p-2.5">
-                  <div className="text-[10px] text-zinc-500">Líneas exactas</div>
+                  <div className="text-[10px] text-zinc-500">{tr('Líneas exactas')}</div>
                   <div className="mt-1 font-semibold text-zinc-100">
                     {formatExactInt(activeDirAgg.lines)}
                     {activeDirAgg.pending > 0 ? '+' : ''}
                   </div>
                 </div>
                 <div className="rounded-xl border border-zinc-800/80 bg-zinc-950/70 p-2.5">
-                  <div className="text-[10px] text-zinc-500">Sin vacías</div>
+                  <div className="text-[10px] text-zinc-500">{tr('Sin vacías')}</div>
                   <div className="mt-1 font-semibold text-zinc-200">
                     {formatExactInt(activeDirAgg.nonBlank)}
                     {activeDirAgg.pending > 0 ? '+' : ''}
                   </div>
                 </div>
                 <div className="rounded-xl border border-zinc-800/80 bg-zinc-950/70 p-2.5">
-                  <div className="text-[10px] text-zinc-500">Tamaño real</div>
+                  <div className="text-[10px] text-zinc-500">{tr('Tamaño real')}</div>
                   <div className="mt-1 font-semibold text-zinc-200">
                     {formatBytes(activeDirAgg.size)}
                   </div>
                 </div>
                 <div className="rounded-xl border border-zinc-800/80 bg-zinc-950/70 p-2.5">
-                  <div className="text-[10px] text-zinc-500">Archivos</div>
+                  <div className="text-[10px] text-zinc-500">{tr('Archivos')}</div>
                   <div className="mt-1 font-semibold text-zinc-200">
                     {formatExactInt(activeDirAgg.files)}
                     <span className="ml-1 text-[10px] font-normal text-zinc-500">
@@ -631,7 +632,7 @@ export function AtlasInspectorPanel({
             <div className="mt-4">
               <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px]">
                 <span className="font-medium text-zinc-300">
-                  Reparto por tipo en{' '}
+                  {tr('Reparto por tipo en')}{' '}
                   <span className="font-mono text-zinc-100">
                     {activeDirAgg.path || activeRepo.name}
                   </span>
@@ -639,17 +640,17 @@ export function AtlasInspectorPanel({
                 <div className="flex items-center gap-2">
                   {activeBreakdown.basis === 'bytes_while_counting' && (
                     <span className="text-[10px] text-amber-300">
-                      Mostrando % por bytes mientras llegan líneas exactas
+                      {tr('Mostrando % por bytes mientras llegan líneas exactas')}
                     </span>
                   )}
                   {activeBreakdown.basis === 'bytes_no_text' && (
                     <span className="text-[10px] text-teal-300">
-                      Por bytes (carpeta de recursos)
+                      {tr('Por bytes (carpeta de recursos)')}
                     </span>
                   )}
                   {activeBreakdown.basis === 'files' && (
                     <span className="text-[10px] text-indigo-300">
-                      % sobre {formatExactInt(activeDirAgg.files)} archivos
+                      {tr('% sobre')} {formatExactInt(activeDirAgg.files)} {tr('archivos')}
                     </span>
                   )}
                   {languageFilter && (
@@ -659,7 +660,7 @@ export function AtlasInspectorPanel({
                       className="inline-flex items-center gap-1 rounded-md border border-indigo-500/40 bg-indigo-500/15 px-2 py-0.5 text-[10px] font-medium text-indigo-200 hover:bg-indigo-500/25"
                     >
                       <FilterX className="h-3 w-3" />
-                      Quitar filtro ({languageFilter})
+                      {tr('Quitar filtro (')}{translateLabel(languageFilter)})
                     </button>
                   )}
                 </div>
@@ -678,7 +679,7 @@ export function AtlasInspectorPanel({
                         onClick={() =>
                           onSelectLanguageFilter(isActive ? null : lang.language)
                         }
-                        title={`${lang.language}: ${lang.percentage.toFixed(1)}% · ${lang.files} archivos (${lang.filePercentage.toFixed(1)}%) · ${formatBytes(lang.bytes)}${!historical && lang.lines > 0 ? ` · ${formatExactInt(lang.lines)} líneas` : ''} · Clic para resaltar en el mapa`}
+                        title={tr('{0}: {1}% · {2} archivos ({3}%) · {4}{5} · Clic para resaltar en el mapa', translateLabel(lang.language), lang.percentage.toFixed(1), lang.files, lang.filePercentage.toFixed(1), formatBytes(lang.bytes), !historical && lang.lines > 0 ? tr(' · {0} líneas', formatExactInt(lang.lines)) : '')}
                         style={{
                           width: `${Math.max(lang.percentage, 1.2)}%`,
                           backgroundColor: lang.color,
@@ -699,18 +700,18 @@ export function AtlasInspectorPanel({
                       ? `${lang.percentage.toFixed(1)}%`
                       : lang.percentage > 0
                         ? `${lang.percentage.toFixed(1)}%`
-                        : `${lang.filePercentage.toFixed(1)}% arch.`;
+                        : tr('{0}% arch.', lang.filePercentage.toFixed(1));
                   const detailText =
                     metric === 'bytes'
-                      ? `${formatBytes(lang.bytes)} · ${lang.filePercentage.toFixed(1)}% arch.`
+                      ? tr('{0} · {1}% arch.', formatBytes(lang.bytes), lang.filePercentage.toFixed(1))
                       : metric === 'files'
-                        ? `${formatExactInt(lang.files)} arch. · ${formatBytes(lang.bytes)}`
+                        ? tr('{0} arch. · {1}', formatExactInt(lang.files), formatBytes(lang.bytes))
                         : lang.lines > 0
                           ? formatExactInt(metric === 'nonBlank' ? lang.nonBlank : lang.lines)
-                          : `${formatExactInt(lang.files)} arch. · ${formatBytes(lang.bytes)}`;
+                          : tr('{0} arch. · {1}', formatExactInt(lang.files), formatBytes(lang.bytes));
                   return (
                     <button
-                      key={`pill-${lang.language}`}
+                      key={`pill-${translateLabel(lang.language)}`}
                       type="button"
                       onClick={() =>
                         onSelectLanguageFilter(isActive ? null : lang.language)
@@ -728,7 +729,7 @@ export function AtlasInspectorPanel({
                         className="h-2 w-2 rounded-[2px]"
                         style={{ backgroundColor: lang.color }}
                       />
-                      <span>{lang.language}</span>
+                      <span>{translateLabel(lang.language)}</span>
                       <span className="font-mono font-semibold tabular-nums text-zinc-100">
                         {pctText}
                       </span>
@@ -747,12 +748,12 @@ export function AtlasInspectorPanel({
             <div className="mt-4 border-t border-zinc-800/80 pt-3">
               <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
                 <span className="text-[11px] font-medium text-zinc-300">
-                  Contenido directo ({childItems.length})
+                  {tr('Contenido directo (')}{childItems.length})
                 </span>
                 <div className="inline-flex items-center rounded-lg border border-zinc-800 bg-zinc-950/80 p-0.5 text-[10px]">
                   {([
-                    ['metric', metric === 'bytes' ? 'Bytes' : metric === 'files' ? 'Archivos' : 'Líneas'],
-                    ['bytes', 'Tamaño'],
+                    ['metric', metric === 'bytes' ? 'Bytes' : metric === 'files' ? tr('Archivos') : tr('Líneas')],
+                    ['bytes', tr('Tamaño')],
                     ['name', 'A–Z'],
                   ] as const).map(([key, label]) => (
                     <button
@@ -829,8 +830,8 @@ export function AtlasInspectorPanel({
                         <button
                           type="button"
                           onClick={() => onExcludeFolder(activeRepo.fullName, item.path)}
-                          title={`Omitir "${item.path}" y todo su contenido`}
-                          aria-label={`Omitir carpeta ${item.name}`}
+                          title={tr('Omitir "{0}" y todo su contenido', item.path)}
+                          aria-label={tr('Omitir carpeta {0}', item.name)}
                           className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-transparent text-zinc-500 opacity-70 transition-colors hover:border-rose-500/40 hover:bg-rose-500/15 hover:text-rose-200 group-hover:opacity-100"
                         >
                           <EyeOff className="h-3.5 w-3.5" />

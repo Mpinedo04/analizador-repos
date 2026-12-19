@@ -1,3 +1,4 @@
+import { tr, translateLabel } from '../../i18n';
 import {
   ArrowDown,
   ArrowUp,
@@ -23,11 +24,11 @@ type SortKey = 'name' | 'delta' | ComparisonMetricKey;
 const columns = METRIC_OPTIONS.filter(
   (metric) => !['globalScore', 'absorptionRate30d'].includes(metric.key)
 );
-const core: Array<[SortKey, string]> = [
-  ['name', 'Repositorio'],
-  ['globalScore', 'Salud'],
-  ['delta', 'Evolución'],
-  ['absorptionRate30d', 'Absorción'],
+const getCore = (): Array<[SortKey, string]> => [
+  ['name', tr('Repositorio')],
+  ['globalScore', tr('Salud')],
+  ['delta', tr('Evolución')],
+  ['absorptionRate30d', tr('Absorción')],
 ];
 const scores = METRIC_OPTIONS.filter((metric) =>
   ['globalScore', 'absorptionRate30d'].includes(metric.key)
@@ -55,6 +56,7 @@ export function ComparisonTable({ items, onOpenRadiography, onRemoveRepo }: Comp
     setAsc(key === sortKey ? !asc : key === 'name');
     setSortKey(key);
   };
+  const core = getCore();
   const enabled = columns.filter((metric) => extras.includes(metric.key));
   const metric = METRIC_OPTIONS.find((entry) => entry.key === sortKey);
   const rows = items
@@ -98,10 +100,10 @@ export function ComparisonTable({ items, onOpenRadiography, onRemoveRepo }: Comp
   return (
     <section className="overflow-hidden rounded-2xl border border-zinc-800 bg-surface">
       <div className="rp-toolbar p-4">
-        <h2 className="rp-label">Tabla comparativa ({items.length})</h2>
+        <h2 className="rp-label">{tr('Tabla comparativa (')}{items.length})</h2>
         <div className="flex items-center gap-2 text-xs md:hidden">
           <select
-            aria-label="Ordenar por"
+            aria-label={tr('Ordenar por')}
             value={sortKey}
             className="rounded-lg bg-zinc-800 p-2"
             onChange={(event) => toggleSort(event.target.value as SortKey)}
@@ -119,7 +121,7 @@ export function ComparisonTable({ items, onOpenRadiography, onRemoveRepo }: Comp
           </select>
           <button
             type="button"
-            aria-label="Invertir orden"
+            aria-label={tr('Invertir orden')}
             className="rp-control"
             onClick={() => setAsc(!asc)}
           >
@@ -127,7 +129,7 @@ export function ComparisonTable({ items, onOpenRadiography, onRemoveRepo }: Comp
           </button>
         </div>
         <details className="text-xs text-zinc-300">
-          <summary className="py-2 text-indigo-300">Columnas adicionales ({extras.length})</summary>
+          <summary className="py-2 text-indigo-300">{tr('Columnas adicionales (')}{extras.length})</summary>
           <div className="mt-1 flex flex-wrap gap-3">
             {columns.map((col) => (
               <label key={col.key} className="inline-flex items-center gap-1.5">
@@ -172,7 +174,7 @@ export function ComparisonTable({ items, onOpenRadiography, onRemoveRepo }: Comp
                         type="button"
                         disabled={!ready}
                         aria-expanded={open}
-                        aria-label={`Detalles de ${name}`}
+                        aria-label={tr('Detalles de {0}', name)}
                         className="flex w-full items-center gap-2 text-left hover:text-indigo-200"
                         onClick={() =>
                           setExpanded(
@@ -196,7 +198,7 @@ export function ComparisonTable({ items, onOpenRadiography, onRemoveRepo }: Comp
                                     : 'text-emerald-300'
                               }`}
                             >
-                              {diagnosis.label}
+                              {translateLabel(diagnosis.label)}
                             </span>
                           )}
                         </span>
@@ -206,7 +208,7 @@ export function ComparisonTable({ items, onOpenRadiography, onRemoveRepo }: Comp
                       cells.map((col) => (
                         <td key={col?.key ?? 'delta'} className="md:px-2 md:py-3">
                           <span className="mb-1 block text-zinc-400 md:hidden">
-                            {col?.shortLabel ?? 'Evolución'}
+                            {col?.shortLabel ?? tr('Evolución')}
                           </span>
                           {col ? (
                             <Metric metric={col} item={item} />
@@ -220,7 +222,7 @@ export function ComparisonTable({ items, onOpenRadiography, onRemoveRepo }: Comp
                         colSpan={cells.length}
                         className={item.error ? 'text-rose-300' : 'text-zinc-400'}
                       >
-                        {item.error || (item.loadingPhase === 'idle' ? 'En cola…' : 'Analizando…')}
+                        {item.error || (item.loadingPhase === 'idle' ? tr('En cola…') : tr('Analizando…'))}
                       </td>
                     )}
                     <td className="ml-auto md:pr-4">
@@ -231,11 +233,11 @@ export function ComparisonTable({ items, onOpenRadiography, onRemoveRepo }: Comp
                           onClick={() => onOpenRadiography(item)}
                           disabled={!ready}
                         >
-                          <Radar size={14} /> Radiografía
+                          <Radar size={14} /> {tr('Radiografía')}
                         </button>
                         <button
                           type="button"
-                          aria-label={`Quitar ${name}`}
+                          aria-label={tr('Quitar {0}', name)}
                           onClick={() => onRemoveRepo(name)}
                           className="rounded-lg p-2 text-zinc-400 hover:bg-rose-500/10 hover:text-rose-300"
                         >
@@ -250,7 +252,7 @@ export function ComparisonTable({ items, onOpenRadiography, onRemoveRepo }: Comp
                         <dl className="flex flex-wrap gap-5">
                           {item.metadata?.language && (
                             <div>
-                              <dt className="text-zinc-400">Lenguaje</dt>
+                              <dt className="text-zinc-400">{tr('Lenguaje')}</dt>
                               <dd>{item.metadata.language}</dd>
                             </div>
                           )}

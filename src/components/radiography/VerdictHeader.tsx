@@ -1,3 +1,4 @@
+import { tr, translateLabel } from '../../i18n';
 import {
   BarChart3,
   Calendar,
@@ -52,9 +53,9 @@ export function VerdictHeader({
     if (!health || !metrics) return;
     const summary = [
       `RepoPulse — ${metadata.fullName} (${health.globalScore}/100)`,
-      `Diagnóstico: ${health.diagnosis.label} — ${health.diagnosis.description}`,
-      `Estrellas: ${metadata.stars} | PRs abiertos: ${metrics.openPrs} | Issues abiertos: ${metrics.openIssues}`,
-      `Absorción 30d: ${Math.round(health.derived.absorptionRate30d)}% (${metrics.closed30d} cerrados / ${metrics.created30d} nuevos) | Ratio PR/Issue: ${health.derived.prIssueRatio.toFixed(2)}x | Estancados +60d: ${Math.round(health.derived.stalePercentage)}%`,
+      tr('Diagnóstico: {0} — {1}', translateLabel(health.diagnosis.label), translateLabel(health.diagnosis.description)),
+      tr('Estrellas: {0} | PRs abiertos: {1} | Issues abiertos: {2}', metadata.stars, metrics.openPrs, metrics.openIssues),
+      tr('Absorción 30d: {0}% ({1} cerrados / {2} nuevos) | Ratio PR/Issue: {3}x | Estancados +60d: {4}%', Math.round(health.derived.absorptionRate30d), metrics.closed30d, metrics.created30d, health.derived.prIssueRatio.toFixed(2), Math.round(health.derived.stalePercentage)),
       metadata.htmlUrl,
     ].join('\n');
 
@@ -93,28 +94,28 @@ export function VerdictHeader({
 
                 {metadata.archived && (
                   <span className="rounded-full border border-zinc-700 bg-zinc-800 px-2 py-0.5 text-[11px] font-medium text-zinc-300">
-                    Archivado
+                    {tr('Archivado')}
                   </span>
                 )}
 
                 {isDemo && (
                   <span className="inline-flex items-center gap-1 rounded-full border border-indigo-500/30 bg-indigo-500/10 px-2 py-0.5 text-[11px] font-medium text-indigo-300">
                     <Sparkles className="h-3 w-3" />
-                    Datos demo
+                    {tr('Datos demo')}
                   </span>
                 )}
 
                 {fromCache && !isDemo && (
                   <span className="inline-flex items-center gap-1 rounded-full border border-zinc-700/80 bg-zinc-900 px-2 py-0.5 text-[11px] text-zinc-400">
                     <Database className="h-3 w-3" />
-                    Caché 15m
+                    {tr('Caché 15m')}
                   </span>
                 )}
               </div>
 
               {metadata.description && (
                 <p className="mt-1 line-clamp-2 text-sm text-zinc-400">
-                  {metadata.description}
+                  {analysis.isDemo ? translateLabel(metadata.description) : metadata.description}
                 </p>
               )}
             </div>
@@ -132,22 +133,20 @@ export function VerdictHeader({
                 <span
                   className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-semibold ${badgeStyle}`}
                 >
-                  {health.diagnosis.label}
+                  {translateLabel(health.diagnosis.label)}
                 </span>
-                <span className="text-xs text-zinc-400">Diagnóstico automático</span>
+                <span className="text-xs text-zinc-400">{tr('Diagnóstico automático')}</span>
               </div>
-              <p className="mt-1.5 text-sm text-zinc-200">{health.diagnosis.description}</p>
+              <p className="mt-1.5 text-sm text-zinc-200">{translateLabel(health.diagnosis.description)}</p>
               {health.diagnosis.isStructuralOverride && (
                 <p className="mt-1.5 text-[11px] text-rose-300/85">
-                  Alerta estructural prioritaria: aunque el índice ponderado es{' '}
-                  <span className="font-mono font-semibold">{score}/100</span>, esta señal prevalece
-                  sobre la nota base por el riesgo directo en la cola.
+                  {tr('Alerta estructural prioritaria: aunque el índice ponderado es')}{' '}
+                  <span className="font-mono font-semibold">{score}/100</span>{tr(', esta señal prevalece sobre la nota base por el riesgo directo en la cola.')}
                 </p>
               )}
               {metadata.archived && (
                 <p className="mt-1.5 text-[11px] text-zinc-400">
-                  Repositorio archivado en solo lectura: las métricas de flujo de 30 días no
-                  reflejan desarrollo activo.
+                  {tr('Repositorio archivado en solo lectura: las métricas de flujo de 30 días no reflejan desarrollo activo.')}
                 </p>
               )}
             </div>
@@ -157,7 +156,7 @@ export function VerdictHeader({
           <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-zinc-400">
             <span className="inline-flex items-center gap-1.5 font-mono tabular-nums text-zinc-200">
               <Star className="h-3.5 w-3.5 text-amber-400" />
-              {formatCompactNumber(metadata.stars)} estrellas
+              {formatCompactNumber(metadata.stars)} {tr('estrellas')}
             </span>
             <span className="inline-flex items-center gap-1.5 font-mono tabular-nums">
               <GitFork className="h-3.5 w-3.5 text-zinc-500" />
@@ -180,7 +179,7 @@ export function VerdictHeader({
                   </span>
                 </a>
               ) : (
-                <span>Sin releases</span>
+                <span>{tr('Sin releases')}</span>
               )}
             </span>
             <span className="inline-flex items-center gap-1.5">
@@ -189,7 +188,7 @@ export function VerdictHeader({
             </span>
             <span className="inline-flex items-center gap-1.5">
               <Calendar className="h-3.5 w-3.5 text-zinc-500" />
-              Creado {formatRelativeDate(metadata.createdAt)}
+              {tr('Creado')} {formatRelativeDate(metadata.createdAt)}
             </span>
             {metadata.language && (
               <span className="rounded border border-zinc-800 bg-zinc-900 px-2 py-0.5 text-[11px] text-zinc-300">
@@ -213,12 +212,12 @@ export function VerdictHeader({
                 {isInComparator ? (
                   <>
                     <Check className="h-3 w-3" />
-                    En comparador (abrir)
+                    {tr('En comparador (abrir)')}
                   </>
                 ) : (
                   <>
                     <BarChart3 className="h-3 w-3" />
-                    Añadir al comparador
+                    {tr('Añadir al comparador')}
                   </>
                 )}
               </button>
@@ -231,12 +230,12 @@ export function VerdictHeader({
                 {copied ? (
                   <>
                     <Check className="h-3 w-3 text-emerald-400" />
-                    Resumen copiado
+                    {tr('Resumen copiado')}
                   </>
                 ) : (
                   <>
                     <Copy className="h-3 w-3" />
-                    Copiar resumen
+                    {tr('Copiar resumen')}
                   </>
                 )}
               </button>
@@ -245,11 +244,11 @@ export function VerdictHeader({
                 <button
                   type="button"
                   onClick={onOpenShareCard}
-                  title="Previsualizar y exportar tarjeta PNG 3D con la salud y el pulso ECG"
+                  title={tr('Previsualizar y exportar tarjeta PNG 3D con la salud y el pulso ECG')}
                   className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-500/35 bg-indigo-500/10 px-2.5 py-1 text-[11px] font-medium text-indigo-200 transition-colors hover:border-indigo-400/60 hover:bg-indigo-500/20 hover:text-white"
                 >
                   <ImageDown className="h-3 w-3" />
-                  Tarjeta PNG
+                  {tr('Tarjeta PNG')}
                 </button>
               )}
 
@@ -257,11 +256,11 @@ export function VerdictHeader({
                 type="button"
                 onClick={onRefresh}
                 disabled={isMetricsLoading}
-                title="Actualizar datos desde GitHub ignorando la caché"
+                title={tr('Actualizar datos desde GitHub ignorando la caché')}
                 className="inline-flex items-center gap-1 rounded-lg border border-zinc-800 bg-zinc-900/70 px-2.5 py-1 text-[11px] font-medium text-zinc-300 transition-colors hover:border-zinc-700 hover:text-zinc-100 disabled:opacity-50"
               >
                 <RefreshCw className={`h-3 w-3 ${isMetricsLoading ? 'animate-spin' : ''}`} />
-                Actualizar
+                {tr('Actualizar')}
               </button>}
             </div>
           )}
@@ -269,7 +268,7 @@ export function VerdictHeader({
 
         <div className="rp-health">
           <ScoreDial score={score} loading={isMetricsLoading} />
-          <span className="hidden text-sm font-medium text-zinc-300 md:block">Índice de salud</span>
+          <span className="hidden text-sm font-medium text-zinc-300 md:block">{tr('Índice de salud')}</span>
         </div>
       </div>
 

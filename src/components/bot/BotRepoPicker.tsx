@@ -1,3 +1,4 @@
+import { tr, translateLabel, locale } from '../../i18n';
 import {
   AlertTriangle,
   CheckSquare,
@@ -69,7 +70,7 @@ export function BotRepoPicker({
         if (!q) return true;
         return (
           r.name.toLowerCase().includes(q) ||
-          (r.description ?? '').toLowerCase().includes(q) ||
+          (isDemoMode ? translateLabel(r.description ?? '') : r.description ?? '').toLowerCase().includes(q) ||
           (r.language ?? '').toLowerCase().includes(q)
         );
       })
@@ -78,7 +79,7 @@ export function BotRepoPicker({
         if (sortBy === 'name') return a.name.localeCompare(b.name);
         return new Date(b.pushedAt).getTime() - new Date(a.pushedAt).getTime();
       });
-  }, [repos, filterQuery, hideForks, hideArchived, sortBy]);
+  }, [repos, filterQuery, hideForks, hideArchived, sortBy, isDemoMode, locale]);
 
   const atMaxLimit = selectedRepos.length >= MAX_MANUAL_BOT_REPOS;
 
@@ -96,18 +97,18 @@ export function BotRepoPicker({
         <div className="flex min-w-0 flex-[1_1_270px] flex-wrap items-center gap-2 text-[11px] [overflow-wrap:anywhere]">
           <span className="inline-flex max-w-full flex-wrap items-center gap-1.5 [overflow-wrap:anywhere] font-medium text-zinc-300">
             <FolderGit2 className="h-3.5 w-3.5 text-indigo-400" />
-            Repositorios
+            {tr('Repositorios')}
           </span>
 
           {selectedRepos.length === 0 ? (
             <span className="text-zinc-400">
-              Automático (<span className="font-mono text-zinc-200">{orgName}</span> · top{' '}
-              {MAX_MANUAL_BOT_REPOS} por backlog/actividad)
+              {tr('Automático (')}<span className="font-mono text-zinc-200">{orgName}</span> · top{' '}
+              {MAX_MANUAL_BOT_REPOS} {tr('por backlog/actividad)')}
             </span>
           ) : (
             <div className="flex flex-wrap items-center gap-1.5">
               <span className="rounded-md border border-indigo-500/40 bg-indigo-500/15 px-2 py-0.5 font-mono text-[10px] font-semibold text-indigo-200">
-                {selectedRepos.length}/{MAX_MANUAL_BOT_REPOS} elegidos
+                {selectedRepos.length}/{MAX_MANUAL_BOT_REPOS} {tr('elegidos')}
               </span>
               {selectedRepos.slice(0, 5).map((full) => {
                 const short = full.split('/')[1] ?? full;
@@ -120,7 +121,7 @@ export function BotRepoPicker({
                     <button
                       type="button"
                       onClick={() => onToggleRepo(full)}
-                      aria-label={`Quitar ${short}`}
+                      aria-label={tr('Quitar {0}', short)}
                       className="text-zinc-500 transition-colors hover:text-rose-300"
                     >
                       <X className="h-2.5 w-2.5" />
@@ -130,7 +131,7 @@ export function BotRepoPicker({
               })}
               {selectedRepos.length > 5 && (
                 <span className="font-mono text-[10px] text-zinc-500">
-                  +{selectedRepos.length - 5} más
+                  +{selectedRepos.length - 5} {tr('más')}
                 </span>
               )}
             </div>
@@ -145,7 +146,7 @@ export function BotRepoPicker({
               className="inline-flex items-center gap-1 rounded-lg bg-indigo-500 px-2.5 py-1 text-[11px] font-semibold text-white transition-colors hover:bg-indigo-400"
             >
               <Play className="h-3 w-3" />
-              Aplicar
+              {tr('Aplicar')}
             </button>
           )}
 
@@ -158,7 +159,7 @@ export function BotRepoPicker({
               }}
               className="rounded-lg border border-zinc-800 bg-zinc-900/80 px-2.5 py-1 text-[11px] font-medium text-zinc-400 transition-colors hover:border-zinc-700 hover:text-zinc-200"
             >
-              Volver a automático
+              {tr('Volver a automático')}
             </button>
           )}
 
@@ -186,12 +187,12 @@ export function BotRepoPicker({
             )}
             <span>
               {loading
-                ? `Cargando repos de ${orgName}...`
+                ? tr('Cargando repos de {0}...', orgName)
                 : expanded
-                  ? 'Ocultar selector'
+                  ? tr('Ocultar selector')
                   : selectedRepos.length > 0
-                    ? `Editar repos (${selectedRepos.length})`
-                    : `Elegir repos de ${orgName}`}
+                    ? tr('Editar repos ({0})', selectedRepos.length)
+                    : tr('Elegir repos de {0}', orgName)}
             </span>
             {!loading &&
               (expanded ? (
@@ -217,13 +218,13 @@ export function BotRepoPicker({
                 onClick={onOpenPicker}
                 className="rounded-md border border-rose-400/30 bg-rose-500/20 px-2 py-0.5 text-[11px] font-medium text-rose-100 hover:bg-rose-500/30"
               >
-                Reintentar
+                {tr('Reintentar')}
               </button>
             </div>
           ) : loading && repos.length === 0 ? (
             <div className="flex items-center justify-center gap-2 py-6 text-xs text-zinc-400">
               <Loader2 className="h-4 w-4 animate-spin text-indigo-400" />
-              <span>Listando repositorios públicos de {orgName}...</span>
+              <span>{tr('Listando repositorios públicos de')} {orgName}...</span>
             </div>
           ) : (
             <>
@@ -236,7 +237,7 @@ export function BotRepoPicker({
                       type="text"
                       value={filterQuery}
                       onChange={(e) => setFilterQuery(e.target.value)}
-                      placeholder="Filtrar por nombre o lenguaje..."
+                      placeholder={tr('Filtrar por nombre o lenguaje...')}
                       className="w-full rounded-lg border border-zinc-800 bg-[#111114] py-1.5 pl-8 pr-2.5 text-xs text-zinc-200 placeholder-zinc-500 focus:border-indigo-500/50 focus:outline-none"
                     />
                   </div>
@@ -244,8 +245,8 @@ export function BotRepoPicker({
                   <div className="inline-flex items-center rounded-lg border border-zinc-800 bg-[#111114] p-0.5 text-[11px]">
                     {(
                       [
-                        { key: 'pushed', label: 'Recientes' },
-                        { key: 'stars', label: 'Estrellas' },
+                        { key: 'pushed', label: tr('Recientes') },
+                        { key: 'stars', label: tr('Estrellas') },
                         { key: 'name', label: 'A–Z' },
                       ] as const
                     ).map((opt) => (
@@ -271,7 +272,7 @@ export function BotRepoPicker({
                       onChange={(e) => setHideForks(e.target.checked)}
                       className="h-3.5 w-3.5 rounded border-zinc-700 bg-zinc-900 accent-indigo-500"
                     />
-                    Sin forks
+                    {tr('Sin forks')}
                   </label>
 
                   <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] text-zinc-400">
@@ -281,7 +282,7 @@ export function BotRepoPicker({
                       onChange={(e) => setHideArchived(e.target.checked)}
                       className="h-3.5 w-3.5 rounded border-zinc-700 bg-zinc-900 accent-indigo-500"
                     />
-                    Sin archivados
+                    {tr('Sin archivados')}
                   </label>
                 </div>
 
@@ -305,7 +306,7 @@ export function BotRepoPicker({
                     onClick={() => onSetSelectedRepos([])}
                     className="rounded-md border border-zinc-800 bg-zinc-900 px-2 py-1 text-zinc-400 transition-colors hover:border-zinc-700 hover:text-zinc-200"
                   >
-                    Limpiar
+                    {tr('Limpiar')}
                   </button>
                 </div>
               </div>
@@ -313,8 +314,7 @@ export function BotRepoPicker({
               {/* Scrollable Checkbox Repo Grid */}
               {filteredRepos.length === 0 ? (
                 <p className="py-6 text-center text-xs text-zinc-500">
-                  Ningún repositorio de <span className="font-mono">{orgName}</span> coincide con el
-                  filtro.
+                  {tr('Ningún repositorio de')} <span className="font-mono">{orgName}</span> {tr('coincide con el filtro.')}
                 </p>
               ) : (
                 <div className="grid max-h-60 grid-cols-1 gap-2 overflow-y-auto pr-1 sm:grid-cols-2 lg:grid-cols-3">
@@ -353,7 +353,7 @@ export function BotRepoPicker({
                           </div>
                           {repo.description && (
                             <p className="mt-0.5 line-clamp-1 text-[10px] text-zinc-500">
-                              {repo.description}
+                              {isDemoMode ? translateLabel(repo.description) : repo.description}
                             </p>
                           )}
                           <div className="mt-1 flex items-center gap-2 font-mono text-[10px] text-zinc-500">
@@ -375,14 +375,14 @@ export function BotRepoPicker({
               {/* Footer Apply Strip */}
               <div className="flex flex-wrap items-center justify-between gap-2 border-t border-zinc-800/80 pt-2.5 text-[11px]">
                 <span className="text-zinc-400">
-                  {filteredRepos.length} de {repos.length} repos visibles
-                  {isDemoMode ? ' (catálogo demo storytold)' : ''} ·{' '}
+                  {filteredRepos.length} {tr('de')} {repos.length} {tr('repos visibles')}
+                  {isDemoMode ? tr(' (catálogo demo storytold)') : ''} ·{' '}
                   <strong className="font-mono text-zinc-200">
                     {selectedRepos.length}/{MAX_MANUAL_BOT_REPOS}
                   </strong>{' '}
-                  seleccionados
+                  {tr('seleccionados')}
                   {atMaxLimit && (
-                    <span className="ml-1.5 text-amber-300">(máximo {MAX_MANUAL_BOT_REPOS} por consulta)</span>
+                    <span className="ml-1.5 text-amber-300">{tr('(máximo')} {MAX_MANUAL_BOT_REPOS} {tr('por consulta)')}</span>
                   )}
                 </span>
 
@@ -393,8 +393,8 @@ export function BotRepoPicker({
                 >
                   <Play className="h-3 w-3" />
                   {selectedRepos.length > 0
-                    ? `Analizar ${selectedRepos.length} ${selectedRepos.length === 1 ? 'repo elegido' : 'repos elegidos'}`
-                    : `Analizar ${orgName} en automático`}
+                    ? tr('Analizar {0} {1}', selectedRepos.length, selectedRepos.length === 1 ? tr('repo elegido') : tr('repos elegidos'))
+                    : tr('Analizar {0} en automático', orgName)}
                 </button>
               </div>
             </>

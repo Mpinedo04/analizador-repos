@@ -1,3 +1,4 @@
+import { tr } from '../i18n';
 import type { AtlasRepoModel, GitTreeApiEntry } from '../types/github';
 import {
   countTouches,
@@ -20,9 +21,9 @@ export function atlasReader(signal: AbortSignal) {
   function page<T>(repo: AtlasRepoModel, path: string) {
     signal.throwIfAborted();
     const core = getRateLimitState().core;
-    if (getStoredToken() !== token) throw new Error('El token ha cambiado. Vuelve a abrir la vista.');
+    if (getStoredToken() !== token) throw new Error(tr('El token ha cambiado. Vuelve a abrir la vista.'));
     if (budget-- <= 0 || (core.resetAt && core.resetAt > Date.now() && core.remaining <= 8)) {
-      throw new Error('Pausa para proteger tu cuota. Prueba con menos repos o añade un token.');
+      throw new Error(tr('Pausa para proteger tu cuota. Prueba con menos repos o añade un token.'));
     }
     return fetchAtlasPage<T>(repo, path, signal);
   }
@@ -34,7 +35,7 @@ export function atlasReader(signal: AbortSignal) {
       async () => {
         const { data, next, last } = await page<Commit[]>(repo, path);
         const list = data.map((c) => ({ sha: c.sha, at: Date.parse(c.commit.committer.date) }));
-        if (list.some((c) => !Number.isFinite(c.at))) throw new Error('GitHub devolvió un commit sin fecha.');
+        if (list.some((c) => !Number.isFinite(c.at))) throw new Error(tr('GitHub devolvió un commit sin fecha.'));
         return { list, next, last };
       },
       (p) => p.list.length
@@ -131,13 +132,13 @@ export function atlasReader(signal: AbortSignal) {
   ): Promise<AtlasTrack> {
     const head = await commits(repo);
     const current = head.list[0];
-    if (!current) throw new Error(`No hay commits accesibles en ${repo.name}.`);
+    if (!current) throw new Error(tr('No hay commits accesibles en {0}.', repo.name));
     let revisions = head.list;
     if (head.next) {
-      if (head.last <= 1) throw new Error(`GitHub no indicó la primera versión de ${repo.name}.`);
+      if (head.last <= 1) throw new Error(tr('GitHub no indicó la primera versión de {0}.', repo.name));
       const tail = await commits(repo, '&page=' + head.last);
       const first = tail.list.at(-1);
-      if (!first) throw new Error(`Falta la primera versión de ${repo.name}.`);
+      if (!first) throw new Error(tr('Falta la primera versión de {0}.', repo.name));
       if (head.last === 2) revisions = [...tail.list, ...head.list];
       else {
         revisions = [first, current];
@@ -165,7 +166,7 @@ export function atlasReader(signal: AbortSignal) {
     const cuts = sampleRevisions(Array.from(distinct.values()), max);
     const samples: AtlasTrack['samples'] = [];
     for (const cut of cuts) {
-      progress(`${repo.name} · versión ${samples.length + 1}/${cuts.length}`);
+      progress(tr('{0} · versión {1}/{2}', repo.name, samples.length + 1, cuts.length));
       if (cut.sha === repo.commitSha) {
         samples.push(cut);
         continue;

@@ -1,3 +1,4 @@
+import { tr, locale } from '../../i18n';
 import { useEffect, useMemo, useState } from 'react';
 import { ChevronLeft, ChevronRight, Loader2, Sparkles } from 'lucide-react';
 import {
@@ -22,21 +23,21 @@ interface Props {
 
 const colors = { created: '#a69bff', merged: '#42d8ad', unmerged: '#f5b765', open: '#84d6ff', unknown: '#9090a5' };
 const tick = { fill: '#aaaabc', fontSize: 11 };
-const label = (ms: number) => new Date(ms).toLocaleDateString('es-ES', { day: 'numeric', month: 'short', timeZone: 'UTC' });
+const label = (ms: number) => new Date(ms).toLocaleDateString(locale, { day: 'numeric', month: 'short', timeZone: 'UTC' });
 
 function DayTooltip({ active, payload }: { active?: boolean; payload?: { payload?: PrPoint }[] }) {
   const day = payload?.[0]?.payload;
   if (!active || !day) return null;
   return (
     <div className="max-w-[200px] space-y-1 rounded-xl border border-zinc-700 bg-[#191923] p-3 text-xs text-zinc-200 shadow-xl">
-      <strong>{label(day.startMs)} {day.partial && '· parcial'}</strong>
-      <p style={{ color: colors.created }}>{day.created} {day.created === 1 ? 'entrada' : 'entradas'}</p>
-      {day.merged == null ? <p>{day.closed} {day.closed === 1 ? 'cierre' : 'cierres'}</p> : <>
-        <p style={{ color: colors.merged }}>{day.merged} con merge</p>
-        <p style={{ color: colors.unmerged }}>{day.unmerged} sin merge</p>
+      <strong>{label(day.startMs)} {day.partial && tr('· parcial')}</strong>
+      <p style={{ color: colors.created }}>{day.created} {day.created === 1 ? tr('entrada') : tr('entradas')}</p>
+      {day.merged == null ? <p>{day.closed} {day.closed === 1 ? tr('cierre') : tr('cierres')}</p> : <>
+        <p style={{ color: colors.merged }}>{day.merged} {tr('con merge')}</p>
+        <p style={{ color: colors.unmerged }}>{day.unmerged} {tr('sin merge')}</p>
       </>}
       <p className="font-semibold">Balance {signed(day.net)}</p>
-      {day.open != null && <p style={{ color: colors.open }}>{day.open} abiertos al final</p>}
+      {day.open != null && <p style={{ color: colors.open }}>{day.open} {tr('abiertos al final')}</p>}
       {day.signals.map(s => <p key={s} className="border-t border-zinc-700 pt-1">{s}</p>)}
     </div>
   );
@@ -50,12 +51,12 @@ function PrChart({ points, selected, select }: {
   const sum = (field: 'created' | 'merged' | 'unmerged' | 'unknown') =>
     points.reduce((n, d) => n + (d[field] ?? 0), 0);
   const legend: [string, string, number | null][] = [
-    ['Entradas', colors.created, sum('created')],
-    ['Con merge', colors.merged, sum('merged')],
-    ['Sin merge', colors.unmerged, sum('unmerged')],
+    [tr('Entradas'), colors.created, sum('created')],
+    [tr('Con merge'), colors.merged, sum('merged')],
+    [tr('Sin merge'), colors.unmerged, sum('unmerged')],
   ];
-  if (unknown) legend.push(['Cierre sin clasificar', colors.unknown, sum('unknown')]);
-  if (hasOpen) legend.push(['Abiertos al final', colors.open, points[points.length - 1].open]);
+  if (unknown) legend.push([tr('Cierre sin clasificar'), colors.unknown, sum('unknown')]);
+  if (hasOpen) legend.push([tr('Abiertos al final'), colors.open, points[points.length - 1].open]);
   return (
     <>
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-zinc-300">
@@ -66,7 +67,7 @@ function PrChart({ points, selected, select }: {
           </span>
         ))}
         {points.some(p => p.signals.length) && <span className="inline-flex items-center gap-1.5">
-          <i className="h-2 w-2 rounded-full bg-white ring-2 ring-violet-400/40" />Señal
+          <i className="h-2 w-2 rounded-full bg-white ring-2 ring-violet-400/40" />{tr('Señal')}
         </span>}
       </div>
       <div className="h-56 cursor-pointer sm:h-64">
@@ -103,8 +104,8 @@ function PrResults({ data, limit, history, metadata, exclude, picked, setPicked 
   data: PrBacklog; limit: number; history: RepoHistoryBundle | null; metadata: RepoMetadata; exclude: boolean;
   picked: string; setPicked: (date: string) => void;
 }) {
-  const points = useMemo(() => prTimeline(data, limit), [data, limit]);
-  if (!points.length) return <p>No hay días con cobertura suficiente.</p>;
+  const points = useMemo(() => prTimeline(data, limit), [data, limit, locale]);
+  if (!points.length) return <p>{tr('No hay días con cobertura suficiente.')}</p>;
   const highlight = points.reduce((a, b) => Math.abs(b.net) >= Math.abs(a.net) ? b : a);
   const day = points.find(p => p.date === picked) ?? highlight;
   const index = points.indexOf(day);
@@ -118,42 +119,42 @@ function PrResults({ data, limit, history, metadata, exclude, picked, setPicked 
         <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
           <strong className="font-mono text-2xl tracking-tight text-white">{signed(net)} PRs</strong>
           <span className="text-sm text-zinc-300">
-            {start != null && start >= 0 && last.open != null ? `De ${start} a ${last.open} abiertos` : 'Balance del periodo'}
+            {start != null && start >= 0 && last.open != null ? tr('De {0} a {1} abiertos', start, last.open) : tr('Balance del periodo')}
           </span>
-          <span className="text-xs text-zinc-400">{first !== last && label(first.startMs) + ' – '}{label(last.endMs)} · UTC{last.partial && (first === last ? ' · día parcial' : ' · último día parcial')}</span>
+          <span className="text-xs text-zinc-400">{first !== last && label(first.startMs) + ' – '}{label(last.endMs)} · UTC{last.partial && (first === last ? tr(' · día parcial') : tr(' · último día parcial'))}</span>
         </div>
         {points.length > 1 && highlight.net !== 0 && <button type="button" className="inline-flex items-center gap-1.5 text-xs text-violet-300 hover:text-violet-100"
           onClick={() => setPicked(highlight.date)}>
-          <Sparkles size={14} />Mayor cambio · {label(highlight.startMs)} ({signed(highlight.net)})
+          <Sparkles size={14} />{tr('Mayor cambio ·')} {label(highlight.startMs)} ({signed(highlight.net)})
         </button>}
       </div>
       <PrChart points={points} selected={day} select={setPicked} />
       <div className="space-y-3 rounded-xl border border-violet-400/20 bg-violet-400/[0.045] p-3 sm:p-4">
         <div className="rp-toolbar">
           <div className="flex items-center gap-1">
-            <button type="button" className="rp-control !px-2" aria-label="Día anterior" disabled={!index}
+            <button type="button" className="rp-control !px-2" aria-label={tr('Día anterior')} disabled={!index}
               onClick={() => setPicked(points[index - 1].date)}><ChevronLeft size={15} /></button>
-            <select className="rp-control max-w-[174px]" aria-label="Día a investigar" value={day.date} onChange={e => setPicked(e.target.value)}>
+            <select className="rp-control max-w-[174px]" aria-label={tr('Día a investigar')} value={day.date} onChange={e => setPicked(e.target.value)}>
               {points.map(p => <option key={p.date} value={p.date}>{label(p.startMs)} · {signed(p.net)}{p.signals.length ? ' ●' : ''}</option>)}
             </select>
-            <button type="button" className="rp-control !px-2" aria-label="Día siguiente" disabled={index === points.length - 1}
+            <button type="button" className="rp-control !px-2" aria-label={tr('Día siguiente')} disabled={index === points.length - 1}
               onClick={() => setPicked(points[index + 1].date)}><ChevronRight size={15} /></button>
           </div>
           <span className="text-xs text-zinc-400">
-            {day.partial ? `Día parcial · ${new Date(day.startMs).toISOString().slice(11, 16)}–${new Date(day.endMs).toISOString().slice(11, 16)} UTC` : 'Selecciona otro día en la gráfica'}
+            {day.partial ? tr('Día parcial · {0}–{1} UTC', new Date(day.startMs).toISOString().slice(11, 16), new Date(day.endMs).toISOString().slice(11, 16)) : tr('Selecciona otro día en la gráfica')}
           </span>
         </div>
         <p className="text-sm leading-relaxed text-zinc-300" aria-live="polite">
-          <strong className="text-zinc-50">{day.net === 0 ? 'Sin cambio neto.' : `La cola ${day.net < 0 ? 'bajó' : 'subió'} en ${Math.abs(day.net)} ${Math.abs(day.net) === 1 ? 'PR' : 'PRs'}.`}</strong>{' '}
-          Entradas <b style={{ color: colors.created }}>{day.created}</b> · Cierres {day.closed}
-          {day.merged != null && <> (<b style={{ color: colors.merged }}>{day.merged} con merge</b> y <b style={{ color: colors.unmerged }}>{day.unmerged} sin merge</b>)</>}.
+          <strong className="text-zinc-50">{day.net === 0 ? tr('Sin cambio neto.') : tr('La cola {0} en {1} {2}.', day.net < 0 ? tr('bajó') : tr('subió'), Math.abs(day.net), Math.abs(day.net) === 1 ? 'PR' : 'PRs')}</strong>{' '}
+          {tr('Entradas')} <b style={{ color: colors.created }}>{day.created}</b> {tr('· Cierres')} {day.closed}
+          {day.merged != null && <> (<b style={{ color: colors.merged }}>{day.merged} {tr('con merge')}</b> {tr('y')} <b style={{ color: colors.unmerged }}>{day.unmerged} {tr('sin merge')}</b>)</>}.
         </p>
         {day.signals.map(s => <p key={s} className="flex items-center gap-2 text-xs text-violet-200"><Sparkles size={14} className="shrink-0" />{s}</p>)}
         {day.closed > 0 && <PrClosureDetail key={day.date + exclude} day={day} fullName={metadata.fullName} history={history} exclude={exclude} />}
       </div>
       <p className="text-xs leading-relaxed text-zinc-400">
-        {first.open == null ? 'Faltan datos para reconstruir toda la cola. ' : ''}
-        El balance cuenta entradas menos cierres. La cola es una estimación porque GitHub solo devuelve el último cierre de cada PR.
+        {first.open == null ? tr('Faltan datos para reconstruir toda la cola. ') : ''}
+        {tr('El balance cuenta entradas menos cierres. La cola es una estimación porque GitHub solo devuelve el último cierre de cada PR.')}
       </p>
     </>
   );
@@ -179,7 +180,7 @@ export function PrBacklogChart({ metadata, open, history, graphql, loadingHistor
       if (!controller.signal.aborted) setResult(data);
     }).catch(err => {
       if (!controller.signal.aborted) setError(err instanceof GitHubApiError && err.status !== 422
-        ? err.message : 'GitHub no pudo completar el recuento de PRs.');
+        ? err.message : tr('GitHub no pudo completar el recuento de PRs.'));
     });
     return () => controller.abort();
   }, [metadata, graphql, until, exclude, retry]);
@@ -193,33 +194,33 @@ export function PrBacklogChart({ metadata, open, history, graphql, loadingHistor
         <div className="flex flex-wrap items-center gap-2">
           {[7, 14].map(n => (
             <button key={n} type="button" className="rp-control aria-pressed:!border-violet-400/50 aria-pressed:!bg-violet-500/15 aria-pressed:!text-violet-200"
-              aria-pressed={limit === n} onClick={() => setLimit(n)}>{n} días</button>
+              aria-pressed={limit === n} onClick={() => setLimit(n)}>{n} {tr('días')}</button>
           ))}
           {graphql && <form className="flex flex-wrap items-center gap-2 text-xs" onSubmit={e => { e.preventDefault(); setPicked(''); setUntil(draft); }}>
-            <label className="flex items-center gap-2">Hasta
+            <label className="flex items-center gap-2">{tr('Hasta')}
               <input type="date" className="rp-control min-w-0" required value={draft} min={metadata.createdAt.slice(0, 10)} max={today}
                 onChange={e => setDraft(e.target.value)} />
             </label>
-            {draft !== until && <button className="rp-control" type="submit">Aplicar</button>}
+            {draft !== until && <button className="rp-control" type="submit">{tr('Aplicar')}</button>}
           </form>}
         </div>
         <div className="flex items-center gap-1.5 text-xs">
           <label className="inline-flex min-h-8 cursor-pointer items-center gap-2">
             <input type="checkbox" className="h-4 w-4 accent-violet-400" checked={exclude} onChange={e => setExclude(e.target.checked)} />
-            Excluir lotes de integración
+            {tr('Excluir lotes de integración')}
           </label>
-          <InfoTooltip text="Omite PRs con «Integration batch» o «integration-batch» en el título. Los PRs individuales siguen contando, incluidos los creados por bots." />
+          <InfoTooltip text={tr('Omite PRs con «Integration batch» o «integration-batch» en el título. Los PRs individuales siguen contando, incluidos los creados por bots.')} />
         </div>
       </div>
       {history?.truncated && !graphql && <p className="text-xs leading-relaxed text-amber-200">
-        Muestra REST desde el {label(history.reliableSinceMs)} a las {new Date(history.reliableSinceMs).toISOString().slice(11, 16)} UTC. Solo se muestran los tramos cubiertos.{' '}
-        <button type="button" onClick={onOpenTokenModal} className="underline">Ampliar con token</button>
+        {tr('Muestra REST desde el')} {label(history.reliableSinceMs)} {tr('a las')} {new Date(history.reliableSinceMs).toISOString().slice(11, 16)} {tr('UTC. Solo se muestran los tramos cubiertos.')}{' '}
+        <button type="button" onClick={onOpenTokenModal} className="underline">{tr('Ampliar con token')}</button>
       </p>}
-      {error ? <div role="alert" className="space-x-2 text-amber-200">{error} <button type="button" className="rp-control" onClick={() => setRetry(n => n + 1)}>Reintentar</button></div>
-        : (graphql ? !data : loadingHistory) ? <p role="status" className="flex h-96 items-center justify-center gap-2"><Loader2 size={16} className="animate-spin" />Cargando días…</p>
+      {error ? <div role="alert" className="space-x-2 text-amber-200">{error} <button type="button" className="rp-control" onClick={() => setRetry(n => n + 1)}>{tr('Reintentar')}</button></div>
+        : (graphql ? !data : loadingHistory) ? <p role="status" className="flex h-96 items-center justify-center gap-2"><Loader2 size={16} className="animate-spin" />{tr('Cargando días…')}</p>
         : data ? <PrResults key={data.fetchedAt} data={data} limit={limit} history={graphql ? null : history} metadata={metadata}
             exclude={exclude} picked={picked} setPicked={setPicked} />
-        : <p>No se pudo obtener el histórico de PRs. <button className="underline" onClick={onOpenTokenModal}>Configurar token</button></p>}
+        : <p>{tr('No se pudo obtener el histórico de PRs.')} <button className="underline" onClick={onOpenTokenModal}>{tr('Configurar token')}</button></p>}
     </div>
   );
 }

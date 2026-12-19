@@ -1,3 +1,4 @@
+import { tr, locale } from '../i18n';
 import type { AtlasFileEntry, AtlasRepoModel } from '../types/github';
 import {
   MAX_TEXT_BYTES,
@@ -79,7 +80,7 @@ const privateImageUrlCache = new Map<string, string>();
 let cachedChars = 0;
 
 function cacheKeyFor(repo: AtlasRepoModel, file: AtlasFileEntry): string {
-  return `${repo.fullName.toLowerCase()}:${file.sha || file.path}`;
+  return `${repo.isDemo ? locale + ":" : ""}${repo.fullName.toLowerCase()}:${file.sha || file.path}`;
 }
 
 function storeInCache(key: string, text: string, isDemo: boolean): { text: string; lines: string[]; isDemo: boolean } {
@@ -198,7 +199,7 @@ export function buildDemoImageDataUrl(repo: AtlasRepoModel, file: AtlasFileEntry
     '  <circle cx="445" cy="176" r="16" fill="#fbbf24"/>',
     `  <text x="400" y="366" text-anchor="middle" fill="#f4f4f5" font-family="ui-monospace, monospace" font-size="24" font-weight="700">${title}</text>`,
     `  <text x="400" y="400" text-anchor="middle" fill="#94a3b8" font-family="ui-monospace, monospace" font-size="14">${subtitle}</text>`,
-    '  <text x="400" y="432" text-anchor="middle" fill="#5eead4" font-family="sans-serif" font-size="13">Vista previa demo offline · En repositorios reales se muestra la imagen original</text>',
+    '  <text x="400" y="432" text-anchor="middle" fill="#5eead4" font-family="sans-serif" font-size="13">' + tr('Vista previa demo offline · En repositorios reales se muestra la imagen original') + '</text>',
     '</svg>',
   ].join('\n');
   return ensureSvgDataUrl(svg);
@@ -232,7 +233,7 @@ export function buildDemoFileSource(repo: AtlasRepoModel, file: AtlasFileEntry):
       '  <circle cx="150" cy="140" r="64" fill="none" stroke="url(#rpGrad)" stroke-width="8" />',
       '  <path d="M108 144 L132 144 L144 110 L160 172 L172 134 L192 144" fill="none" stroke="#f8fafc" stroke-width="6" stroke-linecap="round" stroke-linejoin="round" />',
       `  <text x="244" y="134" fill="#f8fafc" font-family="ui-monospace, monospace" font-size="28" font-weight="700">${label}</text>`,
-      '  <text x="244" y="164" fill="#94a3b8" font-family="ui-monospace, monospace" font-size="14">Vector SVG · Demo offline</text>',
+      '  <text x="244" y="164" fill="#94a3b8" font-family="ui-monospace, monospace" font-size="14">Vector SVG · ' + tr('Demo offline') + '</text>',
       '</svg>',
     ].join('\n');
   }
@@ -244,7 +245,7 @@ export function buildDemoFileSource(repo: AtlasRepoModel, file: AtlasFileEntry):
       '  "version": "2.4.0",',
       '  "private": true,',
       '  "type": "module",',
-      `  "description": "Configuración demo de ${file.path}",`,
+      tr('  "description": "Configuración demo de {0}",', file.path),
       '  "scripts": {',
       '    "dev": "vite --port 5173",',
       '    "build": "tsc -b && vite build",',
@@ -259,22 +260,22 @@ export function buildDemoFileSource(repo: AtlasRepoModel, file: AtlasFileEntry):
     return [
       `# ${repo.name} — ${file.name}`,
       '',
-      `> Vista previa offline generada para el repositorio demo \`${repo.fullName}\`.`,
+      tr('> Vista previa offline generada para el repositorio demo `{0}`.', repo.fullName),
       '',
-      '## Arquitectura del módulo',
-      `- Ruta: \`${file.path}\``,
-      `- Tamaño real del blueprint demo: **${file.lines} líneas** (${file.nonBlank} sin vacías)`,
+      '## ' + tr('Arquitectura del módulo'),
+      tr('- Ruta: `{0}`', file.path),
+      tr('- Tamaño real del blueprint demo: **{0} líneas** ({1} sin vacías)', file.lines, file.nonBlank),
       '',
-      '## Flujo principal',
-      '1. Inicializa buffers de memoria compartida y estado determinista.',
-      '2. Procesa eventos por lotes manteniendo 60 fps constantes.',
-      '3. Expone telemetría limpia sin acoplamiento al renderizador.',
+      '## ' + tr('Flujo principal'),
+      tr('1. Inicializa buffers de memoria compartida y estado determinista.'),
+      tr('2. Procesa eventos por lotes manteniendo 60 fps constantes.'),
+      tr('3. Expone telemetría limpia sin acoplamiento al renderizador.'),
     ].join('\n');
   }
 
   if (lang === 'rust') {
     return [
-      `//! ${repo.fullName}/${file.path} (demo offline)`,
+      tr('//! {0}/{1} (demo offline)', repo.fullName, file.path),
       'use std::collections::HashMap;',
       '',
       `pub struct ${pascal} {`,
@@ -306,7 +307,7 @@ export function buildDemoFileSource(repo: AtlasRepoModel, file: AtlasFileEntry):
 
   if (lang === 'python') {
     return [
-      `# ${repo.fullName}/${file.path} (demo offline)`,
+      tr('# {0}/{1} (demo offline)', repo.fullName, file.path),
       'from dataclasses import dataclass',
       'from typing import Iterable, List',
       '',
@@ -317,7 +318,7 @@ export function buildDemoFileSource(repo: AtlasRepoModel, file: AtlasFileEntry):
       '    strict_validation: bool = True',
       '',
       `def run_${stem.toLowerCase()}(items: Iterable[dict], cfg: ${pascal}Config) -> List[dict]:`,
-      '    """Procesa un lote determinista manteniendo métricas exactas."""',
+      tr('    """Procesa un lote determinista manteniendo métricas exactas."""'),
       '    results: List[dict] = []',
       '    for idx, entry in enumerate(items):',
       '        if cfg.strict_validation and not entry:',
@@ -329,7 +330,7 @@ export function buildDemoFileSource(repo: AtlasRepoModel, file: AtlasFileEntry):
 
   if (lang === 'css' || lang === 'scss') {
     return [
-      `/* ${repo.fullName}/${file.path} (demo offline) */`,
+      tr('/* {0}/{1} (demo offline) */', repo.fullName, file.path),
       ':root {',
       '  --surface-canvas: #09090b;',
       '  --surface-card: #111114;',
@@ -350,7 +351,7 @@ export function buildDemoFileSource(repo: AtlasRepoModel, file: AtlasFileEntry):
 
   if (lang === 'wgsl' || lang === 'glsl') {
     return [
-      `// ${repo.fullName}/${file.path} (demo offline)`,
+      tr('// {0}/{1} (demo offline)', repo.fullName, file.path),
       'struct Uniforms {',
       '  viewport: vec2<f32>,',
       '  time: f32,',
@@ -370,7 +371,7 @@ export function buildDemoFileSource(repo: AtlasRepoModel, file: AtlasFileEntry):
 
   if (lang === 'c' || lang === 'c/c++ header' || lang === 'c++') {
     return [
-      `/* ${repo.fullName}/${file.path} (demo offline) */`,
+      tr('/* {0}/{1} (demo offline) */', repo.fullName, file.path),
       '#include <stdint.h>',
       '#include <stddef.h>',
       '',
@@ -392,18 +393,18 @@ export function buildDemoFileSource(repo: AtlasRepoModel, file: AtlasFileEntry):
       '#!/usr/bin/env bash',
       'set -euo pipefail',
       '',
-      `# ${repo.fullName}/${file.path} (demo offline)`,
+      tr('# {0}/{1} (demo offline)', repo.fullName, file.path),
       `REPO="${repo.fullName}"`,
-      'echo "Verificando compilación y tests para $REPO..."',
+      tr('echo "Verificando compilación y tests para $REPO..."'),
       'npm test --silent',
       'npm run build',
-      'echo "Release validada correctamente."',
+      tr('echo "Release validada correctamente."'),
     ].join('\n');
   }
 
   // Default: TypeScript / TSX / JavaScript
   return [
-    `// ${repo.fullName}/${file.path} (demo offline)`,
+    tr('// {0}/{1} (demo offline)', repo.fullName, file.path),
     `export interface ${pascal}Options {`,
     '  readonly maxConcurrency: number;',
     '  readonly budgetMs: number;',
@@ -453,18 +454,18 @@ export async function fetchAtlasFileCode(
   deps: FetchAtlasFileCodeDeps = {}
 ): Promise<AtlasCodeFetchResult> {
   if (file.symlink) {
-    return { status: 'symlink', message: 'Este archivo es un enlace simbólico (symlink).' };
+    return { status: 'symlink', message: tr('Este archivo es un enlace simbólico (symlink).') };
   }
   if (file.binary || !file.text) {
     return {
       status: 'binary',
-      message: 'Archivo binario o multimedia: no tiene código fuente legible en texto plano.',
+      message: tr('Archivo binario o multimedia: no tiene código fuente legible en texto plano.'),
     };
   }
   if (file.size > MAX_TEXT_BYTES) {
     return {
       status: 'too_large',
-      message: 'Archivo superior a 1 MB: ábrelo directamente en GitHub para evitar bloqueos.',
+      message: tr('Archivo superior a 1 MB: ábrelo directamente en GitHub para evitar bloqueos.'),
     };
   }
 
@@ -492,7 +493,7 @@ export async function fetchAtlasFileCode(
       const refOrSha = repo.commitSha || repo.ref;
       const text = await cdnFetch(repo.owner, repo.name, refOrSha, file.path, signal);
       if (text.includes('\u0000')) {
-        return { status: 'binary', message: 'El contenido contiene bytes binarios (NUL).' };
+        return { status: 'binary', message: tr('El contenido contiene bytes binarios (NUL).') };
       }
       const entry = storeInCache(cacheKeyFor(repo, file), text, false);
       return {
@@ -511,7 +512,7 @@ export async function fetchAtlasFileCode(
   try {
     const text = await restFetch(repo.owner, repo.name, file.sha, signal);
     if (text.includes('\u0000')) {
-      return { status: 'binary', message: 'El contenido contiene bytes binarios (NUL).' };
+      return { status: 'binary', message: tr('El contenido contiene bytes binarios (NUL).') };
     }
     const entry = storeInCache(cacheKeyFor(repo, file), text, false);
     return {
@@ -528,7 +529,7 @@ export async function fetchAtlasFileCode(
       message:
         err instanceof Error
           ? err.message
-          : 'No se pudo descargar el contenido del archivo desde GitHub.',
+          : tr('No se pudo descargar el contenido del archivo desde GitHub.'),
     };
   }
 }
@@ -648,7 +649,7 @@ export async function fetchAtlasFileImage(
   deps: FetchAtlasFileCodeDeps = {}
 ): Promise<AtlasImageFetchResult> {
   if (file.symlink) {
-    return { status: 'unsupported', message: 'Este archivo es un enlace simbólico (symlink).' };
+    return { status: 'unsupported', message: tr('Este archivo es un enlace simbólico (symlink).') };
   }
 
   const instant = getCachedAtlasFileImage(repo, file);
@@ -708,14 +709,14 @@ export async function fetchAtlasFileImage(
         message:
           err instanceof Error
             ? err.message
-            : 'No se pudo descargar la imagen desde GitHub.',
+            : tr('No se pudo descargar la imagen desde GitHub.'),
       };
     }
   }
 
   return {
     status: 'unsupported',
-    message: 'Este formato no admite vista previa de imagen en el navegador.',
+    message: tr('Este formato no admite vista previa de imagen en el navegador.'),
   };
 }
 
@@ -809,7 +810,7 @@ export function getCachedAtlasFileMedia(
   maxBytes?: number
 ): AtlasMediaFetchResult | null {
   if (file.symlink) {
-    return { status: 'unsupported', message: 'Este archivo es un enlace simbólico (symlink).' };
+    return { status: 'unsupported', message: tr('Este archivo es un enlace simbólico (symlink).') };
   }
   const kind = detectAtlasMediaKind(file.path);
   if (!kind) return null;
@@ -819,7 +820,7 @@ export function getCachedAtlasFileMedia(
   if (file.size > limit && !repo.isDemo) {
     return {
       status: 'too_large',
-      message: `El archivo pesa ${formatBytes(file.size)} (límite seguro del visor: ${formatBytes(limit)}). Puedes descargarlo o abrirlo directamente en GitHub.`,
+      message: tr('El archivo pesa {0} (límite seguro del visor: {1}). Puedes descargarlo o abrirlo directamente en GitHub.', formatBytes(file.size), formatBytes(limit)),
     };
   }
 
@@ -881,7 +882,7 @@ export async function fetchAtlasFileMedia(
   if (!kind || file.symlink) {
     return {
       status: 'unsupported',
-      message: 'Este formato no admite vista previa multimedia interactiva en el navegador.',
+      message: tr('Este formato no admite vista previa multimedia interactiva en el navegador.'),
     };
   }
 
@@ -895,7 +896,7 @@ export async function fetchAtlasFileMedia(
   if (file.size > restLimit) {
     return {
       status: 'too_large',
-      message: `El archivo privado pesa ${formatBytes(file.size)} (límite seguro vía REST: ${formatBytes(restLimit)}).`,
+      message: tr('El archivo privado pesa {0} (límite seguro vía REST: {1}).', formatBytes(file.size), formatBytes(restLimit)),
     };
   }
 
@@ -920,7 +921,7 @@ export async function fetchAtlasFileMedia(
       message:
         err instanceof Error
           ? err.message
-          : 'No se pudo descargar el recurso multimedia desde GitHub.',
+          : tr('No se pudo descargar el recurso multimedia desde GitHub.'),
     };
   }
 }

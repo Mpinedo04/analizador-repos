@@ -1,3 +1,4 @@
+import { tr, translateLabel, locale } from '../i18n';
 import { ArrowRight, GitMerge, GitPullRequest, RadioTower, Sparkles } from 'lucide-react';
 import { useMemo } from 'react';
 import { handleGlowPointerMove } from '../hooks/useSlidingIndicator';
@@ -13,33 +14,33 @@ import { ScoreDial } from './ScoreDial';
 
 const examples = {
   radiography: {
-    title: '¿Por qué ha bajado la nota?',
-    text: 'Hay más PRs en espera y el equipo cierra menos de la mitad de lo que entra. Explora el peso de cada cambio y simula una mejora.',
-    link: 'Ver radiografía de ejemplo',
+    get title() { return tr('¿Por qué ha bajado la nota?'); },
+    get text() { return tr('Hay más PRs en espera y el equipo cierra menos de la mitad de lo que entra. Explora el peso de cada cambio y simula una mejora.'); },
+    get link() { return tr('Ver radiografía de ejemplo'); },
     label: 'storytold/craft-anything',
   },
   profile: {
-    title: '¿Dónde se concentra el trabajo?',
-    text: 'Explora el Radar de Atención de Storytold para ver qué proyectos concentran los cierres y cuáles comparten desarrolladores.',
-    link: 'Explorar el Radar',
+    get title() { return tr('¿Dónde se concentra el trabajo?'); },
+    get text() { return tr('Explora el Radar de Atención de Storytold para ver qué proyectos concentran los cierres y cuáles comparten desarrolladores.'); },
+    get link() { return tr('Explorar el Radar'); },
     label: 'storytold',
   },
   comparator: {
-    title: '¿Qué proyecto necesita más atención?',
-    text: 'Compara los cinco repositorios de Storytold y descubre cómo cambian de posición al ordenar por salud, absorción o carga de trabajo.',
-    link: 'Ver comparativa de ejemplo',
+    get title() { return tr('¿Qué proyecto necesita más atención?'); },
+    get text() { return tr('Compara los cinco repositorios de Storytold y descubre cómo cambian de posición al ordenar por salud, absorción o carga de trabajo.'); },
+    get link() { return tr('Ver comparativa de ejemplo'); },
     label: 'storytold',
   },
   bot: {
-    title: '¿Ayuda el bot a reducir la cola?',
-    text: 'Sigue la ruta de AutoCraft entre proyectos y compara las entradas y los cierres antes y después de su llegada.',
-    link: 'Ver informe de ejemplo',
+    get title() { return tr('¿Ayuda el bot a reducir la cola?'); },
+    get text() { return tr('Sigue la ruta de AutoCraft entre proyectos y compara las entradas y los cierres antes y después de su llegada.'); },
+    get link() { return tr('Ver informe de ejemplo'); },
     label: 'autocraft-bot[bot]',
   },
   atlas: {
-    title: '¿De qué está hecho cada proyecto?',
-    text: 'Compara cinco repos de Storytold en 2D y 3D. Localiza los archivos más activos o reproduce la evolución de los proyectos.',
-    link: 'Explorar mapa de ejemplo',
+    get title() { return tr('¿De qué está hecho cada proyecto?'); },
+    get text() { return tr('Compara cinco repos de Storytold en 2D y 3D. Localiza los archivos más activos o reproduce la evolución de los proyectos.'); },
+    get link() { return tr('Explorar mapa de ejemplo'); },
     label: '5 repos · storytold',
   },
 };
@@ -48,36 +49,36 @@ function ExampleChange() {
   const change = getRepoChange(getDemoRepoAnalysis(examples.radiography.label));
   if (!change) return null;
   const { prior, current, delta, before, after } = change;
-  const percent = (n: number) => n.toLocaleString('es-ES') + '%';
+  const percent = (n: number) => n.toLocaleString(locale) + '%';
   return (
     <div className="rp-example-change">
       <ScoreDial score={after.globalScore} />
       <table className="w-full text-right font-mono text-sm">
         <thead className="font-sans text-xs text-zinc-400">
           <tr>
-            <th className="text-left font-medium">Medición</th>
-            <th className="font-medium">Hace 7 días</th>
-            <th className="font-medium">Hoy</th>
+            <th className="text-left font-medium">{tr('Medición')}</th>
+            <th className="font-medium">{tr('Hace 7 días')}</th>
+            <th className="font-medium">{tr('Hoy')}</th>
           </tr>
         </thead>
         <tbody className="divide-y divide-white/[.075]">
           <tr>
             <th scope="row" className="py-2.5 text-left font-sans font-medium">
-              Salud <ScoreChange delta={delta} />
+              {tr('Salud')} <ScoreChange delta={delta} />
             </th>
             <td className="text-zinc-400">{before.globalScore}</td>
             <td className="font-semibold text-amber-300">{after.globalScore}</td>
           </tr>
           <tr>
             <th scope="row" className="py-2.5 text-left font-sans font-medium">
-              PRs abiertos
+              {tr('PRs abiertos')}
             </th>
             <td className="text-zinc-400">{prior.openPrs}</td>
             <td>{current.openPrs}</td>
           </tr>
           <tr>
             <th scope="row" className="py-2.5 text-left font-sans font-medium">
-              Absorción
+              {tr('Absorción')}
             </th>
             <td className="text-zinc-400">{percent(before.derived.absorptionRate30d)}</td>
             <td>{percent(after.derived.absorptionRate30d)}</td>
@@ -102,7 +103,7 @@ function ExampleBars({ profile }: { profile: boolean }) {
   return (
     <div className="space-y-2.5">
       <p className="text-xs font-medium text-zinc-400">
-        {profile ? 'Reparto de cierres · 30 días' : 'Índice de salud · sobre 100'}
+        {profile ? tr('Reparto de cierres · 30 días') : tr('Índice de salud · sobre 100')}
       </p>
       {rows.map(({ label, value }) => (
         <div
@@ -139,13 +140,13 @@ function ExampleBot() {
     return buildDemoBotMonitorReport(fromMs, toMs).totals;
   }, []);
   const stats = [
-    [GitPullRequest, 'PRs creados', totals.prsCreated, '#a8a0ff'],
-    [GitMerge, 'Fusionados', totals.prsMerged, '#59dfba'],
+    [GitPullRequest, tr('PRs creados'), totals.prsCreated, '#a8a0ff'],
+    [GitMerge, tr('Fusionados'), totals.prsMerged, '#59dfba'],
     [RadioTower, 'Repos', totals.reposVisited, '#75c6ff'],
   ] as const;
   return (
     <div>
-      <p className="mb-4 text-xs text-zinc-400">Actividad de ejemplo · 30 días</p>
+      <p className="mb-4 text-xs text-zinc-400">{tr('Actividad de ejemplo · 30 días')}</p>
       <div className="grid grid-cols-3">
         {stats.map(([Icon, label, value, color]) => (
           <div key={label} className="flex flex-col gap-1">
@@ -186,9 +187,9 @@ function ExampleAtlas() {
   return (
     <div className="space-y-2.5">
       <div className="flex items-center justify-between gap-2 text-xs">
-        <span className="font-medium text-zinc-400">Líneas exactas · escala compartida</span>
+        <span className="font-medium text-zinc-400">{tr('Líneas exactas · escala compartida')}</span>
         <span className="font-mono text-emerald-300">
-          {formatExactInt(summary.totalLines)} líneas
+          {formatExactInt(summary.totalLines)} {tr('líneas')}
         </span>
       </div>
       {summary.rows.map((row) => (
@@ -222,7 +223,7 @@ function ExampleAtlas() {
               className="h-2 w-2 rounded-sm"
               style={{ backgroundColor: lang.color }}
             />
-            {lang.language} {lang.percentage.toFixed(0)}%
+            {translateLabel(lang.language)} {lang.percentage.toFixed(0)}%
           </span>
         ))}
       </div>
@@ -240,7 +241,7 @@ export function DemoSpotlight({ mode, onOpen }: { mode: AppMode; onOpen: () => v
       <div>
         <div className="mb-3 flex flex-wrap items-center gap-2.5 text-xs">
           <span className="inline-flex items-center gap-1.5 font-medium text-[#c2afff]">
-            <Sparkles size={15} /> Demo sin conexión
+            <Sparkles size={15} /> {tr('Demo sin conexión')}
           </span>
           <span className="text-zinc-500">/</span>
           <span className="font-mono text-zinc-400">{item.label}</span>

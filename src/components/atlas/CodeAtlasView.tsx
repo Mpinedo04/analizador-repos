@@ -1,3 +1,4 @@
+import { type Message, tr, translateLabel, locale } from '../../i18n';
 import {
   AlertTriangle,
   ArrowUpRight,
@@ -303,7 +304,7 @@ export function CodeAtlasView({
   const [topologyVersion, setTopologyVersion] = useState(0);
   const hydratingSubtreesRef = useRef<Set<string>>(new Set());
   const rawTreesByRepoRef = useRef<Map<string, CachedGitTree>>(new Map());
-  const [formError, setFormError] = useState<string | null>(null);
+  const [formError, setFormError] = useState<Message | null>(null);
   const [apiError, setApiError] = useState<{
     message: string;
     isRateLimit: boolean;
@@ -448,6 +449,7 @@ export function CodeAtlasView({
     lastGraphNodeCountRef.current = built.nodes.length;
     return built;
   }, [
+    locale,
     visibleRepos,
     graphRevisions,
     topologyVersion,
@@ -531,10 +533,10 @@ export function CodeAtlasView({
         const t = targets[i];
         setLoadingLabel(
           targets.length > 1
-            ? `Cargando árbol ${i + 1}/${targets.length}: ${t.fullName}`
+            ? tr('Cargando árbol {0}/{1}: {2}', i + 1, targets.length, t.fullName)
             : cleanExcluded.length > 0
-              ? `Cargando ${t.fullName} (omitiendo ${cleanExcluded.join(', ')})…`
-              : `Cargando árbol de ${t.fullName}…`
+              ? tr('Cargando {0} (omitiendo {1})…', t.fullName, cleanExcluded.join(', '))
+              : tr('Cargando árbol de {0}…', t.fullName)
         );
         try {
           const tree = await fetchRepoGitTree(t.owner, t.repo, {
@@ -553,7 +555,7 @@ export function CodeAtlasView({
             message:
               err instanceof GitHubApiError
                 ? err.message
-                : `No se pudo cargar el árbol de "${t.fullName}".`,
+                : tr('No se pudo cargar el árbol de "{0}".', t.fullName),
             isRateLimit,
             resetAt: err instanceof GitHubApiError ? err.resetAt : null,
           };
@@ -665,7 +667,7 @@ export function CodeAtlasView({
         message:
           err instanceof GitHubApiError
             ? err.message
-            : `No se pudieron listar los repos de "${parsed}".`,
+            : tr('No se pudieron listar los repos de "{0}".', parsed),
         isRateLimit: err instanceof GitHubApiError && err.type === 'rate_limit',
         resetAt: err instanceof GitHubApiError ? err.resetAt : null,
       });
@@ -715,7 +717,7 @@ export function CodeAtlasView({
       const dedupeKey = `${model.fullName.toLowerCase()}::${dirPath}`;
       if (hydratingSubtreesRef.current.has(dedupeKey)) return;
       hydratingSubtreesRef.current.add(dedupeKey);
-      setHydratingSubtreeLabel(`Cargando subárbol ${dirPath || model.fullName}…`);
+      setHydratingSubtreeLabel(tr('Cargando subárbol {0}…', dirPath || model.fullName));
 
       try {
         const res = await fetchRepoSubtree(model.owner, model.name, dirPath, treeSha, {
@@ -757,7 +759,7 @@ export function CodeAtlasView({
             message:
               err instanceof GitHubApiError
                 ? err.message
-                : `No se pudo completar la carpeta "${dirPath || model.fullName}".`,
+                : tr('No se pudo completar la carpeta "{0}".', dirPath || model.fullName),
             isRateLimit: err instanceof GitHubApiError && err.type === 'rate_limit',
             resetAt: err instanceof GitHubApiError ? err.resetAt : null,
           });
@@ -1020,7 +1022,7 @@ export function CodeAtlasView({
       }
       if (hitSafetyCap) {
         setCacheNotice(
-          `Se desplegaron ${newlyOpenedDirPaths.length} subcarpetas dentro de "${dirPath || model.name}" (pulsa otra vez "Toda la rama" para abrir más sin saturar el lienzo).`
+          tr('Se desplegaron {0} subcarpetas dentro de "{1}" (pulsa otra vez "Toda la rama" para abrir más sin saturar el lienzo).', newlyOpenedDirPaths.length, dirPath || model.name)
         );
         setTimeout(() => setCacheNotice(null), 4500);
       }
@@ -1121,7 +1123,7 @@ export function CodeAtlasView({
         setWalkLocation({ kind: 'dir', repoFullName: prevModel.fullName, dirPath: parentPath, wing: 0 });
       }
 
-      setCacheNotice(`Carpeta "${dirPath}" omitida en ${prevModel.fullName}.`);
+      setCacheNotice(tr('Carpeta "{0}" omitida en {1}.', dirPath, prevModel.fullName));
       setTimeout(() => setCacheNotice(null), 3500);
     },
     [repos, expandedKeys, expandedClusterKeys, selectedNode, walkLocation, rebuildModelWithExclusions]
@@ -1163,8 +1165,8 @@ export function CodeAtlasView({
         rebuildModelWithExclusions(prevModel, rawTree, nextExcluded);
         setCacheNotice(
           dirPattern === null
-            ? `Todas las carpetas omitidas restauradas en ${prevModel.fullName}.`
-            : `Carpeta "${dirPattern}" restaurada en ${prevModel.fullName}.`
+            ? tr('Todas las carpetas omitidas restauradas en {0}.', prevModel.fullName)
+            : tr('Carpeta "{0}" restaurada en {1}.', dirPattern, prevModel.fullName)
         );
         setTimeout(() => setCacheNotice(null), 3500);
       }
@@ -1241,7 +1243,7 @@ export function CodeAtlasView({
   const handleClearLocCache = () => {
     const cleared = clearLocCache();
     setLocCacheCount(0);
-    setCacheNotice(`Caché de líneas vaciada (${formatExactInt(cleared)} SHAs eliminados).`);
+    setCacheNotice(tr('Caché de líneas vaciada ({0} SHAs eliminados).', formatExactInt(cleared)));
     setTimeout(() => setCacheNotice(null), 4000);
   };
 
@@ -1536,7 +1538,7 @@ export function CodeAtlasView({
               kind: 'dir',
               path: dir.path,
               name: `${repo.name}/${dir.path}`,
-              detail: `${dir.files} archivos · ${formatBytes(dir.size)}`,
+              detail: tr('{0} archivos · {1}', dir.files, formatBytes(dir.size)),
             });
           }
           for (const file of repo.files.values()) {
@@ -1546,7 +1548,7 @@ export function CodeAtlasView({
               kind: 'file',
               path: file.path,
               name: file.name,
-              detail: `${repo.name}/${file.path} · ${file.language}`,
+              detail: `${repo.name}/${file.path} · ${translateLabel(file.language)}`,
             });
           }
         }
@@ -1587,14 +1589,14 @@ export function CodeAtlasView({
       {hasRepos && (
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-3 text-xs">
-            <span className="font-semibold text-zinc-100">Añadir o cambiar repositorios</span>
+            <span className="font-semibold text-zinc-100">{tr('Añadir o cambiar repositorios')}</span>
             <button
               type="button"
               onClick={handleLoadDemoFamily}
               className="inline-flex items-center gap-1 text-[11px] font-medium text-indigo-300 hover:text-indigo-200"
             >
               <Sparkles className="h-3 w-3" />
-              Cargar demo (5 repos storytold)
+              {tr('Cargar demo (5 repos storytold)')}
             </button>
             {importableRepoNames.length > 0 && (
               <button
@@ -1603,19 +1605,19 @@ export function CodeAtlasView({
                 className="inline-flex items-center gap-1 text-[11px] font-medium text-sky-300 hover:text-sky-200"
               >
                 <Import className="h-3 w-3" />
-                Traer {importableRepoNames.length}{' '}
-                {importableRepoNames.length === 1 ? 'repo abierto' : 'repos abiertos'}
+                {tr('Traer')} {importableRepoNames.length}{' '}
+                {importableRepoNames.length === 1 ? tr('repo abierto') : tr('repos abiertos')}
               </button>
             )}
           </div>
           <button
             type="button"
             onClick={() => setAddPanelOpen(false)}
-            aria-label="Cerrar selector de repositorios"
+            aria-label={tr('Cerrar selector de repositorios')}
             className="inline-flex items-center gap-1 rounded-lg border border-zinc-800 px-2 py-1 text-[11px] text-zinc-400 hover:border-zinc-700 hover:text-white"
           >
             <X className="h-3 w-3" />
-            Cerrar
+            {tr('Cerrar')}
           </button>
         </div>
       )}
@@ -1629,7 +1631,7 @@ export function CodeAtlasView({
                 htmlFor="atlas-repo-input"
                 className="mb-2 block text-xs font-medium text-zinc-300"
               >
-                Añadir repositorio al espacio (puedes meter varios)
+                {tr('Añadir repositorio al espacio (puedes meter varios)')}
               </label>
               <div className="flex gap-2">
                 <input
@@ -1640,7 +1642,7 @@ export function CodeAtlasView({
                     setRepoInput(e.target.value);
                     if (formError) setFormError(null);
                   }}
-                  placeholder="owner/repo o URL de GitHub…"
+                  placeholder={tr('owner/repo o URL de GitHub…')}
                   className="min-w-0 flex-1 rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-2 font-mono text-xs text-zinc-100 placeholder-zinc-500 focus:border-indigo-500 focus:outline-none"
                 />
                 <button
@@ -1649,7 +1651,7 @@ export function CodeAtlasView({
                   className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-indigo-500 px-3.5 py-2 text-xs font-medium text-white transition-colors hover:bg-indigo-400 disabled:opacity-50"
                 >
                   <Plus className="h-3.5 w-3.5" />
-                  Añadir
+                  {tr('Añadir')}
                 </button>
               </div>
               <div className="mt-2.5">
@@ -1658,18 +1660,18 @@ export function CodeAtlasView({
                   className="mb-1 flex items-center gap-1.5 text-[11px] text-zinc-400"
                 >
                   <EyeOff className="h-3 w-3 text-rose-400" />
-                  Omitir carpetas al cargar <span className="text-zinc-500">(opcional)</span>
+                  {tr('Omitir carpetas al cargar')} <span className="text-zinc-500">{tr('(opcional)')}</span>
                 </label>
                 <input
                   id="atlas-exclude-input"
                   type="text"
                   value={excludeInput}
                   onChange={(e) => setExcludeInput(e.target.value)}
-                  placeholder="ej. lean, vendor, dist (separadas por coma)"
+                  placeholder={tr('ej. lean, vendor, dist (separadas por coma)')}
                   className="w-full rounded-lg border border-zinc-800/90 bg-zinc-900/90 px-2.5 py-1.5 font-mono text-[11px] text-zinc-100 placeholder-zinc-500 focus:border-rose-400/60 focus:outline-none"
                 />
                 <p className="mt-1 text-[10px] text-zinc-500">
-                  Ideal para repos gigantes: las carpetas indicadas ni se descargan ni se cuentan. También puedes omitir cualquier carpeta luego desde el mapa o el Inspector.
+                  {tr('Ideal para repos gigantes: las carpetas indicadas ni se descargan ni se cuentan. También puedes omitir cualquier carpeta luego desde el mapa o el Inspector.')}
                 </p>
               </div>
             </form>
@@ -1684,7 +1686,7 @@ export function CodeAtlasView({
                   htmlFor="atlas-org-input"
                   className="text-xs font-medium text-zinc-300"
                 >
-                  Elegir varios repos de una organización o usuario
+                  {tr('Elegir varios repos de una organización o usuario')}
                 </label>
                 {!hasToken && (
                   <button
@@ -1693,7 +1695,7 @@ export function CodeAtlasView({
                     className="inline-flex items-center gap-1 text-[11px] text-amber-400 hover:underline"
                   >
                     <KeyRound className="h-3 w-3" />
-                    Token recomendado
+                    {tr('Token recomendado')}
                   </button>
                 )}
               </div>
@@ -1706,7 +1708,7 @@ export function CodeAtlasView({
                     setOrgInput(e.target.value);
                     if (formError) setFormError(null);
                   }}
-                  placeholder="Ej. storytold, vercel, tailwindlabs…"
+                  placeholder={tr('Ej. storytold, vercel, tailwindlabs…')}
                   className="min-w-0 flex-1 rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-2 font-mono text-xs text-zinc-100 placeholder-zinc-500 focus:border-indigo-500 focus:outline-none"
                 />
                 <button
@@ -1719,7 +1721,7 @@ export function CodeAtlasView({
                   ) : (
                     <Building2 className="h-3.5 w-3.5" />
                   )}
-                  Elegir repos
+                  {tr('Elegir repos')}
                 </button>
               </div>
             </form>
@@ -1730,7 +1732,7 @@ export function CodeAtlasView({
             <div className="mt-3 flex flex-wrap items-center gap-1.5 border-t border-zinc-800/70 pt-3 text-[11px]">
               <span className="inline-flex items-center gap-1 text-zinc-500">
                 <Bookmark className="h-3 w-3" />
-                Tus listas:
+                {tr('Tus listas:')}
               </span>
               {watchlists.map((wl) => (
                 <button
@@ -1747,7 +1749,7 @@ export function CodeAtlasView({
             </div>
           )}
 
-          {formError && <p className="mt-2.5 text-xs text-rose-400">{formError}</p>}
+          {formError && <p className="mt-2.5 text-xs text-rose-400">{tr(formError)}</p>}
 
           {/* Collapsible Org Multi-Repo Checkbox Selector */}
           {orgPickerOpen && (
@@ -1755,15 +1757,15 @@ export function CodeAtlasView({
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="text-xs font-semibold text-zinc-100">
                   {orgPickerLoading
-                    ? 'Listando repositorios…'
-                    : `Repositorios de @${orgPickerLogin} (${filteredOrgRepos.length})`}
+                    ? tr('Listando repositorios…')
+                    : tr('Repositorios de @{0} ({1})', orgPickerLogin ?? '', filteredOrgRepos.length)}
                 </div>
                 <button
                   type="button"
                   onClick={() => setOrgPickerOpen(false)}
                   className="inline-flex items-center gap-1 text-[11px] text-zinc-400 hover:text-zinc-200"
                 >
-                  Cerrar
+                  {tr('Cerrar')}
                   <ChevronUp className="h-3.5 w-3.5" />
                 </button>
               </div>
@@ -1771,7 +1773,7 @@ export function CodeAtlasView({
               {orgPickerLoading ? (
                 <div className="flex h-28 items-center justify-center gap-2 text-xs text-indigo-300">
                   <Loader2 className="h-4 w-4 animate-spin" />
-                  Consultando repositorios públicos…
+                  {tr('Consultando repositorios públicos…')}
                 </div>
               ) : (
                 <>
@@ -1781,7 +1783,7 @@ export function CodeAtlasView({
                         type="text"
                         value={orgFilter}
                         onChange={(e) => setOrgFilter(e.target.value)}
-                        placeholder="Filtrar por nombre o lenguaje…"
+                        placeholder={tr('Filtrar por nombre o lenguaje…')}
                         className="w-44 rounded-lg border border-zinc-800 bg-zinc-900 px-2.5 py-1 text-xs text-zinc-100 placeholder-zinc-500 focus:border-indigo-500 focus:outline-none"
                       />
                       <select
@@ -1789,8 +1791,8 @@ export function CodeAtlasView({
                         onChange={(e) => setOrgSort(e.target.value as 'pushed' | 'stars' | 'name')}
                         className="rounded-lg border border-zinc-800 bg-zinc-900 px-2 py-1 text-xs text-zinc-200"
                       >
-                        <option value="pushed">Último push</option>
-                        <option value="stars">Más estrellas</option>
+                        <option value="pushed">{tr('Último push')}</option>
+                        <option value="stars">{tr('Más estrellas')}</option>
                         <option value="name">A–Z</option>
                       </select>
                       <label className="inline-flex cursor-pointer items-center gap-1 text-[11px] text-zinc-300">
@@ -1800,7 +1802,7 @@ export function CodeAtlasView({
                           onChange={(e) => setOrgHideForks(e.target.checked)}
                           className="accent-indigo-500"
                         />
-                        Sin forks
+                        {tr('Sin forks')}
                       </label>
                       <label className="inline-flex cursor-pointer items-center gap-1 text-[11px] text-zinc-300">
                         <input
@@ -1809,7 +1811,7 @@ export function CodeAtlasView({
                           onChange={(e) => setOrgHideArchived(e.target.checked)}
                           className="accent-indigo-500"
                         />
-                        Sin archivados
+                        {tr('Sin archivados')}
                       </label>
                     </div>
 
@@ -1841,7 +1843,7 @@ export function CodeAtlasView({
                         onClick={() => setOrgSelected(new Set())}
                         className="rounded border border-zinc-800 px-2 py-0.5 text-zinc-400 hover:text-rose-300"
                       >
-                        Limpiar
+                        {tr('Limpiar')}
                       </button>
                     </div>
                   </div>
@@ -1891,7 +1893,7 @@ export function CodeAtlasView({
 
                   <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-zinc-800/70 pt-2.5">
                     <span className="text-[11px] text-zinc-400">
-                      <strong className="font-mono text-zinc-100">{orgSelected.size}</strong> seleccionados (máx. {MAX_MULTI_REPOS} a la vez)
+                      <strong className="font-mono text-zinc-100">{orgSelected.size}</strong> {tr('seleccionados (máx.')} {MAX_MULTI_REPOS} {tr('a la vez)')}
                     </span>
                     <button
                       type="button"
@@ -1899,7 +1901,7 @@ export function CodeAtlasView({
                       onClick={handleLoadOrgSelected}
                       className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-500 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-indigo-400 disabled:opacity-40"
                     >
-                      Cargar seleccionados ({orgSelected.size})
+                      {tr('Cargar seleccionados (')}{orgSelected.size})
                     </button>
                   </div>
                 </>
@@ -1915,11 +1917,11 @@ export function CodeAtlasView({
       <div className="mx-auto max-w-[1160px] space-y-5 py-2.5">
         <QueryPanel
           mode="atlas"
-          demoLabel="Probar demo (5 repos storytold)"
+          demoLabel={tr('Probar demo (5 repos storytold)')}
           onDemo={handleLoadDemoFamily}
           result={null}
-          title="Tamaño de repositorios"
-          editLabel="Añadir o cambiar repos"
+          title={tr('Tamaño de repositorios')}
+          editLabel={tr('Añadir o cambiar repos')}
           actions={
             importableRepoNames.length > 0 ? (
               <button
@@ -1928,8 +1930,8 @@ export function CodeAtlasView({
                 className="inline-flex items-center gap-1.5 text-xs font-medium text-sky-300 hover:text-sky-200"
               >
                 <Import className="h-3.5 w-3.5" />
-                Traer {importableRepoNames.length}{' '}
-                {importableRepoNames.length === 1 ? 'repo abierto' : 'repos abiertos'}
+                {tr('Traer')} {importableRepoNames.length}{' '}
+                {importableRepoNames.length === 1 ? tr('repo abierto') : tr('repos abiertos')}
               </button>
             ) : undefined
           }
@@ -2002,7 +2004,7 @@ export function CodeAtlasView({
                     type="button"
                     onClick={() => toggleRepoVisibility(repo.fullName)}
                     onDoubleClick={() => soloRepo(repo.fullName)}
-                    title="Clic: ocultar/mostrar · Doble clic: aislar"
+                    title={tr('Clic: ocultar/mostrar · Doble clic: aislar')}
                     aria-pressed={isVisible}
                     className="inline-flex items-center gap-1.5 px-2 py-1"
                   >
@@ -2027,24 +2029,24 @@ export function CodeAtlasView({
                       </span>
                     )}
                     {historical ? (
-                      !root && isVisible && <span className="text-[10px] text-zinc-500">Sin versión</span>
+                      !root && isVisible && <span className="text-[10px] text-zinc-500">{tr('Sin versión')}</span>
                     ) : isExact ? (
                       <CheckCircle2
                         className="h-3 w-3 text-emerald-400"
-                        aria-label="100% exacto"
+                        aria-label={tr('100% exacto')}
                       />
                     ) : (
                       <Loader2
                         className="h-3 w-3 animate-spin text-amber-300"
-                        aria-label="Contando líneas exactas"
+                        aria-label={tr('Contando líneas exactas')}
                       />
                     )}
                   </button>
                   <button
                     type="button"
                     onClick={() => onOpenRadiography(repo.fullName, repo.isDemo)}
-                    title={`Abrir Radiografía de ${repo.fullName}`}
-                    aria-label={`Abrir Radiografía de ${repo.fullName}`}
+                    title={tr('Abrir Radiografía de {0}', repo.fullName)}
+                    aria-label={tr('Abrir Radiografía de {0}', repo.fullName)}
                     className="border-l border-zinc-800 px-1 py-1 text-zinc-500 hover:text-indigo-300"
                   >
                     <ArrowUpRight className="h-3 w-3" />
@@ -2052,8 +2054,8 @@ export function CodeAtlasView({
                   <button
                     type="button"
                     onClick={() => removeRepo(repo.fullName)}
-                    title={`Quitar ${repo.fullName}`}
-                    aria-label={`Quitar ${repo.fullName}`}
+                    title={tr('Quitar {0}', repo.fullName)}
+                    aria-label={tr('Quitar {0}', repo.fullName)}
                     className="border-l border-zinc-800 px-1 py-1 text-zinc-500 hover:text-rose-400"
                   >
                     <X className="h-3 w-3" />
@@ -2071,7 +2073,7 @@ export function CodeAtlasView({
                 }}
                 className="rounded-lg border border-indigo-500/40 bg-indigo-500/15 px-2 py-1 text-[10px] font-medium text-indigo-200 hover:bg-indigo-500/25"
               >
-                Ver todos ({repos.length})
+                {tr('Ver todos (')}{repos.length})
               </button>
             )}
           </div>
@@ -2083,7 +2085,7 @@ export function CodeAtlasView({
                 {globalProgress.pendingFiles === 0 ? (
                   <span className="hidden items-center gap-1 font-medium text-emerald-300 xl:inline-flex">
                     <CheckCircle2 className="h-3.5 w-3.5" />
-                    100% exacto
+                    {tr('100% exacto')}
                   </span>
                 ) : (
                   <span className="inline-flex items-center gap-1.5 text-amber-200">
@@ -2103,15 +2105,15 @@ export function CodeAtlasView({
 
                 {history.lens !== 'size' ? null : loaderStatus.transport === 'raw_cdn' ? (
                   <span
-                    title="Lectura exacta vía raw.githubusercontent.com fijada al commit del árbol (Archivos sin cuota)"
+                    title={tr('Lectura exacta vía raw.githubusercontent.com fijada al commit del árbol (Archivos sin cuota)')}
                     className="hidden items-center gap-0.5 font-mono text-[10px] text-emerald-400/90 xl:inline-flex"
                   >
                     <Zap className="h-3 w-3" />
-                    Archivos sin cuota
+                    {tr('Archivos sin cuota')}
                   </span>
                 ) : loaderStatus.transport === 'graphql' ? (
                   <span
-                    title="Lectura exacta en lotes GraphQL serializados (~40 blobs por punto)"
+                    title={tr('Lectura exacta en lotes GraphQL serializados (~40 blobs por punto)')}
                     className="hidden items-center gap-0.5 font-mono text-[10px] text-emerald-400/80 xl:inline-flex"
                   >
                     <Zap className="h-3 w-3" />
@@ -2127,7 +2129,7 @@ export function CodeAtlasView({
                         onClick={() => loaderRef.current?.grantExtraUnauthBudget(20)}
                         className="rounded-md border border-amber-500/40 bg-amber-500/15 px-2 py-1 text-[10px] font-medium text-amber-200 hover:bg-amber-500/25"
                       >
-                        +20 archivos
+                        {tr('+20 archivos')}
                       </button>
                       <button
                         type="button"
@@ -2153,7 +2155,7 @@ export function CodeAtlasView({
                       ) : (
                         <Pause className="h-3 w-3" />
                       )}
-                      {loaderStatus.paused || loaderStatus.rateLimited ? 'Reanudar' : 'Pausar'}
+                      {loaderStatus.paused || loaderStatus.rateLimited ? tr('Reanudar') : tr('Pausar')}
                     </button>
                   )
                 )}
@@ -2161,10 +2163,10 @@ export function CodeAtlasView({
                 <button
                   type="button"
                   onClick={handleClearLocCache}
-                  title="Vacía los conteos exactos guardados por SHA en este navegador"
+                  title={tr('Vacía los conteos exactos guardados por SHA en este navegador')}
                   className="rounded-md border border-zinc-800 bg-zinc-950/70 px-2 py-1 text-[10px] text-zinc-400 hover:border-zinc-700 hover:text-zinc-200"
                 >
-                  Caché ({formatExactInt(locCacheCount)})
+                  {tr('Caché (')}{formatExactInt(locCacheCount)})
                 </button>
               </div>
             )}
@@ -2180,16 +2182,16 @@ export function CodeAtlasView({
               }`}
             >
               <Plus className="h-3.5 w-3.5" />
-              <span className="sr-only sm:not-sr-only">Añadir repos</span>
+              <span className="sr-only sm:not-sr-only">{tr('Añadir repos')}</span>
             </button>
             <button
               type="button"
               onClick={clearAllRepos}
-              aria-label="Vaciar espacio" title="Vaciar espacio y volver al inicio"
+              aria-label={tr('Vaciar espacio')} title={tr('Vaciar espacio y volver al inicio')}
               className="inline-flex items-center gap-1 rounded-lg border border-zinc-800 px-2 py-1 text-[11px] text-zinc-400 transition-colors hover:border-rose-500/35 hover:text-rose-300"
             >
               <Trash2 className="h-3 w-3" />
-              <span className="hidden sm:inline">Vaciar</span>
+              <span className="hidden sm:inline">{tr('Vaciar')}</span>
             </button>
           </div>
         </div>
@@ -2240,7 +2242,7 @@ export function CodeAtlasView({
                 data-slide-key="walk"
                 onClick={handleEnterWalkMode}
                 aria-pressed={dimension === 'walk'}
-                title="Recorrer el repositorio en primera persona por habitaciones, cuadros de imágenes y monolitos de código"
+                title={tr('Recorrer el repositorio en primera persona por habitaciones, cuadros de imágenes y monolitos de código')}
                 className={`relative z-10 inline-flex items-center gap-1 rounded-md px-2.5 py-1 font-semibold transition-colors ${
                   dimension === 'walk'
                     ? 'text-white'
@@ -2248,7 +2250,7 @@ export function CodeAtlasView({
                 }`}
               >
                 <Footprints className="h-3 w-3" />
-                Recorrer
+                {tr('Recorrer')}
               </button>
             </div>
 
@@ -2263,10 +2265,10 @@ export function CodeAtlasView({
                 style={metricSlider.indicatorStyle}
               />
               {([
-                ['lines', 'Líneas'],
-                ['nonBlank', 'Sin vacías'],
+                ['lines', tr('Líneas')],
+                ['nonBlank', tr('Sin vacías')],
                 ['bytes', 'Bytes'],
-                ['files', 'Archivos'],
+                ['files', tr('Archivos')],
               ] as const).map(([key, label]) => (
                 <button
                   key={key}
@@ -2276,9 +2278,9 @@ export function CodeAtlasView({
                   disabled={historical && key !== 'bytes'}
                   title={
                     historical
-                      ? 'La evolución muestra el tamaño de cada versión en bytes'
+                      ? tr('La evolución muestra el tamaño de cada versión en bytes')
                       : key === 'files'
-                        ? 'Porcentaje y tamaño por número total de archivos (incluye imágenes, 3D, HDRI, código…)'
+                        ? tr('Porcentaje y tamaño por número total de archivos (incluye imágenes, 3D, HDRI, código…)')
                         : undefined
                   }
                   className={`relative z-10 rounded-md px-2 py-1 font-medium transition-colors disabled:opacity-40 ${
@@ -2300,8 +2302,8 @@ export function CodeAtlasView({
                   aria-pressed={layoutMode === 'grid'}
                   title={
                     layoutMode === 'grid'
-                      ? 'Volver al mapa flotante interactivo (constelación)'
-                      : 'Ordenar carpetas (bolas) y archivos (cuadrados) en cuadrícula de mayor a menor'
+                      ? tr('Volver al mapa flotante interactivo (constelación)')
+                      : tr('Ordenar carpetas (bolas) y archivos (cuadrados) en cuadrícula de mayor a menor')
                   }
                   className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-medium transition-colors ${
                     layoutMode === 'grid'
@@ -2310,17 +2312,17 @@ export function CodeAtlasView({
                   }`}
                 >
                   <LayoutGrid className="h-3.5 w-3.5" />
-                  Ordenar por tamaño
+                  {tr('Ordenar por tamaño')}
                 </button>
 
                 <button
                   type="button"
                   onClick={handleExpandOneLevel}
-                  title="Desplegar un nivel de subcarpetas en todos los repos visibles"
+                  title={tr('Desplegar un nivel de subcarpetas en todos los repos visibles')}
                   className="inline-flex items-center gap-1 rounded-lg border border-zinc-800 bg-zinc-950/70 px-2 py-1 text-[11px] font-medium text-zinc-300 hover:border-indigo-500/40 hover:text-indigo-200"
                 >
                   <UnfoldVertical className="h-3.5 w-3.5" />
-                  Desplegar
+                  {tr('Desplegar')}
                 </button>
 
                 {expandedKeys.size > 0 && (
@@ -2330,7 +2332,7 @@ export function CodeAtlasView({
                     className="inline-flex items-center gap-1 rounded-lg border border-zinc-800 bg-zinc-950/70 px-2 py-1 text-[11px] font-medium text-zinc-300 hover:border-zinc-700 hover:text-white"
                   >
                     <FoldVertical className="h-3.5 w-3.5" />
-                    Colapsar
+                    {tr('Colapsar')}
                   </button>
                 )}
 
@@ -2341,8 +2343,8 @@ export function CodeAtlasView({
                     aria-pressed={clustersOnlyFilter}
                     title={
                       clustersOnlyFilter
-                        ? 'Mostrando solo las cajitas de packs sin desplegar (+N). Pulsa para volver a ver todo'
-                        : `Filtrar y resaltar ${clusterCount} ${clusterCount === 1 ? 'pack sin desplegar' : 'packs sin desplegar'} (+${formatExactInt(clusterHiddenTotal)} archivos ocultos) para abrirlos manualmente`
+                        ? tr('Mostrando solo las cajitas de packs sin desplegar (+N). Pulsa para volver a ver todo')
+                        : tr('Filtrar y resaltar {0} {1} (+{2} archivos ocultos) para abrirlos manualmente', clusterCount, clusterCount === 1 ? tr('pack sin desplegar') : tr('packs sin desplegar'), formatExactInt(clusterHiddenTotal))
                     }
                     className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-medium transition-colors ${
                       clustersOnlyFilter
@@ -2351,7 +2353,7 @@ export function CodeAtlasView({
                     }`}
                   >
                     <Package className="h-3.5 w-3.5" />
-                    Packs +N ({clusterCount})
+                    {tr('Packs +N (')}{clusterCount})
                   </button>
                 )}
 
@@ -2359,11 +2361,11 @@ export function CodeAtlasView({
                   <button
                     type="button"
                     onClick={() => setUnpinSignal((n) => n + 1)}
-                    title="Soltar las bolas que has movido manualmente para que vuelvan a ordenarse solas"
+                    title={tr('Soltar las bolas que has movido manualmente para que vuelvan a ordenarse solas')}
                     className="inline-flex items-center gap-1 rounded-lg border border-amber-500/40 bg-amber-500/15 px-2 py-1 text-[11px] font-medium text-amber-200 hover:bg-amber-500/25"
                   >
                     <PinOff className="h-3 w-3" />
-                    Soltar fijos ({pinnedCount})
+                    {tr('Soltar fijos (')}{pinnedCount})
                   </button>
                 )}
 
@@ -2374,8 +2376,8 @@ export function CodeAtlasView({
                     aria-pressed={gravityEnabled}
                     title={
                       gravityEnabled
-                        ? 'Gravedad central activa: atrae suavemente las bolas hacia el origen. Pulsa para dejarlas flotar libres'
-                        : 'Gravedad desactivada: las bolas flotan libres donde se despliegan sin volver al centro'
+                        ? tr('Gravedad central activa: atrae suavemente las bolas hacia el origen. Pulsa para dejarlas flotar libres')
+                        : tr('Gravedad desactivada: las bolas flotan libres donde se despliegan sin volver al centro')
                     }
                     className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-medium transition-colors ${
                       gravityEnabled
@@ -2384,7 +2386,7 @@ export function CodeAtlasView({
                     }`}
                   >
                     <Magnet className="h-3 w-3" />
-                    Gravedad
+                    {tr('Gravedad')}
                   </button>
                 )}
 
@@ -2399,7 +2401,7 @@ export function CodeAtlasView({
                   }`}
                 >
                   <Tag className="h-3 w-3" />
-                  Etiquetas
+                  {tr('Etiquetas')}
                 </button>
 
                 {dimension === '3d' && (
@@ -2414,25 +2416,25 @@ export function CodeAtlasView({
                     }`}
                   >
                     <RotateCw className="h-3 w-3" />
-                    Auto-rotar
+                    {tr('Auto-rotar')}
                   </button>
                 )}
 
                 <button
                   type="button"
                   onClick={() => setFitSignal((n) => n + 1)}
-                  title="Centrar y encuadrar todos los nodos en el lienzo"
+                  title={tr('Centrar y encuadrar todos los nodos en el lienzo')}
                   className="inline-flex items-center gap-1 rounded-lg border border-zinc-800 bg-zinc-950/70 px-2 py-1 text-[11px] font-medium text-zinc-300 hover:border-zinc-700 hover:text-white"
                 >
                   <Focus className="h-3 w-3" />
-                  Encuadrar
+                  {tr('Encuadrar')}
                 </button>
 
                 <button
                   type="button"
                   onClick={() => (activeTourStop ? stopTour() : handleStartTour())}
                   aria-pressed={Boolean(activeTourStop)}
-                  title="Tour guiado automático por los módulos más grandes o archivos más calientes"
+                  title={tr('Tour guiado automático por los módulos más grandes o archivos más calientes')}
                   className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-medium transition-colors ${
                     activeTourStop
                       ? 'border-violet-400/50 bg-violet-500/20 text-violet-200'
@@ -2447,7 +2449,7 @@ export function CodeAtlasView({
                   type="button"
                   onClick={handleToggleXray}
                   aria-pressed={xrayMode}
-                  title="Modo Rayos X: aísla el lenguaje seleccionado atenuando el resto del árbol"
+                  title={tr('Modo Rayos X: aísla el lenguaje seleccionado atenuando el resto del árbol')}
                   className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-medium transition-colors ${
                     xrayMode
                       ? 'border-cyan-400/50 bg-cyan-500/20 text-cyan-200'
@@ -2455,7 +2457,7 @@ export function CodeAtlasView({
                   }`}
                 >
                   <ScanEye className="h-3 w-3" />
-                  Rayos X
+                  {tr('Rayos X')}
                 </button>
               </>
             )}
@@ -2464,11 +2466,11 @@ export function CodeAtlasView({
               <button
                 type="button"
                 onClick={() => onOpenShareCard(visibleRepos, portfolioMerged, metric)}
-                title="Generar tarjeta visual 3D en PNG para compartir"
+                title={tr('Generar tarjeta visual 3D en PNG para compartir')}
                 className="inline-flex items-center gap-1 rounded-lg border border-zinc-800 bg-zinc-950/70 px-2 py-1 text-[11px] font-medium text-zinc-300 hover:border-indigo-400/40 hover:text-indigo-200"
               >
                 <ImageDown className="h-3 w-3" />
-                <span className="hidden xl:inline">Tarjeta PNG</span>
+                <span className="hidden xl:inline">{tr('Tarjeta PNG')}</span>
               </button>
             )}
           </div>
@@ -2482,15 +2484,15 @@ export function CodeAtlasView({
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 onKeyDown={handleSearchKeyDown}
-                placeholder="Buscar…"
-                aria-label="Buscar carpeta o archivo en el mapa"
+                placeholder={tr('Buscar…')}
+                aria-label={tr('Buscar carpeta o archivo en el mapa')}
                 className="w-full rounded-lg border border-zinc-800 bg-zinc-950 py-1 pl-7 pr-6 text-xs text-zinc-100 placeholder-zinc-500 focus:border-indigo-500 focus:outline-none"
               />
               {searchQuery && (
                 <button
                   type="button"
                   onClick={() => setSearchQuery('')}
-                  aria-label="Limpiar búsqueda"
+                  aria-label={tr('Limpiar búsqueda')}
                   className="absolute right-2 top-1/2 -translate-y-1/2 text-zinc-500 hover:text-zinc-200"
                 >
                   <X className="h-3 w-3" />
@@ -2502,7 +2504,7 @@ export function CodeAtlasView({
               type="button"
               onClick={() => setInspectorOpen((v) => !v)}
               aria-pressed={inspectorOpen}
-              title={inspectorOpen ? 'Ocultar panel Inspector (más espacio para el mapa)' : 'Mostrar panel Inspector'}
+              title={inspectorOpen ? tr('Ocultar panel Inspector (más espacio para el mapa)') : tr('Mostrar panel Inspector')}
               className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-medium transition-colors ${
                 inspectorOpen
                   ? 'border-indigo-500/40 bg-indigo-500/15 text-indigo-200'
@@ -2521,7 +2523,7 @@ export function CodeAtlasView({
               type="button"
               onClick={toggleFullscreen}
               aria-pressed={isFullscreen}
-              title={isFullscreen ? 'Salir de pantalla completa (Esc)' : 'Pantalla completa'}
+              title={isFullscreen ? tr('Salir de pantalla completa (Esc)') : tr('Pantalla completa')}
               className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-medium transition-colors ${
                 isFullscreen
                   ? 'border-indigo-500/50 bg-indigo-500 text-white'
@@ -2534,7 +2536,7 @@ export function CodeAtlasView({
                 <Maximize2 className="h-3.5 w-3.5" />
               )}
               <span className="hidden xl:inline">
-                {isFullscreen ? 'Salir' : 'Pantalla completa'}
+                {isFullscreen ? tr('Salir') : tr('Pantalla completa')}
               </span>
             </button>
           </div>
@@ -2551,7 +2553,7 @@ export function CodeAtlasView({
           <div className="flex flex-wrap items-center justify-between gap-2 border-t border-zinc-800/70 bg-[#10101a] px-3 py-1.5 text-[11px]">
             <div className="flex min-w-0 items-center gap-1.5">
               <span className="text-[10px] font-medium uppercase tracking-wider text-zinc-500">
-                Rama:
+                {tr('Rama:')}
               </span>
               <span
                 className="inline-flex min-w-0 items-center gap-1.5 rounded-md border px-2 py-0.5 font-mono text-[11px] font-semibold text-zinc-100"
@@ -2574,11 +2576,11 @@ export function CodeAtlasView({
                   onClick={() =>
                     handleExpandBranchOneLevel(selectedNode.repoFullName, selectedNode.path)
                   }
-                  title={`Desplegar +1 nivel solo dentro de "${selectedNode.path}" sin tocar el resto del repo (${selectedBranchState.remainingDirsCount}${selectedBranchState.hasMoreThanCap ? '+' : ''} subcarpetas disponibles)`}
+                  title={tr('Desplegar +1 nivel solo dentro de "{0}" sin tocar el resto del repo ({1}{2} subcarpetas disponibles)', selectedNode.path, selectedBranchState.remainingDirsCount, selectedBranchState.hasMoreThanCap ? '+' : '')}
                   className="inline-flex items-center gap-1 rounded-lg border border-indigo-500/45 bg-indigo-500/15 px-2 py-0.5 text-[11px] font-medium text-indigo-100 transition-colors hover:bg-indigo-500/25"
                 >
                   <UnfoldVertical className="h-3 w-3" />
-                  {selectedBranchState.isExpanded ? 'Desplegar +1' : 'Desplegar'}
+                  {selectedBranchState.isExpanded ? tr('Desplegar +1') : tr('Desplegar')}
                 </button>
               )}
               {selectedBranchState.remainingDirsCount > 1 && (
@@ -2587,11 +2589,11 @@ export function CodeAtlasView({
                   onClick={() =>
                     handleExpandBranchAll(selectedNode.repoFullName, selectedNode.path)
                   }
-                  title={`Desplegar toda la ramificación dentro de "${selectedNode.path}" sin abrir carpetas hermanas`}
+                  title={tr('Desplegar toda la ramificación dentro de "{0}" sin abrir carpetas hermanas', selectedNode.path)}
                   className="inline-flex items-center gap-1 rounded-lg border border-violet-500/45 bg-violet-500/15 px-2 py-0.5 text-[11px] font-medium text-violet-100 transition-colors hover:bg-violet-500/25"
                 >
                   <ChevronsDown className="h-3 w-3" />
-                  Toda la rama
+                  {tr('Toda la rama')}
                 </button>
               )}
               {selectedBranchState.isExpanded && (
@@ -2600,11 +2602,11 @@ export function CodeAtlasView({
                   onClick={() =>
                     handleCollapseBranch(selectedNode.repoFullName, selectedNode.path)
                   }
-                  title={`Colapsar "${selectedNode.path}" y todas sus subcarpetas`}
+                  title={tr('Colapsar "{0}" y todas sus subcarpetas', selectedNode.path)}
                   className="inline-flex items-center gap-1 rounded-lg border border-zinc-700 bg-zinc-900 px-2 py-0.5 text-[11px] font-medium text-zinc-200 transition-colors hover:border-zinc-600 hover:text-white"
                 >
                   <FoldVertical className="h-3 w-3" />
-                  Colapsar rama
+                  {tr('Colapsar rama')}
                 </button>
               )}
               {!historical && (
@@ -2613,11 +2615,11 @@ export function CodeAtlasView({
                   onClick={() =>
                     handleExcludeFolder(selectedNode.repoFullName, selectedNode.path)
                   }
-                  title={`Omitir "${selectedNode.path}" y todos sus archivos y subcarpetas del análisis`}
+                  title={tr('Omitir "{0}" y todos sus archivos y subcarpetas del análisis', selectedNode.path)}
                   className="inline-flex items-center gap-1 rounded-lg border border-rose-500/35 bg-rose-500/10 px-2 py-0.5 text-[11px] font-medium text-rose-200 transition-colors hover:border-rose-400/60 hover:bg-rose-500/20"
                 >
                   <EyeOff className="h-3 w-3" />
-                  Omitir carpeta
+                  {tr('Omitir carpeta')}
                 </button>
               )}
             </div>
@@ -2658,7 +2660,7 @@ export function CodeAtlasView({
             {loaderStatus.rateLimited && (
               <div className="flex flex-wrap items-center justify-between gap-2 text-amber-200">
                 <span>
-                  ⚠ Límite de la API alcanzado: los totales de líneas aún están incompletos (bytes sí es 100% exacto).
+                  {tr('⚠ Límite de la API alcanzado: los totales de líneas aún están incompletos (bytes sí es 100% exacto).')}
                 </span>
                 {!hasToken && (
                   <button
@@ -2666,7 +2668,7 @@ export function CodeAtlasView({
                     onClick={onOpenTokenModal}
                     className="rounded-md bg-indigo-500 px-2 py-0.5 text-[10px] font-medium text-white hover:bg-indigo-400"
                   >
-                    Conectar Token
+                    {tr('Conectar Token')}
                   </button>
                 )}
               </div>
@@ -2675,7 +2677,7 @@ export function CodeAtlasView({
               <div className="flex flex-wrap items-center gap-1.5 text-rose-200">
                 <span className="inline-flex items-center gap-1 font-medium text-rose-300">
                   <EyeOff className="h-3 w-3" />
-                  Carpetas omitidas:
+                  {tr('Carpetas omitidas:')}
                 </span>
                 {visibleRepos.flatMap((r) =>
                   (r.excludedDirs ?? []).map((pat) => (
@@ -2690,8 +2692,8 @@ export function CodeAtlasView({
                       <button
                         type="button"
                         onClick={() => handleRestoreExcludedFolder(r.fullName, pat)}
-                        title={`Volver a incluir "${pat}" en ${r.fullName}`}
-                        aria-label={`Restaurar ${pat} en ${r.fullName}`}
+                        title={tr('Volver a incluir "{0}" en {1}', pat, r.fullName)}
+                        aria-label={tr('Restaurar {0} en {1}', pat, r.fullName)}
                         className="rounded text-rose-300 hover:bg-rose-500/25 hover:text-white"
                       >
                         <X className="h-2.5 w-2.5" />
@@ -2712,14 +2714,14 @@ export function CodeAtlasView({
                     className="inline-flex items-center gap-1 text-[10px] text-rose-300 hover:text-white hover:underline"
                   >
                     <RotateCcw className="h-2.5 w-2.5" />
-                    Restaurar todas
+                    {tr('Restaurar todas')}
                   </button>
                 )}
               </div>
             )}
             {globalProgress.truncatedRepos.length > 0 && (
               <p className="text-amber-200">
-                ⚠ Repositorio enorme (raíz completa, algunas subcarpetas profundas bajo demanda):{' '}
+                {tr('⚠ Repositorio enorme (raíz completa, algunas subcarpetas profundas bajo demanda):')}{' '}
                 {globalProgress.truncatedRepos.map((r, idx) => (
                   <span key={r.fullName}>
                     {idx > 0 && ', '}
@@ -2727,7 +2729,7 @@ export function CodeAtlasView({
                     {r.unexpandedCount > 0 && (
                       <span className="text-amber-300/90">
                         {' '}
-                        ({r.unexpandedCount} {r.unexpandedCount === 1 ? 'carpeta' : 'carpetas'} al hacer clic)
+                        ({r.unexpandedCount} {r.unexpandedCount === 1 ? tr('carpeta') : tr('carpetas')} {tr('al hacer clic)')}
                       </span>
                     )}
                   </span>
@@ -2833,7 +2835,7 @@ export function CodeAtlasView({
               fallback={
                 <div className="flex h-full w-full flex-col items-center justify-center gap-2.5 bg-[#08080e] text-xs text-indigo-300">
                   <Loader2 className="h-6 w-6 animate-spin" />
-                  <span>Cargando galería 3D en primera persona…</span>
+                  <span>{tr('Cargando galería 3D en primera persona…')}</span>
                 </div>
               }
             >
@@ -2868,7 +2870,7 @@ export function CodeAtlasView({
               fallback={
                 <div className="flex h-full w-full flex-col items-center justify-center gap-2.5 bg-[#08080e] text-xs text-indigo-300">
                   <Loader2 className="h-6 w-6 animate-spin" />
-                  <span>Cargando motor 3D WebGL (Three.js)…</span>
+                  <span>{tr('Cargando motor 3D WebGL (Three.js)…')}</span>
                 </div>
               }
             >
@@ -2924,7 +2926,7 @@ export function CodeAtlasView({
                 <button
                   type="button"
                   onClick={() => handleStepTour(-1)}
-                  aria-label="Parada anterior del tour"
+                  aria-label={tr('Parada anterior del tour')}
                   className="rounded-md border border-zinc-800 bg-zinc-900/80 p-1 text-zinc-300 hover:border-zinc-700 hover:text-white"
                 >
                   <ChevronLeft className="h-3.5 w-3.5" />
@@ -2932,7 +2934,7 @@ export function CodeAtlasView({
                 <button
                   type="button"
                   onClick={() => setTourPlaying((p) => !p)}
-                  aria-label={tourPlaying ? 'Pausar tour' : 'Reanudar tour'}
+                  aria-label={tourPlaying ? tr('Pausar tour') : tr('Reanudar tour')}
                   className="rounded-md border border-violet-400/40 bg-violet-500/20 p-1 text-violet-200 hover:bg-violet-500/30"
                 >
                   {tourPlaying ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
@@ -2940,7 +2942,7 @@ export function CodeAtlasView({
                 <button
                   type="button"
                   onClick={() => handleStepTour(1)}
-                  aria-label="Siguiente parada del tour"
+                  aria-label={tr('Siguiente parada del tour')}
                   className="rounded-md border border-zinc-800 bg-zinc-900/80 p-1 text-zinc-300 hover:border-zinc-700 hover:text-white"
                 >
                   <ChevronRight className="h-3.5 w-3.5" />
@@ -2948,7 +2950,7 @@ export function CodeAtlasView({
                 <button
                   type="button"
                   onClick={stopTour}
-                  aria-label="Cerrar tour"
+                  aria-label={tr('Cerrar tour')}
                   className="rounded-md p-1 text-zinc-400 hover:bg-zinc-800 hover:text-white"
                 >
                   <X className="h-3.5 w-3.5" />
@@ -2964,7 +2966,7 @@ export function CodeAtlasView({
               <div className="pointer-events-auto flex max-h-[105px] max-w-full flex-wrap overflow-y-auto items-center gap-x-3 gap-y-1.5 rounded-xl border border-zinc-800/90 bg-[#0c0c13]/95 px-3 py-1.5 text-[10px] shadow-xl backdrop-blur-md">
                 {!history.heat && dimension !== 'walk' && (
                 <div className="flex flex-wrap items-center gap-1">
-                  <span className="mr-0.5 font-semibold text-zinc-400">Bolas (niveles):</span>
+                  <span className="mr-0.5 font-semibold text-zinc-400">{tr('Bolas (niveles):')}</span>
                   {DEPTH_LEVEL_PALETTE.slice(
                     0,
                     graph.nodes.some((n) => (n.kind === 'dir' || n.kind === 'repo') && n.depth >= 6) ? 7 : 6
@@ -2982,7 +2984,7 @@ export function CodeAtlasView({
                         style={{
                           borderColor: isActive ? lvl.color : undefined,
                         }}
-                        title={`Filtrar solo ${lvl.label}`}
+                        title={tr('Filtrar solo {0}', lvl.label)}
                         className={`inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 transition-colors ${
                           isActive
                             ? 'bg-zinc-800 text-white'
@@ -3001,11 +3003,11 @@ export function CodeAtlasView({
                     <button
                       type="button"
                       onClick={() => setDepthFilter(null)}
-                      title="Quitar filtro de nivel"
+                      title={tr('Quitar filtro de nivel')}
                       className="inline-flex items-center gap-0.5 rounded-md border border-indigo-500/40 bg-indigo-500/15 px-1.5 py-0.5 text-indigo-200 hover:bg-indigo-500/25"
                     >
                       <X className="h-2.5 w-2.5" />
-                      Quitar nivel
+                      {tr('Quitar nivel')}
                     </button>
                   )}
                 </div>
@@ -3018,7 +3020,7 @@ export function CodeAtlasView({
                       type="button"
                       onClick={handleToggleClustersFilter}
                       aria-pressed={clustersOnlyFilter}
-                      title={`Resaltar solo los ${clusterCount} packs de archivos sin desplegar (+${formatExactInt(clusterHiddenTotal)} archivos ocultos)`}
+                      title={tr('Resaltar solo los {0} packs de archivos sin desplegar (+{1} archivos ocultos)', clusterCount, formatExactInt(clusterHiddenTotal))}
                       className={`inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 transition-colors ${
                         clustersOnlyFilter
                           ? 'border-amber-400/70 bg-amber-500/20 text-amber-100'
@@ -3026,7 +3028,7 @@ export function CodeAtlasView({
                       }`}
                     >
                       <Package className="h-2.5 w-2.5" />
-                      Packs +N ({clusterCount})
+                      {tr('Packs +N (')}{clusterCount})
                       {clustersOnlyFilter && <X className="h-2.5 w-2.5" />}
                     </button>
                   </>
@@ -3037,7 +3039,7 @@ export function CodeAtlasView({
                       <span className="hidden h-3 w-px bg-zinc-800 sm:inline-block" />
                     )}
                     <div className="flex flex-wrap items-center gap-1">
-                      <span className="mr-0.5 font-semibold text-zinc-400">Tipos:</span>
+                      <span className="mr-0.5 font-semibold text-zinc-400">{tr('Tipos:')}</span>
                       {hudTypeStats.map((lang) => {
                         const isActive = languageFilter === lang.language;
                         const pctLabel =
@@ -3045,17 +3047,17 @@ export function CodeAtlasView({
                             ? `${lang.percentage.toFixed(1)}%`
                             : lang.percentage > 0
                               ? `${lang.percentage.toFixed(1)}%`
-                              : `${lang.filePercentage.toFixed(1)}% arch.`;
+                              : tr('{0}% arch.', lang.filePercentage.toFixed(1));
                         return (
                           <button
-                            key={`hud-lang-${lang.language}`}
+                            key={`hud-lang-${translateLabel(lang.language)}`}
                             type="button"
                             onClick={() => {
                               setClustersOnlyFilter(false);
                               setLanguageFilter(isActive ? null : lang.language);
                             }}
                             aria-pressed={isActive}
-                            title={`${lang.language} · ${formatExactInt(lang.files)} archivos (${lang.filePercentage.toFixed(1)}% del total) · ${formatBytes(lang.bytes)}${lang.lines > 0 ? ` · ${formatExactInt(lang.lines)} líneas` : ''}`}
+                            title={tr('{0} · {1} archivos ({2}% del total) · {3}{4}', translateLabel(lang.language), formatExactInt(lang.files), lang.filePercentage.toFixed(1), formatBytes(lang.bytes), lang.lines > 0 ? tr(' · {0} líneas', formatExactInt(lang.lines)) : '')}
                             style={{
                               borderColor: isActive ? lang.color : undefined,
                             }}
@@ -3069,7 +3071,7 @@ export function CodeAtlasView({
                               className="h-2 w-2 rounded-[2px]"
                               style={{ backgroundColor: lang.color }}
                             />
-                            <span>{lang.language}</span>
+                            <span>{translateLabel(lang.language)}</span>
                             <span className="font-mono text-zinc-400">{pctLabel}</span>
                           </button>
                         );
@@ -3081,8 +3083,8 @@ export function CodeAtlasView({
                           className="rounded-md border border-zinc-800 bg-zinc-950/80 px-1.5 py-0.5 font-mono text-zinc-400 hover:border-zinc-700 hover:text-zinc-100"
                         >
                           {showAllLegendTypes
-                            ? 'Menos'
-                            : `+${portfolioMerged.stats.length - hudTypeStats.length} más`}
+                            ? tr('Menos')
+                            : tr('+{0} más', portfolioMerged.stats.length - hudTypeStats.length)}
                         </button>
                       )}
                       {languageFilter && (
@@ -3092,7 +3094,7 @@ export function CodeAtlasView({
                           className="inline-flex items-center gap-0.5 rounded-md border border-indigo-500/40 bg-indigo-500/15 px-1.5 py-0.5 text-indigo-200 hover:bg-indigo-500/25"
                         >
                           <X className="h-2.5 w-2.5" />
-                          Quitar filtro
+                          {tr('Quitar filtro')}
                         </button>
                       )}
                     </div>
@@ -3101,15 +3103,15 @@ export function CodeAtlasView({
 
                 <span className="hidden h-3 w-px bg-zinc-800 xl:inline-block" />
                 <span className="hidden font-mono text-zinc-500 xl:inline">
-                  {graph.nodes.length} nodos ({sphereCount} bolas · {fileNodeCount} archivos) ·{' '}
+                  {graph.nodes.length} {tr('nodos (')}{sphereCount} {tr('bolas ·')} {fileNodeCount} {tr('archivos) ·')}{' '}
                   {formatBytes(totalVisibleBytes)}
                 </span>
 
                 <button
                   type="button"
                   onClick={() => setLegendOpen(false)}
-                  title="Minimizar leyenda"
-                  aria-label="Minimizar leyenda visual"
+                  title={tr('Minimizar leyenda')}
+                  aria-label={tr('Minimizar leyenda visual')}
                   className="ml-auto rounded px-1 py-0.5 text-zinc-500 hover:bg-zinc-800 hover:text-zinc-200"
                 >
                   <X className="h-3 w-3" />
@@ -3122,7 +3124,7 @@ export function CodeAtlasView({
                 className="pointer-events-auto inline-flex items-center gap-1.5 rounded-lg border border-zinc-800/90 bg-[#0c0c13]/85 px-2.5 py-1 text-[10px] font-medium text-zinc-300 shadow-lg backdrop-blur-md hover:border-indigo-500/40 hover:text-white"
               >
                 <Layers className="h-3 w-3 text-indigo-400" />
-                Leyenda
+                {tr('Leyenda')}
                 {historical && (
                   <span className="flex h-1.5 w-24 overflow-hidden rounded-full">
                     {portfolioMerged.stats.map((stat) =>
@@ -3138,7 +3140,7 @@ export function CodeAtlasView({
         {/* Collapsible Right Docked Inspector Rail (scrollable flush within viewport height) */}
         {inspectorOpen && (
           <aside
-            aria-label="Inspector de repositorios y carpetas"
+            aria-label={tr('Inspector de repositorios y carpetas')}
             className="absolute inset-y-0 right-0 z-30 flex w-[min(350px,92vw)] shrink-0 flex-col border-l border-zinc-800/90 bg-[#0f0f15]/98 shadow-2xl backdrop-blur-md lg:static lg:z-auto lg:w-[330px] lg:shadow-none xl:w-[360px]"
           >
             <div
@@ -3157,8 +3159,8 @@ export function CodeAtlasView({
               <button
                 type="button"
                 onClick={() => setInspectorOpen(false)}
-                aria-label="Ocultar inspector"
-                title="Ocultar inspector (tecla I)"
+                aria-label={tr('Ocultar inspector')}
+                title={tr('Ocultar inspector (tecla I)')}
                 className="rounded-md p-1 text-zinc-400 hover:bg-zinc-800 hover:text-white"
               >
                 <X className="h-4 w-4" />

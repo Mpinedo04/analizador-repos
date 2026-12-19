@@ -1,3 +1,4 @@
+import { tr } from '../../i18n';
 import { AlertTriangle, Box, Compass, Grid3X3, Loader2, RotateCcw, RotateCw, Sun } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
@@ -91,7 +92,7 @@ export default function AtlasMediaViewer({
       renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
     } catch {
       setLoading(false);
-      setError('Tu navegador no pudo inicializar WebGL para este visor 3D.');
+      setError(tr('Tu navegador no pudo inicializar WebGL para este visor 3D.'));
       return;
     }
 
@@ -174,7 +175,7 @@ export default function AtlasMediaViewer({
             }
             setLoading(false);
             setError(
-              'No se pudo decodificar el modelo 3D (puede requerir texturas externas, compresión Draco o ser un puntero Git LFS privado).'
+              tr('No se pudo decodificar el modelo 3D (puede requerir texturas externas, compresión Draco o ser un puntero Git LFS privado).')
             );
           }
         );
@@ -244,7 +245,7 @@ export default function AtlasMediaViewer({
             }
             setLoading(false);
             setError(
-              'No se pudo decodificar el archivo HDRI (puede ser un puntero Git LFS privado o un formato no RGBE).'
+              tr('No se pudo decodificar el archivo HDRI (puede ser un puntero Git LFS privado o un formato no RGBE).')
             );
           }
         );
@@ -323,7 +324,7 @@ export default function AtlasMediaViewer({
                 }`}
               >
                 <Compass className="h-3.5 w-3.5" />
-                Cúpula 360°
+                {tr('Cúpula 360°')}
               </button>
               <button
                 type="button"
@@ -336,7 +337,7 @@ export default function AtlasMediaViewer({
                 }`}
               >
                 <Sun className="h-3.5 w-3.5" />
-                Esferas cromadas
+                {tr('Esferas cromadas')}
               </button>
             </div>
           ) : (
@@ -351,7 +352,7 @@ export default function AtlasMediaViewer({
               }`}
             >
               <Grid3X3 className="h-3.5 w-3.5" />
-              Malla
+              {tr('Malla')}
             </button>
           )}
 
@@ -366,7 +367,7 @@ export default function AtlasMediaViewer({
             }`}
           >
             <RotateCw className="h-3.5 w-3.5" />
-            Auto-rotar
+            {tr('Auto-rotar')}
           </button>
 
           <button
@@ -375,14 +376,14 @@ export default function AtlasMediaViewer({
             className="inline-flex items-center gap-1 rounded-lg border border-zinc-800 bg-zinc-900 px-2.5 py-1 font-medium text-zinc-300 hover:border-zinc-700 hover:text-white"
           >
             <RotateCcw className="h-3.5 w-3.5" />
-            Encuadrar
+            {tr('Encuadrar')}
           </button>
         </div>
 
         <div className="flex flex-wrap items-center gap-3 font-mono text-[10px] text-zinc-400">
           {kind === 'hdr' && (
             <label className="inline-flex items-center gap-2">
-              <span className="text-zinc-300">Exposición {exposure.toFixed(2)}×</span>
+              <span className="text-zinc-300">{tr('Exposición')} {exposure.toFixed(2)}×</span>
               <input
                 type="range"
                 min="0.4"
@@ -397,10 +398,10 @@ export default function AtlasMediaViewer({
           {stats && (
             <span className="inline-flex items-center gap-1.5 text-zinc-300">
               <Box className="h-3 w-3 text-pink-400" />
-              {formatExactInt(stats.meshes)} mallas · {formatExactInt(stats.triangles)} triángulos
+              {formatExactInt(stats.meshes)} {tr('mallas ·')} {formatExactInt(stats.triangles)} {tr('triángulos')}
             </span>
           )}
-          <span className="hidden sm:inline text-zinc-500">Arrastra para rotar · Rueda para zoom</span>
+          <span className="hidden sm:inline text-zinc-500">{tr('Arrastra para rotar · Rueda para zoom')}</span>
         </div>
       </div>
 
@@ -409,7 +410,7 @@ export default function AtlasMediaViewer({
         <div
           ref={containerRef}
           className="h-full w-full"
-          aria-label={kind === 'hdr' ? `Entorno HDRI 360° ${fileName}` : `Modelo 3D ${fileName}`}
+          aria-label={kind === 'hdr' ? tr('Entorno HDRI 360° {0}', fileName) : tr('Modelo 3D {0}', fileName)}
         />
 
         {loading && (
@@ -417,8 +418,8 @@ export default function AtlasMediaViewer({
             <Loader2 className="h-6 w-6 animate-spin text-indigo-400" />
             <span>
               {kind === 'hdr'
-                ? `Cargando mapa HDRI 360° (${fileName})…`
-                : `Cargando modelo 3D (${fileName})…`}
+                ? tr('Cargando mapa HDRI 360° ({0})…', fileName)
+                : tr('Cargando modelo 3D ({0})…', fileName)}
             </span>
           </div>
         )}
@@ -435,8 +436,8 @@ export default function AtlasMediaViewer({
         {isDemo && !loading && !error && (
           <div className="pointer-events-none absolute bottom-3 left-3 rounded-lg border border-indigo-500/35 bg-[#0c0c15]/88 px-2.5 py-1 text-[10px] text-indigo-200 backdrop-blur-sm">
             {kind === 'hdr'
-              ? 'Demo offline: cúpula HDRI de estudio procedural · En repos reales carga el archivo .hdr original'
-              : 'Demo offline: escultura 3D PBR procedural · En repos reales carga el modelo .glb/.gltf original'}
+              ? tr('Demo offline: cúpula HDRI de estudio procedural · En repos reales carga el archivo .hdr original')
+              : tr('Demo offline: escultura 3D PBR procedural · En repos reales carga el modelo .glb/.gltf original')}
           </div>
         )}
       </div>

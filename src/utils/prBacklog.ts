@@ -1,3 +1,4 @@
+import { tr } from '../i18n';
 import type { PrBacklog, PrDay, RepoHistoryBundle, RepoIssueEvent } from '../types/github';
 
 const DAY = 86_400_000;
@@ -77,20 +78,20 @@ export function daySignals(day: PrDay, previous: PrDay[]) {
     const avg = week.reduce((n, d) => n + d.created, 0) / 7;
     const weekend = [0, 6].includes(new Date(day.startMs).getUTCDay());
     if (!day.partial && avg >= 5 && day.created <= avg / 2) {
-      signals.push('Pocas entradas' + (weekend ? ' en fin de semana' : '') + ' · media previa de ' + Math.round(avg) + ' al día');
+      signals.push(tr('Pocas entradas') + (weekend ? tr(' en fin de semana') : '') + tr(' · media previa de ') + Math.round(avg) + tr(' al día'));
     } else if (day.created >= Math.max(10, avg * 2)) {
-      signals.push('Pico de entradas · media previa de ' + Math.round(avg) + ' al día');
+      signals.push(tr('Pico de entradas · media previa de ') + Math.round(avg) + tr(' al día'));
     }
     const avgClosed = week.reduce((n, d) => n + d.closed, 0) / 7;
     if (day.closed >= Math.max(10, avgClosed * 2)) {
-      signals.push('Pico de cierres · media previa de ' + Math.round(avgClosed) + ' al día');
+      signals.push(tr('Pico de cierres · media previa de ') + Math.round(avgClosed) + tr(' al día'));
     }
   }
   if (day.merged != null && last && !last.partial && last.merged != null) {
     const now = day.closed - day.merged;
     const before = last.closed - last.merged;
     if (now >= Math.max(5, before * 3) && now >= day.closed * 0.1) {
-      signals.push('Repunte sin merge · ' + now + ' frente a ' + before + ' el día anterior');
+      signals.push(tr('Repunte sin merge · ') + now + tr(' frente a ') + before + tr(' el día anterior'));
     }
   }
   return signals;

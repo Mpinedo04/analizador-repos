@@ -1,3 +1,4 @@
+import { tr, locale } from '../../i18n';
 import {
   CalendarClock,
   GitPullRequest,
@@ -68,35 +69,35 @@ interface SeriesDefinition {
 const SCORE_SERIES: SeriesDefinition[] = [
   {
     key: 'globalScore',
-    label: 'Salud Total',
+    get label() { return tr('Salud Total'); },
     color: '#818cf8',
     strokeWidth: 3,
     unit: '/100',
   },
   {
     key: 'scoreAbsorcion',
-    label: 'Absorción (35%)',
+    get label() { return tr('Absorción (35%)'); },
     color: '#10b981',
     strokeWidth: 1.9,
     unit: '/100',
   },
   {
     key: 'scorePRs',
-    label: 'Carga PRs (25%)',
+    get label() { return tr('Carga PRs (25%)'); },
     color: '#c084fc',
     strokeWidth: 1.9,
     unit: '/100',
   },
   {
     key: 'scoreIssues',
-    label: 'Carga Issues (15%)',
+    get label() { return tr('Carga Issues (15%)'); },
     color: '#38bdf8',
     strokeWidth: 1.9,
     unit: '/100',
   },
   {
     key: 'scoreEquilibrio',
-    label: 'Equilibrio (15%)',
+    get label() { return tr('Equilibrio (15%)'); },
     color: '#f59e0b',
     strokeWidth: 1.8,
     dashed: true,
@@ -104,7 +105,7 @@ const SCORE_SERIES: SeriesDefinition[] = [
   },
   {
     key: 'scoreFrescura',
-    label: 'Frescura (10%)',
+    get label() { return tr('Frescura (10%)'); },
     color: '#f43f5e',
     strokeWidth: 1.8,
     dashed: true,
@@ -115,35 +116,35 @@ const SCORE_SERIES: SeriesDefinition[] = [
 const VOLUME_SERIES: SeriesDefinition[] = [
   {
     key: 'openPrs',
-    label: 'PRs abiertos',
+    get label() { return tr('PRs abiertos'); },
     color: '#c084fc',
     strokeWidth: 2.4,
     unit: ' PRs',
   },
   {
     key: 'openIssues',
-    label: 'Issues abiertos',
+    get label() { return tr('Issues abiertos'); },
     color: '#38bdf8',
     strokeWidth: 2.4,
     unit: ' issues',
   },
   {
     key: 'createdInBucket',
-    label: 'Entradas (tramo)',
+    get label() { return tr('Entradas (tramo)'); },
     color: '#818cf8',
     strokeWidth: 1.8,
     unit: '',
   },
   {
     key: 'closedInBucket',
-    label: 'Salidas (tramo)',
+    get label() { return tr('Salidas (tramo)'); },
     color: '#10b981',
     strokeWidth: 1.8,
     unit: '',
   },
   {
     key: 'staleOpen60d',
-    label: 'Estancados +60d',
+    get label() { return tr('Estancados +60d'); },
     color: '#f43f5e',
     strokeWidth: 1.8,
     dashed: true,
@@ -190,7 +191,7 @@ function CustomHistoryTooltip({
         </span>
         {point?.isOutsideCoverage && (
           <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-medium text-amber-300">
-            Sin muestra
+            {tr('Sin muestra')}
           </span>
         )}
       </div>
@@ -222,7 +223,7 @@ function CustomHistoryTooltip({
 
       {showRatioMeta && point && (
         <div className="mt-2 flex items-center justify-between border-t border-zinc-800/80 pt-1.5 font-mono text-[10px] text-zinc-400">
-          <span>Ratio PR/Issue real</span>
+          <span>{tr('Ratio PR/Issue real')}</span>
           <span className="text-zinc-200">{point.prIssueRatio.toFixed(2)}x</span>
         </div>
       )}
@@ -263,35 +264,35 @@ export function HealthHistoryChart({
   const timeRanges: { key: TimeRangeKey; label: string }[] = useMemo(
     () => [
       { key: '24h', label: '24h' },
-      { key: '3d', label: '3 días' },
-      { key: '7d', label: '1 semana' },
-      { key: '30d', label: repoAgeDays < 30 ? `1 mes (${repoAgeDays}d)` : '1 mes' },
+      { key: '3d', label: tr('3 días') },
+      { key: '7d', label: tr('1 semana') },
+      { key: '30d', label: repoAgeDays < 30 ? tr('1 mes ({0}d)', repoAgeDays) : tr('1 mes') },
       {
         key: 'all',
         label:
-          repoAgeDays < 60 ? `Desde creación (${repoAgeDays}d)` : 'Desde creación',
+          repoAgeDays < 60 ? tr('Desde creación ({0}d)', repoAgeDays) : tr('Desde creación'),
       },
     ],
-    [repoAgeDays]
+    [locale, repoAgeDays]
   );
 
   const buildNote = (bundle: RepoHistoryBundle) => {
-    if (bundle.isDemo) return 'Histórico simulado (modo demo)';
+    if (bundle.isDemo) return tr('Histórico simulado (modo demo)');
     if (!bundle.truncated || bundle.reliableSinceMs === 0) {
-      return `Historial completo basado en ${bundle.sampledCount} eventos reales de GitHub`;
+      return tr('Historial completo basado en {0} eventos reales de GitHub', bundle.sampledCount);
     }
-    const sinceLabel = new Date(bundle.reliableSinceMs).toLocaleDateString('es-ES', {
+    const sinceLabel = new Date(bundle.reliableSinceMs).toLocaleDateString(locale, {
       day: '2-digit',
       month: 'short',
       year: 'numeric',
     });
-    return `Cobertura real exacta desde el ${sinceLabel} (${bundle.sampledCount} eventos deduplicados)`;
+    return tr('Cobertura real exacta desde el {0} ({1} eventos deduplicados)', sinceLabel, bundle.sampledCount);
   };
 
   const buildGqlNote = (bundle: AggregatedHistoryBundle) => {
     const totalIn = bundle.buckets.reduce((acc, b) => acc + b.created, 0);
     const totalOut = bundle.buckets.reduce((acc, b) => acc + b.closed, 0);
-    return `GraphQL exacto · 100% cobertura (${formatCompactNumber(totalIn)} entradas / ${formatCompactNumber(totalOut)} salidas · coste ${bundle.graphqlCost} pts)`;
+    return tr('GraphQL exacto · 100% cobertura ({0} entradas / {1} salidas · coste {2} pts)', formatCompactNumber(totalIn), formatCompactNumber(totalOut), bundle.graphqlCost);
   };
 
   useEffect(() => {
@@ -352,7 +353,7 @@ export function HealthHistoryChart({
       } catch (err) {
         if ((err as Error)?.name === 'AbortError') return;
         setHistory(null);
-        setHistoryNote('Sin histórico de eventos (límite de API); mostrando referencia actual');
+        setHistoryNote(tr('Sin histórico de eventos (límite de API); mostrando referencia actual'));
       }
     };
 
@@ -409,7 +410,7 @@ export function HealthHistoryChart({
       history: matchedRestHistory,
       range,
     });
-  }, [metadata, metrics, matchedGqlHistory, matchedRestHistory, range]);
+  }, [locale, metadata, metrics, matchedGqlHistory, matchedRestHistory, range]);
 
   const currentSeriesList = seriesMode === 'scores' ? SCORE_SERIES : VOLUME_SERIES;
   const activeSet = seriesMode === 'scores' ? activeScoreKeys : activeVolumeKeys;
@@ -444,27 +445,27 @@ export function HealthHistoryChart({
     if (seriesMode === 'scores' && timeline.length > 0) {
       if (repoAgeDays < 60 && activeScoreKeys.has('scoreFrescura')) {
         notes.push(
-          `Frescura en 100 constante: el repo tiene ${repoAgeDays} días, aún ningún ticket puede superar +60 días sin actividad.`
+          tr('Frescura en 100 constante: el repo tiene {0} días, aún ningún ticket puede superar +60 días sin actividad.', repoAgeDays)
         );
       }
       const allEquilibrio100 = timeline.every((p) => p.scoreEquilibrio >= 99.5);
       if (allEquilibrio100 && activeScoreKeys.has('scoreEquilibrio')) {
         notes.push(
-          `Equilibrio en 100 constante: el ratio PR/Issue se mantuvo sano (≤ 0.5x) en todo el periodo.`
+          tr('Equilibrio en 100 constante: el ratio PR/Issue se mantuvo sano (≤ 0.5x) en todo el periodo.')
         );
       }
     }
     if (outOfCoverageSpan) {
       notes.push(
         seriesMode === 'flow'
-          ? 'La zona sombreada a la izquierda queda antes de la muestra cargada: sus barras aparecen en 0 al no haber eventos cargados para ese tramo.'
+          ? tr('La zona sombreada a la izquierda queda antes de la muestra cargada: sus barras aparecen en 0 al no haber eventos cargados para ese tramo.')
           : seriesMode === 'volumes'
-            ? 'La zona sombreada a la izquierda queda antes de la muestra cargada: las colas abiertas mantienen su último valor verificado y las entradas/salidas por tramo aparecen en 0.'
-            : 'La zona sombreada a la izquierda queda antes de la muestra cargada y mantiene el último valor verificado sin caer a 0.'
+            ? tr('La zona sombreada a la izquierda queda antes de la muestra cargada: las colas abiertas mantienen su último valor verificado y las entradas/salidas por tramo aparecen en 0.')
+            : tr('La zona sombreada a la izquierda queda antes de la muestra cargada y mantiene el último valor verificado sin caer a 0.')
       );
     }
     return notes;
-  }, [seriesMode, timeline, repoAgeDays, activeScoreKeys, outOfCoverageSpan]);
+  }, [locale, seriesMode, timeline, repoAgeDays, activeScoreKeys, outOfCoverageSpan]);
 
   const toggleSeries = (key: string) => {
     const updater = (prev: Set<string>) => {
@@ -520,17 +521,17 @@ export function HealthHistoryChart({
           <div className="flex flex-wrap items-center gap-2">
             <CalendarClock className="h-4 w-4 text-indigo-400" />
             <h2 className="rp-report-title">
-              {seriesMode === 'prs' ? 'Cola de PRs' : 'Evolución de la salud en el tiempo'}
+              {seriesMode === 'prs' ? tr('Cola de PRs') : tr('Evolución de la salud en el tiempo')}
             </h2>
             <InfoTooltip
               text={
                 seriesMode === 'prs'
-                  ? 'Balance diario de PRs creados menos cerrados. La línea estima la cola al final de cada día a partir del último cierre registrado por GitHub. Las reaperturas pueden afectar a la estimación.'
+                  ? tr('Balance diario de PRs creados menos cerrados. La línea estima la cola al final de cada día a partir del último cierre registrado por GitHub. Las reaperturas pueden afectar a la estimación.')
                   : isDemo
-                  ? 'Evolución histórica simulada y anclada a las métricas actuales del repositorio demo.'
+                  ? tr('Evolución histórica simulada y anclada a las métricas actuales del repositorio demo.')
                   : matchedGqlHistory
-                    ? 'Tramos exactos vía GitHub GraphQL (100% de cobertura por fecha) reconstruyendo la cola abierta hacia atrás desde el estado real de hoy.'
-                    : 'Combina dos consultas balanceadas de GitHub REST (creaciones y cierres recientes) para reconstruir la evolución real sin sesgo de muestreo.'
+                    ? tr('Tramos exactos vía GitHub GraphQL (100% de cobertura por fecha) reconstruyendo la cola abierta hacia atrás desde el estado real de hoy.')
+                    : tr('Combina dos consultas balanceadas de GitHub REST (creaciones y cierres recientes) para reconstruir la evolución real sin sesgo de muestreo.')
               }
               align="left"
             />
@@ -547,27 +548,27 @@ export function HealthHistoryChart({
                 ) : (
                   <TrendingDown className="h-3 w-3" />
                 )}
-                {scoreDelta > 0 ? `+${scoreDelta}` : scoreDelta} pts en el periodo
+                {scoreDelta > 0 ? `+${scoreDelta}` : scoreDelta} {tr('pts en el periodo')}
               </span>
             )}
           </div>
           {seriesMode === 'prs' && <p className="mt-1 break-all font-mono text-xs text-violet-300">{metadata.fullName}</p>}
           <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-zinc-500">
             {seriesMode === 'prs' ? (
-              <span>{isDemo ? 'Datos simulados' : hasToken ? 'GitHub GraphQL' : 'GitHub REST'} · Días en UTC</span>
+              <span>{isDemo ? tr('Datos simulados') : hasToken ? 'GitHub GraphQL' : 'GitHub REST'} {tr('· Días en UTC')}</span>
             ) : loadingHistory ? (
               <span className="inline-flex items-center gap-1.5 text-indigo-300">
                 <Loader2 className="h-3 w-3 animate-spin" />
                 {hasToken
-                  ? 'Consultando tramos exactos vía GitHub GraphQL...'
-                  : 'Cargando historial balanceado de eventos desde GitHub...'}
+                  ? tr('Consultando tramos exactos vía GitHub GraphQL...')
+                  : tr('Cargando historial balanceado de eventos desde GitHub...')}
               </span>
             ) : (
               <span className="inline-flex items-center gap-1.5">
                 {gqlHistory && (
                   <Zap className="h-3 w-3 shrink-0 text-emerald-400" />
                 )}
-                <span>{historyNote ?? 'Evolución temporal de métricas'}</span>
+                <span>{historyNote ?? tr('Evolución temporal de métricas')}</span>
               </span>
             )}
 
@@ -583,7 +584,7 @@ export function HealthHistoryChart({
                 ) : (
                   <History className="h-3 w-3" />
                 )}
-                Ampliar historial
+                {tr('Ampliar historial')}
               </button>
             )}
 
@@ -594,7 +595,7 @@ export function HealthHistoryChart({
                 className="inline-flex items-center gap-1 rounded-md border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[11px] font-medium text-emerald-300 transition-colors hover:bg-emerald-500/20"
               >
                 <KeyRound className="h-3 w-3" />
-                Usar Token (100% GraphQL)
+                {tr('Usar Token (100% GraphQL)')}
               </button>
             )}
           </div>
@@ -611,7 +612,7 @@ export function HealthHistoryChart({
                 : 'text-zinc-400 hover:text-zinc-200'
             }`}
           >
-            Salud (0–100)
+            {tr('Salud (0–100)')}
           </button>
           <button
             type="button"
@@ -622,7 +623,7 @@ export function HealthHistoryChart({
                 : 'text-zinc-400 hover:text-zinc-200'
             }`}
           >
-            Métricas brutas
+            {tr('Métricas brutas')}
           </button>
           <button
             type="button"
@@ -633,7 +634,7 @@ export function HealthHistoryChart({
                 : 'text-zinc-400 hover:text-zinc-200'
             }`}
           >
-            Flujo por tramo
+            {tr('Flujo por tramo')}
           </button>
           <button
             type="button"
@@ -641,7 +642,7 @@ export function HealthHistoryChart({
             onClick={() => setSeriesMode('prs')}
             className={`inline-flex items-center justify-center gap-1.5 rounded-md px-2.5 py-1 font-medium transition-colors ${seriesMode === 'prs' ? 'bg-violet-500/25 text-violet-100' : 'text-violet-300 hover:bg-violet-400/10'}`}
           >
-            <GitPullRequest size={14} className="hidden min-[360px]:block" />Eventos de PRs
+            <GitPullRequest size={14} className="hidden min-[360px]:block" />{tr('Eventos de PRs')}
           </button>
         </div>
       </div>
@@ -684,7 +685,7 @@ export function HealthHistoryChart({
               onClick={selectAllSeries}
               className="text-zinc-400 transition-colors hover:text-indigo-300"
             >
-              Mostrar todas
+              {tr('Mostrar todas')}
             </button>
             <span className="text-zinc-700">·</span>
             <button
@@ -692,7 +693,7 @@ export function HealthHistoryChart({
               onClick={selectOnlyTotal}
               className="text-zinc-400 transition-colors hover:text-indigo-300"
             >
-              {seriesMode === 'scores' ? 'Solo Salud Total' : 'Solo PRs e Issues'}
+              {seriesMode === 'scores' ? tr('Solo Salud Total') : tr('Solo PRs e Issues')}
             </button>
           </div>
         )}
@@ -786,7 +787,7 @@ export function HealthHistoryChart({
                 <Area
                   type="monotone"
                   dataKey="globalScore"
-                  name="Salud Total"
+                  name={tr('Salud Total')}
                   stroke="#818cf8"
                   strokeWidth={3}
                   fill={`url(#${gradientId})`}
@@ -899,14 +900,14 @@ export function HealthHistoryChart({
               />
               <Bar
                 dataKey="createdInBucket"
-                name="Entradas (tramo)"
+                name={tr('Entradas (tramo)')}
                 fill="#818cf8"
                 radius={[4, 4, 0, 0]}
                 maxBarSize={24}
               />
               <Bar
                 dataKey="closedInBucket"
-                name="Salidas (tramo)"
+                name={tr('Salidas (tramo)')}
                 fill="#10b981"
                 radius={[4, 4, 0, 0]}
                 maxBarSize={24}

@@ -1,3 +1,4 @@
+import { tr } from '../i18n';
 import { HelpCircle } from 'lucide-react';
 import { useId, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -72,7 +73,7 @@ export function InfoTooltip({ text, align = 'center' }: TooltipProps) {
         }}
         onClick={() => setOpen(true)}
         onBlur={() => setOpen(false)}
-        aria-label="Más información"
+        aria-label={tr('Más información')}
         aria-describedby={open ? id : undefined}
         className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-zinc-400 hover:text-zinc-200 focus:text-indigo-300"
       >

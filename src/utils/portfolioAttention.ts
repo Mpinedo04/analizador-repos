@@ -1,3 +1,4 @@
+import { tr, locale } from '../i18n';
 import type {
   AttentionTimelinePoint,
   DeveloperRangeKey,
@@ -78,10 +79,10 @@ export const PORTFOLIO_COLORS = [
 ];
 
 export const QUADRANT_LABELS: Record<AttentionQuadrant, string> = {
-  foco_sano: 'Foco sano',
-  foco_saturado: 'Foco saturado',
-  piloto_automatico: 'Piloto automático',
-  abandonado: 'Desatendido',
+  get foco_sano() { return tr('Foco sano'); },
+  get foco_saturado() { return tr('Foco saturado'); },
+  get piloto_automatico() { return tr('Piloto automático'); },
+  get abandonado() { return tr('Desatendido'); },
 };
 
 function round1(v: number): number {
@@ -105,8 +106,8 @@ export function computePortfolioAttention(
       attentionThreshold: 1,
       topRepo: null,
       abandonedCount: 0,
-      verdictTitle: 'Sin repositorios analizados',
-      verdictDescription: 'Analiza al menos 2 repositorios para visualizar el reparto de atención.',
+      verdictTitle: tr('Sin repositorios analizados'),
+      verdictDescription: tr('Analiza al menos 2 repositorios para visualizar el reparto de atención.'),
       verdictTone: 'indigo',
       sharedDevelopers: [],
     };
@@ -214,43 +215,43 @@ export function computePortfolioAttention(
   const avgScore =
     entries.reduce((acc, e) => acc + e.score, 0) / Math.max(1, entries.length);
 
-  let verdictTitle = 'Atención equilibrada en el ecosistema';
+  let verdictTitle = tr('Atención equilibrada en el ecosistema');
   let verdictDescription =
-    'El equipo reparte los cierres entre varios repositorios manteniendo buena salud general.';
+    tr('El equipo reparte los cierres entre varios repositorios manteniendo buena salud general.');
   let verdictTone: 'emerald' | 'amber' | 'rose' | 'indigo' = 'emerald';
 
   if (totalClosed30d === 0) {
-    verdictTitle = 'Sin cierres registrados en los últimos 30 días';
+    verdictTitle = tr('Sin cierres registrados en los últimos 30 días');
     verdictDescription =
       totalCreated30d > 0
-        ? `Entraron ${totalCreated30d} tickets en el último mes sin cierres registrados en los repositorios visibles.`
-        : 'Ninguno de los repositorios visibles registró actividad de cierres en los últimos 30 días.';
+        ? tr('Entraron {0} tickets en el último mes sin cierres registrados en los repositorios visibles.', totalCreated30d)
+        : tr('Ninguno de los repositorios visibles registró actividad de cierres en los últimos 30 días.');
     verdictTone = totalCreated30d > 0 || abandonedCount > 0 ? 'rose' : 'amber';
   } else if (topRepo && topRepo.attentionSharePct >= 65 && entries.length >= 2) {
-    verdictTitle = `Foco concentrado en ${topRepo.shortName} (${topRepo.attentionSharePct.toFixed(0)}%)`;
+    verdictTitle = tr('Foco concentrado en {0} ({1}%)', topRepo.shortName, topRepo.attentionSharePct.toFixed(0));
     verdictDescription =
       abandonedCount > 0
-        ? `Un solo repositorio absorbe casi toda la capacidad mensual mientras ${abandonedCount} ${abandonedCount === 1 ? 'repo queda' : 'repos quedan'} desatendidos o estancados.`
+        ? tr('Un solo repositorio absorbe casi toda la capacidad mensual mientras {0} {1} desatendidos o estancados.', abandonedCount, abandonedCount === 1 ? tr('repo queda') : tr('repos quedan'))
         : saturatedCount > 0
-          ? `La gran mayoría de los cierres van a ${topRepo.shortName}, pero ${saturatedCount} ${saturatedCount === 1 ? 'repo sigue' : 'repos siguen'} congestionados (<70).`
-          : `La gran mayoría de los cierres del último mes van a ${topRepo.shortName}; el resto se mantiene en piloto automático.`;
+          ? tr('La gran mayoría de los cierres van a {0}, pero {1} {2} congestionados (<70).', topRepo.shortName, saturatedCount, saturatedCount === 1 ? tr('repo sigue') : tr('repos siguen'))
+          : tr('La gran mayoría de los cierres del último mes van a {0}; el resto se mantiene en piloto automático.', topRepo.shortName);
     verdictTone = abandonedCount > 0 || saturatedCount > 0 ? 'amber' : 'indigo';
   } else if (abandonedCount >= Math.ceil(entries.length / 2)) {
-    verdictTitle = `${abandonedCount} de ${entries.length} repos con baja atención y salud débil`;
+    verdictTitle = tr('{0} de {1} repos con baja atención y salud débil', abandonedCount, entries.length);
     verdictDescription =
-      'Buena parte de la familia acumula deuda o poca actividad reciente frente a la demanda.';
+      tr('Buena parte de la familia acumula deuda o poca actividad reciente frente a la demanda.');
     verdictTone = 'rose';
   } else if (abandonedCount > 0) {
-    verdictTitle = `Foco principal en ${topRepo?.shortName ?? '—'}, con ${abandonedCount} ${abandonedCount === 1 ? 'repo rezagado' : 'repos rezagados'}`;
-    verdictDescription = `Revisa ${abandonedEntries.map((e) => e.shortName).slice(0, 2).join(', ')}: reciben poca atención mensual y su nota está por debajo de 70.`;
+    verdictTitle = tr('Foco principal en {0}, con {1} {2}', topRepo?.shortName ?? '—', abandonedCount, abandonedCount === 1 ? tr('repo rezagado') : tr('repos rezagados'));
+    verdictDescription = tr('Revisa {0}: reciben poca atención mensual y su nota está por debajo de 70.', abandonedEntries.map((e) => e.shortName).slice(0, 2).join(', '));
     verdictTone = 'amber';
   } else if (saturatedCount > 0 && healthyCount === 0) {
-    verdictTitle = 'Equipo repartido, pero bajo saturación';
-    verdictDescription = `Los cierres se reparten entre ${entries.length} repositorios, pero todos siguen por debajo de 70 en salud.`;
+    verdictTitle = tr('Equipo repartido, pero bajo saturación');
+    verdictDescription = tr('Los cierres se reparten entre {0} repositorios, pero todos siguen por debajo de 70 en salud.', entries.length);
     verdictTone = avgScore < 40 ? 'rose' : 'amber';
   } else if (saturatedCount > 0) {
-    verdictTitle = `Atención repartida con ${saturatedCount} ${saturatedCount === 1 ? 'foco congestionado' : 'focos congestionados'}`;
-    verdictDescription = `${saturatedEntries.map((e) => e.shortName).slice(0, 2).join(', ')} absorbe esfuerzo mensual pero mantiene una salud inferior a 70.`;
+    verdictTitle = tr('Atención repartida con {0} {1}', saturatedCount, saturatedCount === 1 ? tr('foco congestionado') : tr('focos congestionados'));
+    verdictDescription = tr('{0} absorbe esfuerzo mensual pero mantiene una salud inferior a 70.', saturatedEntries.map((e) => e.shortName).slice(0, 2).join(', '));
     verdictTone = 'amber';
   }
 
@@ -347,10 +348,12 @@ export function buildDemoAttentionTimeline(
     });
 
     const fmt = (ms: number) =>
-      new Date(ms).toLocaleDateString('es-ES', { day: '2-digit', month: 'short' });
+      new Date(ms).toLocaleDateString(locale, { day: '2-digit', month: 'short' });
 
     points.push({
-      label: w === 0 ? 'Esta sem.' : fmt(endMs),
+      startMs,
+      endMs,
+      label: w === 0 ? tr('Esta sem.') : fmt(endMs),
       fullRange: `${fmt(startMs)} – ${fmt(endMs)}`,
       totalClosed,
       counts,
@@ -422,15 +425,15 @@ export function buildDemoMotionBundle(
   const bucketFraction = bucketDays / 30;
 
   const fmtLabel = (ms: number, isLast: boolean) => {
-    if (isLast) return 'Hoy';
+    if (isLast) return tr('Hoy');
     const d = new Date(ms);
     return spanDays > 120
-      ? d.toLocaleDateString('es-ES', { month: 'short', year: '2-digit' })
-      : d.toLocaleDateString('es-ES', { day: '2-digit', month: 'short' });
+      ? d.toLocaleDateString(locale, { month: 'short', year: '2-digit' })
+      : d.toLocaleDateString(locale, { day: '2-digit', month: 'short' });
   };
 
   const fmtFull = (ms: number) =>
-    new Date(ms).toLocaleDateString('es-ES', {
+    new Date(ms).toLocaleDateString(locale, {
       day: '2-digit',
       month: 'short',
       year: 'numeric',

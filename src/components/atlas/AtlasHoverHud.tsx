@@ -1,3 +1,4 @@
+import { tr, translateLabel } from '../../i18n';
 import { memo, useEffect, useState } from 'react';
 import type { AtlasFileEntry, AtlasRepoModel, AtlasSizeMetric } from '../../types/github';
 import {
@@ -84,7 +85,7 @@ function FileImagePeek({ repo, file }: { repo: AtlasRepoModel; file: AtlasFileEn
           if (!controller.signal.aborted) {
             setState({
               loading: false,
-              result: { status: 'error', message: 'Miniatura no disponible.' },
+              result: { status: 'error', message: tr('Miniatura no disponible.') },
             });
           }
         });
@@ -107,14 +108,14 @@ function FileImagePeek({ repo, file }: { repo: AtlasRepoModel; file: AtlasFileEn
     <div className="mt-2.5 overflow-hidden rounded-lg border border-zinc-800/90 bg-[#09090f]">
       <div className="flex items-center justify-between border-b border-zinc-800/80 bg-[#11111a] px-2.5 py-1 text-[10px]">
         <span className="font-medium text-zinc-300">
-          {isSvg ? 'Vista previa SVG' : 'Vista previa de imagen'}
+          {isSvg ? tr('Vista previa SVG') : tr('Vista previa de imagen')}
           {dims && (
             <span className="ml-1.5 font-mono text-teal-300">
               {dims.w}×{dims.h}
             </span>
           )}
         </span>
-        <span className="font-mono text-indigo-300">Doble clic → ampliar</span>
+        <span className="font-mono text-indigo-300">{tr('Doble clic → ampliar')}</span>
       </div>
 
       {state.loading ? (
@@ -149,7 +150,7 @@ function FileImagePeek({ repo, file }: { repo: AtlasRepoModel; file: AtlasFileEn
         <div className="px-2.5 py-2 text-[10px] text-zinc-400">
           {state.result?.status === 'error'
             ? state.result.message
-            : 'Haz doble clic para abrir la imagen en el visor.'}
+            : tr('Haz doble clic para abrir la imagen en el visor.')}
         </div>
       )}
     </div>
@@ -168,13 +169,13 @@ function FileCodePeek({ repo, file }: { repo: AtlasRepoModel; file: AtlasFileEnt
 
   useEffect(() => {
     if (file.symlink) {
-      setPeek({ loading: false, result: { status: 'symlink', message: 'Enlace simbólico (symlink).' } });
+      setPeek({ loading: false, result: { status: 'symlink', message: tr('Enlace simbólico (symlink).') } });
       return;
     }
     if (file.binary || !file.text) {
       setPeek({
         loading: false,
-        result: { status: 'binary', message: 'Archivo binario · sin vista previa de texto.' },
+        result: { status: 'binary', message: tr('Archivo binario · sin vista previa de texto.') },
       });
       return;
     }
@@ -200,7 +201,7 @@ function FileCodePeek({ repo, file }: { repo: AtlasRepoModel; file: AtlasFileEnt
           if (!controller.signal.aborted) {
             setPeek({
               loading: false,
-              result: { status: 'error', message: 'Vista previa no disponible.' },
+              result: { status: 'error', message: tr('Vista previa no disponible.') },
             });
           }
         });
@@ -215,8 +216,8 @@ function FileCodePeek({ repo, file }: { repo: AtlasRepoModel; file: AtlasFileEnt
   return (
     <div className="mt-2.5 overflow-hidden rounded-lg border border-zinc-800/90 bg-[#09090f]">
       <div className="flex items-center justify-between border-b border-zinc-800/80 bg-[#11111a] px-2.5 py-1 text-[10px]">
-        <span className="font-medium text-zinc-300">Vista previa del código</span>
-        <span className="font-mono text-indigo-300">Doble clic → abrir</span>
+        <span className="font-medium text-zinc-300">{tr('Vista previa del código')}</span>
+        <span className="font-mono text-indigo-300">{tr('Doble clic → abrir')}</span>
       </div>
 
       {peek.loading ? (
@@ -250,13 +251,13 @@ function FileCodePeek({ repo, file }: { repo: AtlasRepoModel; file: AtlasFileEnt
           })}
           {peek.result.lines.length > PREVIEW_MAX_LINES && (
             <div className="mt-1 border-t border-zinc-800/60 pt-1 text-[9.5px] text-zinc-500">
-              +{formatExactInt(peek.result.lines.length - PREVIEW_MAX_LINES)} líneas más · Doble clic para ver completo
+              +{formatExactInt(peek.result.lines.length - PREVIEW_MAX_LINES)} {tr('líneas más · Doble clic para ver completo')}
             </div>
           )}
         </div>
       ) : (
         <div className="px-2.5 py-2 text-[10px] text-zinc-400">
-          {peek.result?.message ?? 'Sin vista previa.'}
+          {peek.result?.message ?? tr('Sin vista previa.')}
         </div>
       )}
     </div>
@@ -275,7 +276,7 @@ export const AtlasHoverHud = memo(function AtlasHoverHud({
   const rootAgg = repo?.dirs.get('');
   const activity = node.touches !== undefined && (
     <div className="flex items-center justify-between gap-2 text-orange-200">
-      <span>{node.partialHeat ? 'En la muestra' : 'Últimos 30 días'}</span>
+      <span>{node.partialHeat ? tr('En la muestra') : tr('Últimos 30 días')}</span>
       <strong>{node.touches} commits</strong>
     </div>
   );
@@ -290,14 +291,14 @@ export const AtlasHoverHud = memo(function AtlasHoverHud({
         <div className="flex items-center justify-between gap-2 border-b border-zinc-800 pb-1.5">
           <span className="font-mono font-semibold text-zinc-100">{node.name}</span>
           <span className="rounded-full border border-zinc-700 bg-zinc-900 px-2 py-0.5 text-[10px] text-zinc-300">
-            Grupo
+            {tr('Grupo')}
           </span>
         </div>
         <p className="mt-2 text-[11px] text-zinc-400">
-          {node.clusterCount} archivos adicionales agrupados en{' '}
+          {node.clusterCount} {tr('archivos adicionales agrupados en')}{' '}
           <span className="font-mono text-zinc-200">{node.clusterFolderPath || node.repoFullName}</span>.
         </p>
-        <p className="mt-1.5 text-[10px] text-indigo-300">Clic para desplegarlos todos</p>
+        <p className="mt-1.5 text-[10px] text-indigo-300">{tr('Clic para desplegarlos todos')}</p>
       </div>
     );
   }
@@ -354,7 +355,7 @@ export const AtlasHoverHud = memo(function AtlasHoverHud({
               className="h-2 w-2 rounded-[2px]"
               style={{ backgroundColor: f.languageColor }}
             />
-            {f.language}
+            {translateLabel(f.language)}
           </span>
         </div>
 
@@ -362,14 +363,14 @@ export const AtlasHoverHud = memo(function AtlasHoverHud({
           {activity}
           {repo?.snapshotAt == null && <>
           <div className="flex justify-between gap-3">
-            <span className="text-zinc-400">Líneas exactas</span>
+            <span className="text-zinc-400">{tr('Líneas exactas')}</span>
             <span className="font-mono font-semibold tabular-nums text-zinc-100">
               {formatFileLinesLabel(f, 'lines')}
             </span>
           </div>
           {f.done && !f.binary && !f.symlink && (
             <div className="flex justify-between gap-3">
-              <span className="text-zinc-400">Sin vacías</span>
+              <span className="text-zinc-400">{tr('Sin vacías')}</span>
               <span className="font-mono tabular-nums text-zinc-300">
                 {formatExactInt(f.nonBlank)}
               </span>
@@ -377,12 +378,12 @@ export const AtlasHoverHud = memo(function AtlasHoverHud({
           )}
           </>}
           <div className="flex justify-between gap-3">
-            <span className="text-zinc-400">Tamaño</span>
+            <span className="text-zinc-400">{tr('Tamaño')}</span>
             <span className="font-mono tabular-nums text-zinc-300">{formatBytes(f.size)}</span>
           </div>
           {pctOfRepo !== null && (
             <div className="flex justify-between gap-3">
-              <span className="text-zinc-400">Peso en {repo?.name}</span>
+              <span className="text-zinc-400">{tr('Peso en')} {repo?.name}</span>
               <span className="font-mono tabular-nums text-indigo-300">
                 {pctOfRepo < 0.1 ? '<0.1%' : `${pctOfRepo.toFixed(1)}%`}
               </span>
@@ -398,13 +399,13 @@ export const AtlasHoverHud = memo(function AtlasHoverHud({
           ))}
 
         <div className="mt-2 border-t border-zinc-800/80 pt-1.5 text-[10px] text-zinc-400">
-          Clic: inspeccionar ·{' '}
+          {tr('Clic: inspeccionar ·')}{' '}
           <span className="text-indigo-300">
             {isSvg
-              ? 'Doble clic: ver SVG y código aquí'
+              ? tr('Doble clic: ver SVG y código aquí')
               : canPreviewImage
-                ? 'Doble clic: ver imagen aquí'
-                : 'Doble clic: abrir código aquí'}
+                ? tr('Doble clic: ver imagen aquí')
+                : tr('Doble clic: abrir código aquí')}
           </span>
         </div>
       </div>
@@ -455,13 +456,13 @@ export const AtlasHoverHud = memo(function AtlasHoverHud({
         {activity}
         {repo?.snapshotAt == null && <>
         <div className="flex justify-between gap-3">
-          <span className="text-zinc-400">Líneas exactas</span>
+          <span className="text-zinc-400">{tr('Líneas exactas')}</span>
           <span className="font-mono font-semibold tabular-nums text-zinc-100">
             {formatDirLinesLabel(agg, 'lines')}
           </span>
         </div>
         <div className="flex justify-between gap-3">
-          <span className="text-zinc-400">Sin vacías</span>
+          <span className="text-zinc-400">{tr('Sin vacías')}</span>
           <span className="font-mono tabular-nums text-zinc-300">
             {formatExactInt(agg.nonBlank)}
             {agg.pending > 0 ? '+' : ''}
@@ -469,7 +470,7 @@ export const AtlasHoverHud = memo(function AtlasHoverHud({
         </div>
         </>}
         <div className="flex justify-between gap-3">
-          <span className="text-zinc-400">Tamaño · Archivos</span>
+          <span className="text-zinc-400">{tr('Tamaño · Archivos')}</span>
           <span className="font-mono tabular-nums text-zinc-300">
             {formatBytes(agg.size)} · {formatExactInt(agg.files)}
           </span>
@@ -479,15 +480,15 @@ export const AtlasHoverHud = memo(function AtlasHoverHud({
       {topLangs.length > 0 && (
         <div className="mt-2.5 border-t border-zinc-800/80 pt-2">
           <div className="mb-1 flex items-center justify-between text-[10px] text-zinc-400">
-            <span>Composición por tipo</span>
+            <span>{tr('Composición por tipo')}</span>
             {basis === 'bytes_while_counting' && (
-              <span className="text-amber-300">por bytes (contando…)</span>
+              <span className="text-amber-300">{tr('por bytes (contando…)')}</span>
             )}
             {basis === 'bytes_no_text' && (
-              <span className="text-teal-300">por bytes (sin texto)</span>
+              <span className="text-teal-300">{tr('por bytes (sin texto)')}</span>
             )}
             {basis === 'files' && (
-              <span className="text-indigo-300">% de archivos</span>
+              <span className="text-indigo-300">{tr('% de archivos')}</span>
             )}
           </div>
           <div className="flex h-1.5 w-full overflow-hidden rounded-full bg-zinc-900">
@@ -512,11 +513,11 @@ export const AtlasHoverHud = memo(function AtlasHoverHud({
                   className="h-1.5 w-1.5 rounded-[2px]"
                   style={{ backgroundColor: lang.color }}
                 />
-                <span>{lang.language}</span>
+                <span>{translateLabel(lang.language)}</span>
                 <span className="font-mono text-zinc-400">
                   {lang.percentage > 0
                     ? `${lang.percentage.toFixed(1)}%`
-                    : `${lang.filePercentage.toFixed(1)}% arch.`}
+                    : tr('{0}% arch.', lang.filePercentage.toFixed(1))}
                 </span>
               </span>
             ))}
@@ -527,9 +528,9 @@ export const AtlasHoverHud = memo(function AtlasHoverHud({
       <div className="mt-2 border-t border-zinc-800/80 pt-1.5 text-[10px] text-indigo-300">
         {node.expandable
           ? node.expanded
-            ? 'Clic: colapsar · Arrastra para mover con su rama'
-            : `Clic: desplegar (${agg.childDirs.length} carpetas · ${agg.childFiles.length} archivos) · Arrastra para mover`
-          : 'Carpeta vacía · Arrastra para mover'}
+            ? tr('Clic: colapsar · Arrastra para mover con su rama')
+            : tr('Clic: desplegar ({0} carpetas · {1} archivos) · Arrastra para mover', agg.childDirs.length, agg.childFiles.length)
+          : tr('Carpeta vacía · Arrastra para mover')}
       </div>
     </div>
   );

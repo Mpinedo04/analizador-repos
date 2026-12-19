@@ -216,8 +216,8 @@ describe('botSanitation pure utilities', () => {
     });
 
     expect(cmp.splitMode).toBe('bot_milestone');
-    expect(cmp.beforeLabel).toBe('Antes del bot');
-    expect(cmp.recentLabel).toBe('Con el bot');
+    expect(cmp.beforeLabel).toBe('Before the bot');
+    expect(cmp.recentLabel).toBe('With the bot');
     // Queue absorption uses total real exits (prsClosed = merged + closed-unmerged):
     // Early: (110+112)/400 = 55.5%; Recent: (170+190)/400 = 90%
     expect(cmp.prAbsorption.beforePct).toBe(55.5);

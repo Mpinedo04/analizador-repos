@@ -1,3 +1,4 @@
+import { tr, locale } from '../i18n';
 import type {
   BotActionKind,
   BotActiveWorkItem,
@@ -27,31 +28,31 @@ export const BOT_ACTION_META: Record<
   { label: string; shortLabel: string; color: string; badgeClass: string }
 > = {
   pr_created: {
-    label: 'PR creado',
-    shortLabel: 'PR abierto',
+    get label() { return tr('PR creado'); },
+    get shortLabel() { return tr('PR abierto'); },
     color: '#818cf8',
     badgeClass: 'border-indigo-500/35 bg-indigo-500/15 text-indigo-300',
   },
   pr_merged: {
-    label: 'PR mergeado',
-    shortLabel: 'PR mergeado',
+    get label() { return tr('PR mergeado'); },
+    get shortLabel() { return tr('PR mergeado'); },
     color: '#10b981',
     badgeClass: 'border-emerald-500/35 bg-emerald-500/15 text-emerald-300',
   },
   issue_solved: {
-    label: 'Issue solucionado',
-    shortLabel: 'Issue resuelto',
+    get label() { return tr('Issue solucionado'); },
+    get shortLabel() { return tr('Issue resuelto'); },
     color: '#22d3ee',
     badgeClass: 'border-cyan-500/35 bg-cyan-500/15 text-cyan-300',
   },
   issue_created: {
-    label: 'Issue creado',
-    shortLabel: 'Issue creado',
+    get label() { return tr('Issue creado'); },
+    get shortLabel() { return tr('Issue creado'); },
     color: '#f59e0b',
     badgeClass: 'border-amber-500/35 bg-amber-500/15 text-amber-300',
   },
   triage_comment: {
-    label: 'Triage / comentario',
+    get label() { return tr('Triage / comentario'); },
     shortLabel: 'Triage',
     color: '#c084fc',
     badgeClass: 'border-purple-500/35 bg-purple-500/15 text-purple-300',
@@ -549,14 +550,14 @@ const HOUR_MS = 60 * 60 * 1000;
 const DAY_MS = 24 * HOUR_MS;
 
 function formatShortTime(ms: number): string {
-  return new Date(ms).toLocaleTimeString('es-ES', {
+  return new Date(ms).toLocaleTimeString(locale, {
     hour: '2-digit',
     minute: '2-digit',
   });
 }
 
 function formatShortDay(ms: number): string {
-  return new Date(ms).toLocaleDateString('es-ES', {
+  return new Date(ms).toLocaleDateString(locale, {
     day: 'numeric',
     month: 'short',
   });
@@ -606,7 +607,7 @@ export function buildBotBucketGrid(
       const fullRange =
         isPartialStart || isPartialEnd
           ? `${dayLabel} (${formatShortTime(cursor)} – ${formatShortTime(safeEnd)})`
-          : `${dayLabel} (día completo)`;
+          : tr('{0} (día completo)', dayLabel);
 
       specs.push({
         startMs: cursor,
@@ -1045,18 +1046,18 @@ export function formatDurationSpanish(ms: number): string {
   const remMins = totalMinutes % 60;
 
   if (days >= 1) {
-    if (remHours === 0) return `${days} ${days === 1 ? 'día' : 'días'}`;
+    if (remHours === 0) return `${days} ${days === 1 ? tr('día') : tr('días')}`;
     return `${days}d ${remHours}h`;
   }
   if (totalHours >= 1) {
-    if (remMins === 0) return `${totalHours} ${totalHours === 1 ? 'hora' : 'horas'}`;
+    if (remMins === 0) return `${totalHours} ${totalHours === 1 ? tr('hora') : tr('horas')}`;
     return `${totalHours}h ${remMins}m`;
   }
   return `${totalMinutes} min`;
 }
 
 export function formatEventDateTime(ms: number): string {
-  return new Date(ms).toLocaleString('es-ES', {
+  return new Date(ms).toLocaleString(locale, {
     day: 'numeric',
     month: 'short',
     hour: '2-digit',

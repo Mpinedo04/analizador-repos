@@ -14,7 +14,7 @@ describe('buildAtlasTourStops', () => {
     expect(stops[0].path).toBe('');
     expect(stops[0].ancestorsToExpand.length).toBeGreaterThan(0);
     expect(stops[1].path.length).toBeGreaterThan(0);
-    expect(stops[1].caption).toContain('archivos');
+    expect(stops[1].caption).toContain('files');
   });
 
   it('spotlights the hottest files with commit counts in Heat mode', () => {

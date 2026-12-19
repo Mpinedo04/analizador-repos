@@ -256,7 +256,7 @@ describe('codeAtlasPhysics', () => {
     const dirNode = graph.nodes.find((n) => n.kind === 'dir')!;
     const fileNode = graph.nodes.find((n) => n.kind === 'file')!;
     const clusterNode = graph.nodes.find((n) => n.kind === 'cluster')!;
-    expect(clusterNode.name).toBe('+25 archivos');
+    expect(clusterNode.name).toBe('+25 files');
 
     expect(nodeMatchesAtlasFilters(clusterNode, null, null, '', true)).toBe(true);
     expect(nodeMatchesAtlasFilters(repoNode, null, null, '', true)).toBe(false);

@@ -1,3 +1,4 @@
+import { tr, translateLabel, locale } from '../../i18n';
 import {
   AlertTriangle,
   ArrowDown,
@@ -48,6 +49,7 @@ import {
   aggregateSubsetFromPerRepoBuckets,
   computeSanitationComparison,
   computeSanitationComparisonFromRepos,
+  buildSanitationBucketGrid,
   computeSanitationSeries,
   evaluateSanitationRepos,
   findMilestoneBucketLabel,
@@ -105,15 +107,15 @@ function fromDateInputValue(val: string, clampFromMs?: number, clampToMs?: numbe
 }
 
 function formatShortDateEs(ms: number | null): string {
-  if (ms === null || !Number.isFinite(ms)) return 'No detectado';
-  return new Date(ms).toLocaleDateString('es-ES', {
+  if (ms === null || !Number.isFinite(ms)) return tr('No detectado');
+  return new Date(ms).toLocaleDateString(locale, {
     day: 'numeric',
     month: 'short',
     year: '2-digit',
   });
 }
 
-function formatSignedRate(val: number, suffix = '/sem'): string {
+function formatSignedRate(val: number, suffix = tr('/sem')): string {
   const rounded = Math.round(val);
   return `${rounded > 0 ? '+' : ''}${formatCompactNumber(rounded)}${suffix}`;
 }
@@ -184,7 +186,7 @@ function SanitationChartTooltip({
   if (!pt) return null;
 
   const entityLabel =
-    entity === 'prs' ? 'PRs reales' : entity === 'issues' ? 'Issues' : 'PRs reales + Issues';
+    entity === 'prs' ? tr('PRs reales') : entity === 'issues' ? 'Issues' : tr('PRs reales + Issues');
 
   return (
     <div className="min-w-[235px] rounded-xl border border-zinc-700/90 bg-[#18181c]/95 px-3.5 py-2.5 text-xs shadow-2xl backdrop-blur-md">
@@ -198,7 +200,7 @@ function SanitationChartTooltip({
           <div className="flex items-center justify-between gap-4">
             <span className="inline-flex items-center gap-1.5 text-zinc-300">
               <span className="h-2 w-2 rounded-full bg-amber-400" />
-              Entrantes
+              {tr('Entrantes')}
             </span>
             <span className="font-mono font-semibold tabular-nums text-zinc-100">
               {formatCompactNumber(pt.incoming)}
@@ -207,7 +209,7 @@ function SanitationChartTooltip({
           <div className="flex items-center justify-between gap-4">
             <span className="inline-flex items-center gap-1.5 text-zinc-300">
               <span className="h-2 w-2 rounded-full bg-emerald-400" />
-              {entity === 'issues' ? 'Issues cerrados' : 'Salidas totales de cola'}
+              {entity === 'issues' ? tr('Issues cerrados') : tr('Salidas totales de cola')}
             </span>
             <span className="font-mono font-semibold tabular-nums text-emerald-300">
               {formatCompactNumber(pt.resolved)}
@@ -218,7 +220,7 @@ function SanitationChartTooltip({
               <div className="flex items-center justify-between gap-4">
                 <span className="inline-flex items-center gap-1.5">
                   <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
-                  {entity === 'prs' ? 'Mergeados reales' : 'Mergeados + issues cerrados'}
+                  {entity === 'prs' ? tr('Mergeados reales') : tr('Mergeados + issues cerrados')}
                 </span>
                 <span className="font-mono tabular-nums text-emerald-300/90">
                   {formatCompactNumber(pt.resolvedMerged)}
@@ -227,7 +229,7 @@ function SanitationChartTooltip({
               <div className="flex items-center justify-between gap-4">
                 <span className="inline-flex items-center gap-1.5">
                   <span className="h-1.5 w-1.5 rounded-full bg-slate-400" />
-                  Cerrados sin merge
+                  {tr('Cerrados sin merge')}
                 </span>
                 <span className="font-mono tabular-nums text-slate-300">
                   {formatCompactNumber(pt.closedUnmergedPrs)}
@@ -238,7 +240,7 @@ function SanitationChartTooltip({
           <div className="flex items-center justify-between gap-4 border-t border-zinc-800/70 pt-1">
             <span className="inline-flex items-center gap-1.5 text-zinc-300">
               <span className="h-2 w-2 rounded-full bg-indigo-400" />
-              Absorción de cola
+              {tr('Absorción de cola')}
             </span>
             <span
               className={`font-mono font-semibold tabular-nums ${
@@ -251,19 +253,19 @@ function SanitationChartTooltip({
                       : 'text-amber-300'
               }`}
             >
-              {!pt.hasIncoming && pt.resolved === 0 ? 'Sin entradas' : `${pt.absorptionPct.toFixed(1)}%`}
+              {!pt.hasIncoming && pt.resolved === 0 ? tr('Sin entradas') : `${pt.absorptionPct.toFixed(1)}%`}
             </span>
           </div>
           {entity !== 'issues' && pt.mergeRatePct !== null && (
             <div className="flex items-center justify-between gap-4 text-[10px] text-zinc-400">
-              <span>Tasa de merge real (PRs)</span>
+              <span>{tr('Tasa de merge real (PRs)')}</span>
               <span className="font-mono tabular-nums text-zinc-300">
                 {pt.mergeRatePct.toFixed(1)}%
               </span>
             </div>
           )}
           <div className="flex items-center justify-between gap-4">
-            <span className="text-zinc-400">Saldo neto de cola</span>
+            <span className="text-zinc-400">{tr('Saldo neto de cola')}</span>
             <span
               className={`font-mono font-semibold tabular-nums ${
                 pt.netDelta < 0
@@ -278,7 +280,7 @@ function SanitationChartTooltip({
           </div>
           {pt.batchPrs > 0 && (
             <div className="flex items-center justify-between gap-4 border-t border-zinc-800/80 pt-1 text-[10px] text-sky-300/90">
-              <span>Merge train (batches excluidos)</span>
+              <span>{tr('Merge train (batches excluidos)')}</span>
               <span className="font-mono tabular-nums">{formatCompactNumber(pt.batchPrs)}</span>
             </div>
           )}
@@ -289,7 +291,7 @@ function SanitationChartTooltip({
             <div className="flex items-center justify-between gap-4">
               <span className="inline-flex items-center gap-1.5 text-zinc-300">
                 <span className="h-2 w-2 rounded-full bg-indigo-400" />
-                PRs reales abiertos
+                {tr('PRs reales abiertos')}
               </span>
               <span className="font-mono font-semibold tabular-nums text-indigo-200">
                 {formatCompactNumber(pt.openPrsEnd)}
@@ -300,7 +302,7 @@ function SanitationChartTooltip({
             <div className="flex items-center justify-between gap-4">
               <span className="inline-flex items-center gap-1.5 text-zinc-300">
                 <span className="h-2 w-2 rounded-full bg-cyan-400" />
-                Issues abiertos
+                {tr('Issues abiertos')}
               </span>
               <span className="font-mono font-semibold tabular-nums text-cyan-200">
                 {formatCompactNumber(pt.openIssuesEnd)}
@@ -309,7 +311,7 @@ function SanitationChartTooltip({
           )}
           {entity === 'both' && (
             <div className="flex items-center justify-between gap-4 border-t border-zinc-800/80 pt-1 font-semibold">
-              <span className="text-zinc-200">Backlog total estimado</span>
+              <span className="text-zinc-200">{tr('Backlog total estimado')}</span>
               <span className="font-mono tabular-nums text-white">
                 {formatCompactNumber(pt.openTotalEnd)}
               </span>
@@ -317,7 +319,7 @@ function SanitationChartTooltip({
           )}
           {pt.batchPrs > 0 && (
             <div className="flex items-center justify-between gap-4 border-t border-zinc-800/80 pt-1 text-[10px] text-sky-300/90">
-              <span>Merge train en el tramo</span>
+              <span>{tr('Merge train en el tramo')}</span>
               <span className="font-mono tabular-nums">{formatCompactNumber(pt.batchPrs)} batches</span>
             </div>
           )}
@@ -464,14 +466,18 @@ export function BotBacklogSanitation({
     manualMergeTrainMs !== null ? manualMergeTrainMs : hasBotActivityInView ? rawMergeTrainMs : null;
 
   const series = useMemo(() => {
-    if (!effectiveTimeData || effectiveTimeData.buckets.length === 0) return [];
+    if (!report || !effectiveTimeData || effectiveTimeData.buckets.length === 0) return [];
+    const { specs } = buildSanitationBucketGrid(report.fromMs, report.toMs);
     return computeSanitationSeries({
-      buckets: effectiveTimeData.buckets,
+      buckets: effectiveTimeData.buckets.map((bucket, index) => ({
+        ...bucket, label: specs[index]?.label ?? bucket.label,
+        fullRange: specs[index]?.fullRange ?? bucket.fullRange,
+      })),
       openPrsRealNow: effectiveTimeData.openPrsRealNow,
       openIssuesNow: effectiveTimeData.openIssuesNow,
       entity,
     });
-  }, [effectiveTimeData, entity]);
+  }, [effectiveTimeData, entity, locale, report]);
 
   const comparison = useMemo(() => {
     if (!report || !effectiveTimeData) return null;
@@ -494,6 +500,7 @@ export function BotBacklogSanitation({
       hasBotActivity: hasBotActivityInView,
     });
   }, [
+    locale,
     report,
     effectiveTimeData,
     isEmptySubset,
@@ -541,14 +548,11 @@ export function BotBacklogSanitation({
           <ShieldCheck className="h-5 w-5" />
         </div>
         <h3 className="mt-3 text-sm font-semibold text-zinc-100">
-          Conecta tu GitHub Token para auditar el Saneamiento del Backlog en vivo
+          {tr('Conecta tu GitHub Token para auditar el Saneamiento del Backlog en vivo')}
         </h3>
         <p className="mx-auto mt-1.5 max-w-xl text-xs leading-relaxed text-zinc-400">
-          Esta vista ejecuta conteos exactos por tramos en{' '}
-          <strong className="text-zinc-200">GitHub GraphQL</strong> (~10–13 pts de tu cuota de
-          5.000/h) para separar el ruido de <code className="text-zinc-200">Integration batch</code>,
-          reconstruir la curva real de cola abierta y comparar cada repositorio de la familia sin
-          quemar el límite REST sin token (10 req/min).
+          {tr('Esta vista ejecuta conteos exactos por tramos en')}{' '}
+          <strong className="text-zinc-200">GitHub GraphQL</strong> {tr('(~10–13 pts de tu cuota de 5.000/h) para separar el ruido de')} <code className="text-zinc-200">Integration batch</code>{tr(', reconstruir la curva real de cola abierta y comparar cada repositorio de la familia sin quemar el límite REST sin token (10 req/min).')}
         </p>
         <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
           <button
@@ -557,7 +561,7 @@ export function BotBacklogSanitation({
             className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-500 px-3.5 py-2 text-xs font-semibold text-white hover:bg-indigo-400"
           >
             <KeyRound className="h-3.5 w-3.5" />
-            Configurar GitHub Token
+            {tr('Configurar GitHub Token')}
           </button>
           <button
             type="button"
@@ -565,7 +569,7 @@ export function BotBacklogSanitation({
             className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-800 bg-zinc-900 px-3.5 py-2 text-xs font-medium text-zinc-200 hover:border-indigo-500/40 hover:text-indigo-200"
           >
             <Sparkles className="h-3.5 w-3.5 text-indigo-400" />
-            Explorar Demo AutoCraft (8 repos storytold)
+            {tr('Explorar Demo AutoCraft (8 repos storytold)')}
           </button>
         </div>
       </div>
@@ -578,11 +582,10 @@ export function BotBacklogSanitation({
       <div className="mt-4 flex flex-col items-center justify-center gap-2.5 rounded-xl border border-zinc-800/80 bg-zinc-950/60 px-6 py-14 text-center">
         <Loader2 className="h-6 w-6 animate-spin text-indigo-400" />
         <p className="text-xs font-medium text-zinc-200">
-          Auditando saneamiento del backlog vía GitHub GraphQL...
+          {tr('Auditando saneamiento del backlog vía GitHub GraphQL...')}
         </p>
         <p className="text-[11px] text-zinc-500">
-          Excluyendo lotes temporales ({batchPattern || 'sin filtro'}), reconstruyendo colas y
-          evaluando cobertura por repositorio.
+          {tr('Excluyendo lotes temporales (')}{batchPattern || tr('sin filtro')}{tr('), reconstruyendo colas y evaluando cobertura por repositorio.')}
         </p>
       </div>
     );
@@ -602,7 +605,7 @@ export function BotBacklogSanitation({
             className="inline-flex items-center gap-1 rounded-lg border border-rose-400/30 bg-rose-500/20 px-3 py-1.5 text-[11px] font-medium text-rose-100 hover:bg-rose-500/30"
           >
             <RefreshCw className="h-3 w-3" />
-            Reintentar
+            {tr('Reintentar')}
           </button>
           <button
             type="button"
@@ -610,7 +613,7 @@ export function BotBacklogSanitation({
             className="inline-flex items-center gap-1 rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-[11px] font-medium text-zinc-200 hover:text-white"
           >
             <Sparkles className="h-3 w-3 text-indigo-400" />
-            Ver Demo
+            {tr('Ver Demo')}
           </button>
         </div>
       </div>
@@ -624,12 +627,10 @@ export function BotBacklogSanitation({
       <div className="mt-4 flex flex-col items-center justify-center gap-3 rounded-xl border border-dashed border-zinc-800 bg-zinc-950/70 px-6 py-10 text-center">
         <Layers className="h-6 w-6 text-indigo-400" />
         <p className="text-xs font-medium text-zinc-200">
-          El repositorio filtrado no está incluido en los {report.repos.length} repositorios de la
-          matriz de saneamiento actual.
+          {tr('El repositorio filtrado no está incluido en los')} {report.repos.length} {tr('repositorios de la matriz de saneamiento actual.')}
         </p>
         <p className="max-w-md text-[11px] text-zinc-500">
-          Restaura todos los repositorios o elige este repo desde «Elegir repos de {report.scope}»
-          para incluirlo explícitamente en el análisis de saneamiento.
+          {tr('Restaura todos los repositorios o elige este repo desde «Elegir repos de')} {report.scope}{tr('» para incluirlo explícitamente en el análisis de saneamiento.')}
         </p>
         <button
           type="button"
@@ -637,7 +638,7 @@ export function BotBacklogSanitation({
           className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-500/40 bg-indigo-500/15 px-3 py-1.5 text-xs font-medium text-indigo-200 hover:bg-indigo-500/25"
         >
           <RotateCcw className="h-3.5 w-3.5" />
-          Restaurar todos los repositorios
+          {tr('Restaurar todos los repositorios')}
         </button>
       </div>
     );
@@ -648,7 +649,7 @@ export function BotBacklogSanitation({
   const isShortWindow = report.toMs - report.fromMs < 14 * DAY_MS;
   const chartNeedsSubsetSync = isSubsetActive && !effectiveTimeData.isExactSubset;
   const entityShortLabel =
-    entity === 'prs' ? 'PRs reales' : entity === 'issues' ? 'Issues' : 'PRs + Issues';
+    entity === 'prs' ? tr('PRs reales') : entity === 'issues' ? 'Issues' : 'PRs + Issues';
 
   const verdictStyle =
     comparison.verdictTone === 'draining'
@@ -702,7 +703,7 @@ export function BotBacklogSanitation({
             <span className="text-xs font-semibold sm:text-base">{comparison.verdictTitle}</span>
           </div>
           <span className="font-mono text-[10px] opacity-80">
-            Comparativa: {comparison.beforeLabel} → {comparison.recentLabel}
+            {tr('Comparativa:')} {comparison.beforeLabel} → {comparison.recentLabel}
           </span>
         </div>
         <p className="mt-1.5 text-sm opacity-90">{comparison.verdictDescription}</p>
@@ -716,9 +717,9 @@ export function BotBacklogSanitation({
             <div className="inline-flex items-center rounded-lg border border-zinc-800 bg-[#111114] p-0.5 text-[11px]">
               {(
                 [
-                  { key: 'prs', label: 'PRs reales' },
+                  { key: 'prs', label: tr('PRs reales') },
                   { key: 'issues', label: 'Issues' },
-                  { key: 'both', label: 'Ambos' },
+                  { key: 'both', label: tr('Ambos') },
                 ] as const
               ).map((opt) => (
                 <button
@@ -749,7 +750,7 @@ export function BotBacklogSanitation({
                 className="inline-flex items-center gap-1 font-medium text-zinc-400"
               >
                 <Filter className="h-3.5 w-3.5 text-sky-400" />
-                Excluir batches:
+                {tr('Excluir batches:')}
               </label>
               <input
                 id="sanitation-batch-pattern"
@@ -764,11 +765,11 @@ export function BotBacklogSanitation({
                   type="submit"
                   className="rounded-lg bg-sky-500/20 px-2.5 py-1 font-medium text-sky-200 transition-colors hover:bg-sky-500/30"
                 >
-                  Aplicar
+                  {tr('Aplicar')}
                 </button>
               )}
               <InfoTooltip
-                text="Flujo global del alcance (todos los autores, humanos + bot). Excluye PRs desechables del merge train (NOT in:title, hasta 3 patrones separados por coma) para medir saneamiento real."
+                text={tr('Flujo global del alcance (todos los autores, humanos + bot). Excluye PRs desechables del merge train (NOT in:title, hasta 3 patrones separados por coma) para medir saneamiento real.')}
                 align="left"
               />
             </form>
@@ -777,14 +778,14 @@ export function BotBacklogSanitation({
           {/* Separate Merge Train load pill + Milestones toggle */}
           <div className="flex flex-wrap items-center gap-2 text-[11px]">
             <span
-              title="PRs temporales del merge train detectados en el rango y separados de las métricas de PRs reales"
+              title={tr('PRs temporales del merge train detectados en el rango y separados de las métricas de PRs reales')}
               className="inline-flex items-center gap-1.5 rounded-full border border-sky-500/30 bg-sky-500/10 px-2.5 py-1 font-mono text-[10px] text-sky-200"
             >
               <TrainFront className="h-3 w-3 text-sky-400" />
               Merge train: <strong>{formatCompactNumber(comparison.totalBatchPrs)}</strong> batches
               {effectiveTimeData.openBatchPrsNow > 0 && (
                 <span className="text-sky-300/75">
-                  · {effectiveTimeData.openBatchPrsNow} en vuelo
+                  · {effectiveTimeData.openBatchPrsNow} {tr('en vuelo')}
                 </span>
               )}
             </span>
@@ -800,7 +801,7 @@ export function BotBacklogSanitation({
               }`}
             >
               <Calendar className="h-3 w-3" />
-              Hitos ({formatShortDateEs(effectiveBotStartMs)})
+              {tr('Hitos (')}{formatShortDateEs(effectiveBotStartMs)})
             </button>
 
             {!report.isDemo && (
@@ -814,7 +815,7 @@ export function BotBacklogSanitation({
 
         <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] text-zinc-500">
           <span>
-            La cola incluye el trabajo del <strong className="text-zinc-300">equipo y del bot</strong> y excluye los lotes configurados. En «Actividad directa del bot» puedes consultar las acciones de <span className="font-mono text-zinc-400">{report.botHandle}</span> con los lotes incluidos.
+            {tr('La cola incluye el trabajo del')} <strong className="text-zinc-300">{tr('equipo y del bot')}</strong> {tr('y excluye los lotes configurados. En «Actividad directa del bot» puedes consultar las acciones de')} <span className="font-mono text-zinc-400">{report.botHandle}</span> {tr('con los lotes incluidos.')}
           </span>
         </div>
 
@@ -827,7 +828,7 @@ export function BotBacklogSanitation({
                   htmlFor="milestone-bot-start"
                   className="mb-1 block text-[10px] uppercase tracking-wider text-purple-300/90"
                 >
-                  Inicio del bot ({manualBotStartMs !== null ? 'manual' : 'auto'})
+                  {tr('Inicio del bot (')}{manualBotStartMs !== null ? 'manual' : 'auto'})
                 </label>
                 <input
                   id="milestone-bot-start"
@@ -846,7 +847,7 @@ export function BotBacklogSanitation({
                   htmlFor="milestone-train-start"
                   className="mb-1 block text-[10px] uppercase tracking-wider text-sky-300/90"
                 >
-                  Arranque merge train ({manualMergeTrainMs !== null ? 'manual' : 'auto'})
+                  {tr('Arranque merge train (')}{manualMergeTrainMs !== null ? 'manual' : 'auto'})
                 </label>
                 <input
                   id="milestone-train-start"
@@ -870,13 +871,13 @@ export function BotBacklogSanitation({
                   className="inline-flex items-center gap-1 rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1 text-[11px] text-zinc-300 hover:text-white"
                 >
                   <RotateCcw className="h-3 w-3" />
-                  Restaurar auto
+                  {tr('Restaurar auto')}
                 </button>
               )}
             </div>
             {!report.isDemo && (
               <p className="text-[10px] text-zinc-500">
-                En modo en vivo, ajustar el hito manualmente recalcula al instante el veredicto, los 4 KPIs y las marcas de la gráfica (la tabla por repositorio conserva el corte original de la consulta GraphQL).
+                {tr('En modo en vivo, ajustar el hito manualmente recalcula al instante el veredicto, los 4 KPIs y las marcas de la gráfica (la tabla por repositorio conserva el corte original de la consulta GraphQL).')}
               </p>
             )}
           </div>
@@ -886,15 +887,14 @@ export function BotBacklogSanitation({
         {isShortWindow && (
           <div className="flex flex-wrap items-center justify-between gap-2 border-t border-zinc-800/70 pt-2 text-[11px] text-zinc-400">
             <span>
-              Ventana corta para tendencias de backlog: amplía para ver la evolución completa antes
-              vs. con el bot.
+              {tr('Ventana corta para tendencias de backlog: amplía para ver la evolución completa antes vs. con el bot.')}
             </span>
             <div className="flex items-center gap-1.5">
               {(
                 [
-                  { key: '30d', label: '30 días' },
-                  { key: '90d', label: '90 días' },
-                  { key: '6m', label: '6 meses' },
+                  { key: '30d', label: tr('30 días') },
+                  { key: '90d', label: tr('90 días') },
+                  { key: '6m', label: tr('6 meses') },
                 ] as const
               ).map((opt) => (
                 <button
@@ -919,11 +919,11 @@ export function BotBacklogSanitation({
               ) : (
                 <Layers className="h-3.5 w-3.5 text-indigo-400" />
               )}
-              Mostrando saneamiento filtrado para{' '}
+              {tr('Mostrando saneamiento filtrado para')}{' '}
               <strong>
-                {visibleSanitationRepos.length} de {report.repos.length} repos
+                {visibleSanitationRepos.length} {tr('de')} {report.repos.length} repos
               </strong>
-              {loadingSubset ? ' · recalculando curvas exactas...' : ''}
+              {loadingSubset ? tr(' · recalculando curvas exactas...') : ''}
             </span>
             <button
               type="button"
@@ -931,7 +931,7 @@ export function BotBacklogSanitation({
               className="inline-flex items-center gap-1 rounded-md border border-indigo-500/40 bg-indigo-500/15 px-2 py-0.5 text-[10px] font-medium text-indigo-100 hover:bg-indigo-500/25"
             >
               <RotateCcw className="h-2.5 w-2.5" />
-              Restaurar todos
+              {tr('Restaurar todos')}
             </button>
           </div>
         )}
@@ -942,7 +942,7 @@ export function BotBacklogSanitation({
         {/* KPI 1: PR Absorption */}
         <div className="rounded-xl border border-zinc-800/90 bg-zinc-950/75 p-3.5">
           <div className="flex items-center justify-between text-[11px] text-zinc-400">
-            <span>Absorción PRs reales</span>
+            <span>{tr('Absorción PRs reales')}</span>
             <GitMerge className="h-3.5 w-3.5 text-indigo-400" />
           </div>
           <div className="mt-2 flex items-baseline gap-2 font-mono tabular-nums">
@@ -975,7 +975,7 @@ export function BotBacklogSanitation({
             </span>
           </div>
           <div className="mt-1 text-[10px] text-zinc-500">
-            salidas / creados · merge real: {comparison.prAbsorption.beforeMergePct.toFixed(0)}% →{' '}
+            {tr('salidas / creados · merge real:')} {comparison.prAbsorption.beforeMergePct.toFixed(0)}% →{' '}
             {comparison.prAbsorption.recentMergePct.toFixed(0)}%
           </div>
         </div>
@@ -983,7 +983,7 @@ export function BotBacklogSanitation({
         {/* KPI 2: Issue Absorption */}
         <div className="rounded-xl border border-zinc-800/90 bg-zinc-950/75 p-3.5">
           <div className="flex items-center justify-between text-[11px] text-zinc-400">
-            <span>Absorción de Issues</span>
+            <span>{tr('Absorción de Issues')}</span>
             <CheckCircle2 className="h-3.5 w-3.5 text-cyan-400" />
           </div>
           <div className="mt-2 flex items-baseline gap-2 font-mono tabular-nums">
@@ -1015,13 +1015,13 @@ export function BotBacklogSanitation({
               {comparison.issueAbsorption.deltaPp.toFixed(1)} pp
             </span>
           </div>
-          <div className="mt-1 text-[10px] text-zinc-500">cerrados / creados en el alcance</div>
+          <div className="mt-1 text-[10px] text-zinc-500">{tr('cerrados / creados en el alcance')}</div>
         </div>
 
         {/* KPI 3: Weekly Real Merges Pace */}
         <div className="rounded-xl border border-zinc-800/90 bg-zinc-950/75 p-3.5">
           <div className="flex items-center justify-between text-[11px] text-zinc-400">
-            <span>Ritmo semanal merges</span>
+            <span>{tr('Ritmo semanal merges')}</span>
             <Zap className="h-3.5 w-3.5 text-emerald-400" />
           </div>
           <div className="mt-2 flex items-baseline gap-2 font-mono tabular-nums">
@@ -1031,7 +1031,7 @@ export function BotBacklogSanitation({
             <span className="text-zinc-600">→</span>
             <span className="text-xl font-bold text-zinc-100">
               {formatCompactNumber(comparison.mergesPerWeek.recent)}
-              <span className="text-[11px] font-normal text-zinc-400">/sem</span>
+              <span className="text-[11px] font-normal text-zinc-400">{tr('/sem')}</span>
             </span>
             <span
               className={`ml-auto rounded px-1.5 py-0.5 text-[10px] font-semibold ${
@@ -1043,19 +1043,19 @@ export function BotBacklogSanitation({
               }`}
             >
               {comparison.mergesPerWeek.deltaPct === null
-                ? 'Nuevo'
+                ? tr('Nuevo')
                 : `${comparison.mergesPerWeek.deltaPct >= 0 ? '+' : ''}${comparison.mergesPerWeek.deltaPct}%`}
             </span>
           </div>
           <div className="mt-1 text-[10px] text-zinc-500">
-            solo PRs reales integrados / sem
+            {tr('solo PRs reales integrados / sem')}
           </div>
         </div>
 
         {/* KPI 4: Weekly Net Backlog Balance */}
         <div className="rounded-xl border border-zinc-800/90 bg-zinc-950/75 p-3.5">
           <div className="flex items-center justify-between text-[11px] text-zinc-400">
-            <span>Saldo neto ({entityShortLabel})</span>
+            <span>{tr('Saldo neto (')}{entityShortLabel})</span>
             <ShieldCheck className={`h-3.5 w-3.5 ${netToneClass}`} />
           </div>
           <div className="mt-2 flex items-baseline gap-2 font-mono tabular-nums">
@@ -1068,7 +1068,7 @@ export function BotBacklogSanitation({
             </span>
           </div>
           <div className="mt-1 flex items-center justify-between text-[10px] text-zinc-500">
-            <span>entrantes − salidas totales</span>
+            <span>{tr('entrantes − salidas totales')}</span>
             <span className={`font-medium ${netToneClass}`}>{comparison.verdictBadge}</span>
           </div>
         </div>
@@ -1083,7 +1083,7 @@ export function BotBacklogSanitation({
               {entityShortLabel}
             </span>
             <span className="font-mono text-[11px] text-zinc-500">
-              {report.granularityLabel} · cola actual:{' '}
+              {translateLabel(report.granularityLabel)} {tr('· cola actual:')}{' '}
               <strong className="text-zinc-300">
                 {formatCompactNumber(effectiveTimeData.openPrsRealNow)} PRs
               </strong>{' '}
@@ -1105,7 +1105,7 @@ export function BotBacklogSanitation({
                   : 'text-zinc-400 hover:text-zinc-200'
               }`}
             >
-              Flujo y % absorción
+              {tr('Flujo y % absorción')}
             </button>
             <button
               type="button"
@@ -1116,7 +1116,7 @@ export function BotBacklogSanitation({
                   : 'text-zinc-400 hover:text-zinc-200'
               }`}
             >
-              Backlog acumulado
+              {tr('Backlog acumulado')}
             </button>
           </div>
         </div>
@@ -1127,28 +1127,28 @@ export function BotBacklogSanitation({
             <>
               <span className="inline-flex items-center gap-1.5">
                 <span className="h-2.5 w-2.5 rounded-sm bg-amber-400/85" />
-                Entrantes
+                {tr('Entrantes')}
               </span>
               <span className="inline-flex items-center gap-1.5">
                 <span className="h-2.5 w-2.5 rounded-sm bg-emerald-400/85" />
                 {entity === 'prs'
-                  ? 'Mergeados reales'
+                  ? tr('Mergeados reales')
                   : entity === 'issues'
-                    ? 'Issues cerrados'
-                    : 'Mergeados + issues'}
+                    ? tr('Issues cerrados')
+                    : tr('Mergeados + issues')}
               </span>
               {entity !== 'issues' && (
                 <span className="inline-flex items-center gap-1.5">
                   <span className="h-2.5 w-2.5 rounded-sm bg-slate-500" />
-                  Cerrados sin merge
+                  {tr('Cerrados sin merge')}
                 </span>
               )}
               <span className="inline-flex items-center gap-1.5">
-                <span className="h-0.5 w-4 bg-indigo-400" />% Absorción de cola (eje der.)
+                <span className="h-0.5 w-4 bg-indigo-400" />{tr('% Absorción de cola (eje der.)')}
               </span>
               <span className="inline-flex items-center gap-1.5 text-cyan-300/90">
                 <span className="h-0.5 w-4 border-t border-dashed border-cyan-400" />
-                100% Punto de saneamiento
+                {tr('100% Punto de saneamiento')}
               </span>
             </>
           ) : (
@@ -1156,13 +1156,13 @@ export function BotBacklogSanitation({
               {(entity === 'prs' || entity === 'both') && (
                 <span className="inline-flex items-center gap-1.5">
                   <span className="h-2.5 w-2.5 rounded-sm bg-indigo-400" />
-                  PRs reales abiertos (estim.)
+                  {tr('PRs reales abiertos (estim.)')}
                 </span>
               )}
               {(entity === 'issues' || entity === 'both') && (
                 <span className="inline-flex items-center gap-1.5">
                   <span className="h-2.5 w-2.5 rounded-sm bg-cyan-400" />
-                  Issues abiertos (estim.)
+                  {tr('Issues abiertos (estim.)')}
                 </span>
               )}
             </>
@@ -1170,7 +1170,7 @@ export function BotBacklogSanitation({
           {botStartLabel && (
             <span className="inline-flex items-center gap-1.5 text-purple-300">
               <span className="h-3 w-0.5 border-l border-dashed border-purple-400" />
-              Inicio bot ({formatShortDateEs(effectiveBotStartMs)})
+              {tr('Inicio bot (')}{formatShortDateEs(effectiveBotStartMs)})
             </span>
           )}
           {mergeTrainLabel && mergeTrainLabel !== botStartLabel && (
@@ -1196,7 +1196,7 @@ export function BotBacklogSanitation({
                       className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/35 bg-amber-500/15 px-3 py-1 text-[11px] font-medium text-amber-100 hover:bg-amber-500/25"
                     >
                       <RefreshCw className="h-3 w-3" />
-                      Reintentar subconjunto
+                      {tr('Reintentar subconjunto')}
                     </button>
                   )}
                 </>
@@ -1204,8 +1204,8 @@ export function BotBacklogSanitation({
                 <>
                   <Loader2 className="h-5 w-5 animate-spin text-indigo-400" />
                   <p className="text-xs text-zinc-300">
-                    Recalculando series temporales exactas para {visibleSanitationRepos.length}{' '}
-                    {visibleSanitationRepos.length === 1 ? 'repositorio' : 'repositorios'}...
+                    {tr('Recalculando series temporales exactas para')} {visibleSanitationRepos.length}{' '}
+                    {visibleSanitationRepos.length === 1 ? tr('repositorio') : tr('repositorios')}...
                   </p>
                 </>
               )}
@@ -1287,7 +1287,7 @@ export function BotBacklogSanitation({
                 <Bar
                   yAxisId="count"
                   dataKey="incoming"
-                  name="Entrantes"
+                  name={tr('Entrantes')}
                   fill="#f59e0b"
                   fillOpacity={0.82}
                   radius={[3, 3, 0, 0]}
@@ -1297,7 +1297,7 @@ export function BotBacklogSanitation({
                   yAxisId="count"
                   dataKey="resolvedMerged"
                   stackId="out"
-                  name={entity === 'issues' ? 'Issues cerrados' : 'Mergeados reales'}
+                  name={entity === 'issues' ? tr('Issues cerrados') : tr('Mergeados reales')}
                   fill="#10b981"
                   fillOpacity={0.88}
                   radius={entity === 'issues' ? [3, 3, 0, 0] : [0, 0, 0, 0]}
@@ -1308,7 +1308,7 @@ export function BotBacklogSanitation({
                     yAxisId="count"
                     dataKey="closedUnmergedPrs"
                     stackId="out"
-                    name="Cerrados sin merge"
+                    name={tr('Cerrados sin merge')}
                     fill="#64748b"
                     fillOpacity={0.85}
                     radius={[3, 3, 0, 0]}
@@ -1319,7 +1319,7 @@ export function BotBacklogSanitation({
                   yAxisId="pct"
                   type="monotone"
                   dataKey="absorptionChartPct"
-                  name="% Absorción"
+                  name={tr('% Absorción')}
                   stroke="#818cf8"
                   strokeWidth={2.5}
                   dot={{ r: 3.5, fill: '#111114', stroke: '#818cf8', strokeWidth: 2 }}
@@ -1392,7 +1392,7 @@ export function BotBacklogSanitation({
                     type="monotone"
                     dataKey="openPrsEnd"
                     stackId={entity === 'both' ? 'backlog' : undefined}
-                    name="PRs reales abiertos"
+                    name={tr('PRs reales abiertos')}
                     stroke="#818cf8"
                     strokeWidth={2.2}
                     fill="url(#rpSanOpenPrs)"
@@ -1404,7 +1404,7 @@ export function BotBacklogSanitation({
                     type="monotone"
                     dataKey="openIssuesEnd"
                     stackId={entity === 'both' ? 'backlog' : undefined}
-                    name="Issues abiertos"
+                    name={tr('Issues abiertos')}
                     stroke="#22d3ee"
                     strokeWidth={2.2}
                     fill="url(#rpSanOpenIss)"
@@ -1423,25 +1423,24 @@ export function BotBacklogSanitation({
         <div className="flex flex-wrap items-center justify-between gap-2.5">
           <div>
             <h3 className="text-sm font-semibold text-zinc-100">
-              Matriz de saneamiento por repositorio ({evaluatedRepos.length})
+              {tr('Matriz de saneamiento por repositorio (')}{evaluatedRepos.length})
             </h3>
             <p className="text-[11px] text-zinc-400">
-              Compara dónde se está drenando la cola ({entityShortLabel}) y qué repositorios siguen
-              sin cobertura · Clic en un repo: ocultar · Doble clic: aislar.
+              {tr('Compara dónde se está drenando la cola (')}{entityShortLabel}{tr(') y qué repositorios siguen sin cobertura · Clic en un repo: ocultar · Doble clic: aislar.')}
               {!report.selectedRepos?.length && evaluatedRepos.length >= 12 && (
-                <span className="text-zinc-500"> (Mostrando top 12 de {report.scope})</span>
+                <span className="text-zinc-500"> {tr('(Mostrando top 12 de')} {report.scope})</span>
               )}
             </p>
           </div>
 
           {/* Sort Controls */}
           <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-            <span className="text-zinc-500">Ordenar:</span>
+            <span className="text-zinc-500">{tr('Ordenar:')}</span>
             {(
               [
-                { key: 'backlog', label: 'Backlog total' },
-                { key: 'absorptionDelta', label: 'Mejora absorción' },
-                { key: 'coverage', label: 'Cobertura bot' },
+                { key: 'backlog', label: tr('Backlog total') },
+                { key: 'absorptionDelta', label: tr('Mejora absorción') },
+                { key: 'coverage', label: tr('Cobertura bot') },
               ] as const
             ).map((opt) => {
               const active = sortBy === opt.key;
@@ -1474,12 +1473,12 @@ export function BotBacklogSanitation({
           <table className="w-full min-w-[820px] text-left text-xs">
             <thead>
               <tr className="border-b border-zinc-800/90 text-[11px] text-zinc-400">
-                <th className="px-3.5 py-2.5 font-medium">Repositorio</th>
-                <th className="px-3 py-2.5 font-medium">Backlog actual (PRs + Issues)</th>
-                <th className="px-3 py-2.5 font-medium">Evolución ({entityShortLabel})</th>
-                <th className="px-3 py-2.5 font-medium">Cobertura del bot</th>
-                <th className="px-3 py-2.5 font-medium">Diagnóstico</th>
-                <th className="px-3 py-2.5 text-right font-medium">Salud</th>
+                <th className="px-3.5 py-2.5 font-medium">{tr('Repositorio')}</th>
+                <th className="px-3 py-2.5 font-medium">{tr('Backlog actual (PRs + Issues)')}</th>
+                <th className="px-3 py-2.5 font-medium">{tr('Evolución (')}{entityShortLabel})</th>
+                <th className="px-3 py-2.5 font-medium">{tr('Cobertura del bot')}</th>
+                <th className="px-3 py-2.5 font-medium">{tr('Diagnóstico')}</th>
+                <th className="px-3 py-2.5 text-right font-medium">{tr('Salud')}</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-zinc-800/60">
@@ -1515,8 +1514,8 @@ export function BotBacklogSanitation({
                         onDoubleClick={() => onSoloRepo(repo.repoFullName)}
                         title={
                           isVisible
-                            ? `Clic para ocultar ${repo.repoShortName} · Doble clic para aislar`
-                            : `Clic para volver a incluir ${repo.repoShortName}`
+                            ? tr('Clic para ocultar {0} · Doble clic para aislar', repo.repoShortName)
+                            : tr('Clic para volver a incluir {0}', repo.repoShortName)
                         }
                         className="inline-flex items-center gap-2 text-left"
                       >
@@ -1619,7 +1618,7 @@ export function BotBacklogSanitation({
                                   : 'text-rose-400/90'
                             }`}
                           >
-                            Saldo: {formatSignedRate(repo.recentNetWeekly)}
+                            {tr('Saldo:')} {formatSignedRate(repo.recentNetWeekly)}
                           </div>
                         </div>
                       </div>
@@ -1635,7 +1634,7 @@ export function BotBacklogSanitation({
                         </span>
                         <div className="whitespace-nowrap font-mono text-[10px] text-zinc-500">
                           {repo.coverageTier === 'none'
-                            ? '0 acciones en el rango'
+                            ? tr('0 acciones en el rango')
                             : `${formatCompactNumber(repo.botBatches)} batches · ${formatCompactNumber(repo.botRealPrs)} PR · ${formatCompactNumber(repo.botTriage)} triage`}
                         </div>
                       </div>
@@ -1656,10 +1655,10 @@ export function BotBacklogSanitation({
                       <button
                         type="button"
                         onClick={() => onOpenRepoRadiography(repo.repoFullName)}
-                        title={`Abrir radiografía completa de ${repo.repoFullName}`}
+                        title={tr('Abrir radiografía completa de {0}', repo.repoFullName)}
                         className="inline-flex items-center gap-1 rounded-md border border-zinc-800 bg-zinc-900 px-2 py-1 text-[11px] font-medium text-zinc-300 transition-colors hover:border-indigo-500/40 hover:text-indigo-200"
                       >
-                        Radiografía
+                        {tr('Radiografía')}
                         <ArrowUpRight className="h-3 w-3" />
                       </button>
                     </td>

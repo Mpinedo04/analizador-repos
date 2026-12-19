@@ -1,3 +1,4 @@
+import { tr } from '../i18n';
 import type { HealthScoreResult, RepoActivityMetrics, RepoMetadata } from '../types/github';
 import { getScoreTone } from './healthScore';
 
@@ -42,8 +43,8 @@ export function buildRepoEcgProfile(params: {
       state: 'archived',
       tone: 'zinc',
       color: '#a1a1aa',
-      label: 'Sin latido · Archivado',
-      summary: 'Repositorio en solo lectura · flujo detenido',
+      label: tr('Sin latido · Archivado'),
+      summary: tr('Repositorio en solo lectura · flujo detenido'),
       bpm: 0,
       speed: 1.1,
       amplitude: 0.08,
@@ -59,8 +60,8 @@ export function buildRepoEcgProfile(params: {
       state: 'weak',
       tone: 'rose',
       color: '#fb7185',
-      label: flat ? 'Línea plana · Sin cierres (30d)' : 'Pulso crítico · Cola sobrecargada',
-      summary: `${absorption}% absorción · ${closed30d} cerrados / ${created30d} nuevos (30d)`,
+      label: flat ? tr('Línea plana · Sin cierres (30d)') : tr('Pulso crítico · Cola sobrecargada'),
+      summary: tr('{0}% absorción · {1} cerrados / {2} nuevos (30d)', absorption, closed30d, created30d),
       bpm: flat ? 28 : 42,
       speed: flat ? 1.35 : 1.75,
       amplitude: flat ? 0.16 : 0.36,
@@ -75,8 +76,8 @@ export function buildRepoEcgProfile(params: {
       state: 'elevated',
       tone: 'amber',
       color: '#fbbf24',
-      label: 'Pulso acelerado · En tensión',
-      summary: `${absorption}% absorción · ${closed30d} cerrados / ${created30d} nuevos (30d)`,
+      label: tr('Pulso acelerado · En tensión'),
+      summary: tr('{0}% absorción · {1} cerrados / {2} nuevos (30d)', absorption, closed30d, created30d),
       bpm,
       speed: 2.75,
       amplitude: 0.74,
@@ -92,11 +93,11 @@ export function buildRepoEcgProfile(params: {
     state: 'steady',
     tone: 'emerald',
     color: '#34d399',
-    label: totalFlow === 0 ? 'Pulso en reposo · Cola limpia' : 'Pulso estable · Absorción sana',
+    label: totalFlow === 0 ? tr('Pulso en reposo · Cola limpia') : tr('Pulso estable · Absorción sana'),
     summary:
       totalFlow === 0
-        ? 'Sin backlog pendiente en los últimos 30 días'
-        : `${absorption}% absorción · ${closed30d} cerrados / ${created30d} nuevos (30d)`,
+        ? tr('Sin backlog pendiente en los últimos 30 días')
+        : tr('{0}% absorción · {1} cerrados / {2} nuevos (30d)', absorption, closed30d, created30d),
     bpm,
     speed: 2.15,
     amplitude: amp,

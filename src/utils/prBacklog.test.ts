@@ -40,7 +40,7 @@ describe('Eventos de PRs', () => {
   it('no convierte días parciales o semanas incompletas en caídas de entradas', () => {
     const prev = { ...day, created: 200, closed: 107, merged: 105 };
     const week = Array(7).fill(prev);
-    expect(daySignals(day, week)).toEqual([expect.stringContaining('fin de semana'), expect.stringContaining('37 frente a 2')]);
+    expect(daySignals(day, week)).toEqual([expect.stringContaining('weekend'), expect.stringContaining('37 versus 2')]);
     expect(daySignals({ ...day, partial: true }, week)).toHaveLength(1);
     expect(daySignals(day, week.slice(1))).toHaveLength(1);
     expect(daySignals({ ...day, created: 450, closed: 250, merged: 250 }, week)).toHaveLength(2);

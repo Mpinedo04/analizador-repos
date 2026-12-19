@@ -1,3 +1,4 @@
+import { tr, locale } from '../i18n';
 import type {
   AtlasDirAgg,
   AtlasFileEntry,
@@ -129,13 +130,13 @@ export function getMediaMimeType(path: string): string {
 
 /** Distinct semantic palette for folder/repo spheres by depth level */
 export const DEPTH_LEVEL_PALETTE = [
-  { depth: 0, label: 'Nivel 0 · Repo', short: 'Repo', color: '#818cf8', glow: '#6366f1' },
-  { depth: 1, label: 'Nivel 1 · Carpeta raíz', short: 'N1', color: '#38bdf8', glow: '#0ea5e9' },
-  { depth: 2, label: 'Nivel 2 · Subcarpeta', short: 'N2', color: '#10b981', glow: '#059669' },
-  { depth: 3, label: 'Nivel 3', short: 'N3', color: '#f59e0b', glow: '#d97706' },
-  { depth: 4, label: 'Nivel 4', short: 'N4', color: '#f43f5e', glow: '#e11d48' },
-  { depth: 5, label: 'Nivel 5', short: 'N5', color: '#c084fc', glow: '#9333ea' },
-  { depth: 6, label: 'Nivel 6+', short: 'N6+', color: '#2dd4bf', glow: '#0d9488' },
+  { depth: 0, get label() { return tr('Nivel 0 · Repo'); }, short: 'Repo', color: '#818cf8', glow: '#6366f1' },
+  { depth: 1, get label() { return tr('Nivel 1 · Carpeta raíz'); }, get short() { return tr('N1'); }, color: '#38bdf8', glow: '#0ea5e9' },
+  { depth: 2, get label() { return tr('Nivel 2 · Subcarpeta'); }, get short() { return tr('N2'); }, color: '#10b981', glow: '#059669' },
+  { depth: 3, get label() { return tr('Nivel 3'); }, get short() { return tr('N3'); }, color: '#f59e0b', glow: '#d97706' },
+  { depth: 4, get label() { return tr('Nivel 4'); }, get short() { return tr('N4'); }, color: '#f43f5e', glow: '#e11d48' },
+  { depth: 5, get label() { return tr('Nivel 5'); }, get short() { return tr('N5'); }, color: '#c084fc', glow: '#9333ea' },
+  { depth: 6, get label() { return tr('Nivel 6+'); }, get short() { return tr('N6+'); }, color: '#2dd4bf', glow: '#0d9488' },
 ] as const;
 
 export function getDepthPalette(depth: number) {
@@ -1320,7 +1321,7 @@ export function computeFileSquareSize(value: number, globalMaxFile: number): num
 }
 
 export function formatExactInt(n: number): string {
-  return String(Math.max(0, Math.round(n))).replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+  return String(Math.max(0, Math.round(n))).replace(/\B(?=(\d{3})+(?!\d))/g, locale === 'en-US' ? ',' : '.');
 }
 
 export function formatBytes(bytes: number): string {
@@ -1333,30 +1334,30 @@ export function formatBytes(bytes: number): string {
 export function formatDirLinesLabel(agg: AtlasDirAgg, metric: AtlasSizeMetric): string {
   if (metric === 'bytes') return formatBytes(agg.size);
   if (metric === 'files') {
-    return `${formatExactInt(agg.files)} ${agg.files === 1 ? 'archivo' : 'archivos'}`;
+    return `${formatExactInt(agg.files)} ${agg.files === 1 ? tr('archivo') : tr('archivos')}`;
   }
   const value = metric === 'nonBlank' ? agg.nonBlank : agg.lines;
-  const suffix = metric === 'nonBlank' ? ' sin vacías' : ' líneas';
+  const suffix = metric === 'nonBlank' ? tr(' sin vacías') : tr(' líneas');
   if (agg.pending > 0) {
     return `${formatExactInt(value)}+${suffix}…`;
   }
-  return `${formatExactInt(value)}${value === 1 && metric === 'lines' ? ' línea' : suffix}`;
+  return `${formatExactInt(value)}${value === 1 && metric === 'lines' ? tr(' línea') : suffix}`;
 }
 
 export function formatFileLinesLabel(file: AtlasFileEntry, metric: AtlasSizeMetric): string {
   if (metric === 'bytes') return formatBytes(file.size);
   if (metric === 'files') return formatBytes(file.size);
-  if (file.symlink) return 'enlace';
+  if (file.symlink) return tr('enlace');
   if (file.binary || !file.text) {
     if (file.size > MAX_TEXT_BYTES && !BINARY_EXT.has(getFileExtension(file.path))) {
       return `>1 MB · ${formatBytes(file.size)}`;
     }
-    return file.language !== BINARY_LANGUAGE.name ? formatBytes(file.size) : 'binario';
+    return file.language !== BINARY_LANGUAGE.name ? formatBytes(file.size) : tr('binario');
   }
-  if (!file.done) return '… contando';
+  if (!file.done) return tr('… contando');
   const value = metric === 'nonBlank' ? file.nonBlank : file.lines;
-  if (metric === 'nonBlank') return `${formatExactInt(value)} sin vacías`;
-  return `${formatExactInt(value)} ${value === 1 ? 'línea' : 'líneas'}`;
+  if (metric === 'nonBlank') return tr('{0} sin vacías', formatExactInt(value));
+  return `${formatExactInt(value)} ${value === 1 ? tr('línea') : tr('líneas')}`;
 }
 
 export function makeNodeKey(repoFullName: string, kind: 'dir' | 'file' | 'cluster', path: string): string {

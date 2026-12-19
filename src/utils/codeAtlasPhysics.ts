@@ -1,3 +1,4 @@
+import { tr } from '../i18n';
 import { heatColor, type HeatReport } from './atlasHistory';
 import type {
   AtlasDirAgg,
@@ -577,7 +578,7 @@ export function buildVisibleAtlasGraph(params: {
           repoFullName: repo.fullName,
           kind: 'cluster',
           path: agg.path,
-          name: `+${hiddenFiles.length} archivos`,
+          name: tr('+{0} archivos', hiddenFiles.length),
           parentKey: nodeKey,
           depth: agg.depth + 1,
           metricValue: hiddenSum,

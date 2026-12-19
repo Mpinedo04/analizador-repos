@@ -1,3 +1,4 @@
+import { tr, locale } from '../i18n';
 import type {
   AggregatedHistoryBundle,
   HealthHistoryPoint,
@@ -27,17 +28,17 @@ export function formatAdaptivePointLabel(ts: number, spanMs: number): string {
   const spanDays = spanMs / DAY_MS;
 
   if (spanDays <= 2) {
-    return d.toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' });
+    return d.toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' });
   }
   if (spanDays <= 6) {
-    const day = d.toLocaleDateString('es-ES', { day: '2-digit', month: 'short' });
-    const hour = d.toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' });
+    const day = d.toLocaleDateString(locale, { day: '2-digit', month: 'short' });
+    const hour = d.toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' });
     return `${day} ${hour}`;
   }
   if (spanDays <= 365) {
-    return d.toLocaleDateString('es-ES', { day: '2-digit', month: 'short' });
+    return d.toLocaleDateString(locale, { day: '2-digit', month: 'short' });
   }
-  return d.toLocaleDateString('es-ES', { month: 'short', year: '2-digit' });
+  return d.toLocaleDateString(locale, { month: 'short', year: '2-digit' });
 }
 
 function disambiguatePointLabels(points: HealthHistoryPoint[], spanMs: number): HealthHistoryPoint[] {
@@ -52,12 +53,12 @@ function disambiguatePointLabels(points: HealthHistoryPoint[], spanMs: number): 
     if ((counts.get(p.label) ?? 0) <= 1) return p;
     const d = new Date(p.timestamp);
     if (spanMs <= 2 * DAY_MS) {
-      const day = d.toLocaleDateString('es-ES', { day: '2-digit', month: 'short' });
+      const day = d.toLocaleDateString(locale, { day: '2-digit', month: 'short' });
       return { ...p, label: `${day} ${p.label}` };
     }
     return {
       ...p,
-      label: d.toLocaleDateString('es-ES', { day: '2-digit', month: 'short', year: '2-digit' }),
+      label: d.toLocaleDateString(locale, { day: '2-digit', month: 'short', year: '2-digit' }),
     };
   });
 }
@@ -65,14 +66,14 @@ function disambiguatePointLabels(points: HealthHistoryPoint[], spanMs: number): 
 function formatFullDateLabel(ts: number, spanMs: number): string {
   const d = new Date(ts);
   if (spanMs / DAY_MS <= 6) {
-    return d.toLocaleString('es-ES', {
+    return d.toLocaleString(locale, {
       day: '2-digit',
       month: 'short',
       hour: '2-digit',
       minute: '2-digit',
     });
   }
-  return d.toLocaleDateString('es-ES', {
+  return d.toLocaleDateString(locale, {
     day: '2-digit',
     month: 'short',
     year: 'numeric',
@@ -203,7 +204,7 @@ export function generateDemoHistoryBundle(
   for (const e of events) {
     if (!e.isPr) continue;
     e.pr = {
-      title: 'Mejora de la interfaz',
+      title: tr('Mejora de la interfaz'),
       merged: e.closedAt != null && rand() > 0.3,
       authorBot: rand() < 0.15,
       actor: e.closedAt ? { login: 'elena-core', bot: false } : null,
@@ -221,7 +222,7 @@ export function generateDemoHistoryBundle(
         createdAt: peak - (batch ? 2 * HOUR_MS : (i + 8) * DAY_MS),
         closedAt, updatedAt: closedAt,
         pr: {
-          title: batch ? 'Integration batch · filtros' : i === 1 ? 'Ajustes de CI' : 'Revisión del editor de capas',
+          title: batch ? tr('Integration batch · filtros') : i === 1 ? tr('Ajustes de CI') : tr('Revisión del editor de capas'),
           merged: i < 16, authorBot: batch || i === 4,
           actor: batch ? { login: 'autocraft-bot', bot: true } : { login: 'elena-core', bot: false },
           commits: batch ? 128 : 2, infra: i === 1,
@@ -321,7 +322,7 @@ export function buildHealthTimeline(params: {
   points[finalIdx] = {
     timestamp: now,
     pointKey: `p-${finalIdx}-${now}`,
-    label: spanMs > 2 * DAY_MS ? 'Hoy' : 'Ahora',
+    label: spanMs > 2 * DAY_MS ? tr('Hoy') : tr('Ahora'),
     fullDateLabel: formatFullDateLabel(now, spanMs),
     globalScore: exactNowHealth.globalScore,
     scoreAbsorcion: exactNowHealth.pillars.scoreAbsorcion,
@@ -562,7 +563,7 @@ export function buildTimelineFromAggregatedBuckets(params: {
       return {
         timestamp: t,
         pointKey: `g-${i}-${t}`,
-        label: spanMs > 2 * DAY_MS ? 'Hoy' : 'Ahora',
+        label: spanMs > 2 * DAY_MS ? tr('Hoy') : tr('Ahora'),
         fullDateLabel: formatFullDateLabel(t, spanMs),
         globalScore: exactNowHealth.globalScore,
         scoreAbsorcion: exactNowHealth.pillars.scoreAbsorcion,

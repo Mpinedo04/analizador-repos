@@ -1,3 +1,4 @@
+import { tr, translateLabel } from '../../i18n';
 import { Focus, Maximize2, Minimize2, Minus, Plus } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
@@ -68,7 +69,7 @@ const MAX_LABELS = 96;
 function shortNodeMetric(node: AtlasGraphNode, metric: AtlasSizeMetric): string {
   if (node.touches !== undefined) {
     return node.touches === 0 && node.partialHeat
-      ? 'Sin datos'
+      ? tr('Sin datos')
       : `${node.touches}${node.partialHeat ? '+' : ''} ${node.touches === 1 && !node.partialHeat ? 'commit' : 'commits'}`;
   }
   if (metric === 'bytes') {
@@ -76,7 +77,7 @@ function shortNodeMetric(node: AtlasGraphNode, metric: AtlasSizeMetric): string 
     return formatBytes(b);
   }
   if (metric === 'files') {
-    if (node.dirAgg) return `${formatCompactNumber(node.dirAgg.files)} arch.`;
+    if (node.dirAgg) return tr('{0} arch.', formatCompactNumber(node.dirAgg.files));
     if (node.fileEntry) return formatBytes(node.fileEntry.size);
   }
   if (node.kind === 'file' && node.fileEntry) {
@@ -301,7 +302,7 @@ export default function CodeAtlas2DWebGLCanvas({
     renderer.setSize(w, h);
     renderer.setClearColor(0x08080c, 1);
     renderer.domElement.className = 'block h-full w-full touch-none';
-    renderer.domElement.setAttribute('aria-label', 'Mapa flotante 2D WebGL de repositorios, carpetas y archivos');
+    renderer.domElement.setAttribute('aria-label', tr('Mapa flotante 2D WebGL de repositorios, carpetas y archivos'));
     container.insertBefore(renderer.domElement, container.firstChild);
     rendererRef.current = renderer;
 
@@ -827,18 +828,18 @@ export default function CodeAtlas2DWebGLCanvas({
         }
         el.style.display = 'inline-flex';
         el.style.transform = `translate3d(${Math.max(12, Math.min(width - 260, sx)).toFixed(1)}px, ${sy.toFixed(1)}px, 0) translateY(-100%)`;
-        const nextText = `${labelPrefix} · ${sec.count} (mayor → menor)`;
+        const nextText = tr('{0} · {1} (mayor → menor)', labelPrefix, sec.count);
         if (el.textContent !== nextText) el.textContent = nextText;
       };
-      updateSectionEl(foldersHeaderRef.current, gl?.folders ?? null, '● CARPETAS Y REPOS');
+      updateSectionEl(foldersHeaderRef.current, gl?.folders ?? null, tr('● CARPETAS Y REPOS'));
       updateSectionEl(
         filesHeaderRef.current,
         gl?.files ?? null,
         gl?.clustersOnly
-          ? '■ PACKS SIN DESPLEGAR (+N)'
+          ? tr('■ PACKS SIN DESPLEGAR (+N)')
           : gl?.filteredLanguage
-            ? `■ ARCHIVOS · ${gl.filteredLanguage}`
-            : '■ ARCHIVOS'
+            ? tr('■ ARCHIVOS · {0}', gl.filteredLanguage)
+            : tr('■ ARCHIVOS')
       );
 
       // Crisp screen-space HTML label overlay with style diffing & MAX_LABELS cap
@@ -1105,9 +1106,9 @@ export default function CodeAtlas2DWebGLCanvas({
         !graph.nodes.some((n) => n.kind === 'file' && n.fileEntry?.language === languageFilter) && (
           <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center p-6">
             <div className="rounded-xl border border-zinc-800/90 bg-[#101019]/92 px-4 py-3 text-center text-xs text-zinc-300 shadow-xl backdrop-blur-md">
-              No hay archivos de <strong className="text-white">{languageFilter}</strong> en los nodos desplegados actualmente.
+              {tr('No hay archivos de')} <strong className="text-white">{translateLabel(languageFilter)}</strong> {tr('en los nodos desplegados actualmente.')}
               <div className="mt-1 text-[11px] text-zinc-400">
-                Pulsa <strong>Desplegar</strong> para abrir más carpetas o quita el filtro para ver la cuadrícula completa.
+                {tr('Pulsa')} <strong>{tr('Desplegar')}</strong> {tr('para abrir más carpetas o quita el filtro para ver la cuadrícula completa.')}
               </div>
             </div>
           </div>
@@ -1116,8 +1117,8 @@ export default function CodeAtlas2DWebGLCanvas({
       {/* Top-left subtle interaction hint */}
       <div className="rp-atlas-hint pointer-events-none absolute left-3 top-3 z-20 max-w-[calc(100%-175px)] truncate rounded-lg border border-zinc-800/80 bg-zinc-950/75 px-2.5 py-1 text-[10px] text-zinc-400 backdrop-blur-sm">
         {layoutMode === 'grid'
-          ? '2D WebGL · Cuadrícula mayor → menor · Hover archivo: vista previa · Doble clic: abrir completo'
-          : '2D WebGL · Clic bola: desplegar · Doble clic archivo: código / imagen · Arrastrar: mover · Rueda: zoom'}
+          ? tr('2D WebGL · Cuadrícula mayor → menor · Hover archivo: vista previa · Doble clic: abrir completo')
+          : tr('2D WebGL · Clic bola: desplegar · Doble clic archivo: código / imagen · Arrastrar: mover · Rueda: zoom')}
       </div>
 
       {/* Top-right zoom, frame & real fullscreen buttons */}
@@ -1127,8 +1128,8 @@ export default function CodeAtlas2DWebGLCanvas({
           onClick={() => {
             camStateRef.current.targetZoom = Math.min(3.5, camStateRef.current.targetZoom * 1.25);
           }}
-          title="Acercar"
-          aria-label="Acercar vista 2D"
+          title={tr('Acercar')}
+          aria-label={tr('Acercar vista 2D')}
           className="rounded-lg p-1.5 text-zinc-300 transition-colors hover:bg-zinc-800 hover:text-white"
         >
           <Plus className="h-3.5 w-3.5" />
@@ -1138,8 +1139,8 @@ export default function CodeAtlas2DWebGLCanvas({
           onClick={() => {
             camStateRef.current.targetZoom = Math.max(0.14, camStateRef.current.targetZoom * 0.8);
           }}
-          title="Alejar"
-          aria-label="Alejar vista 2D"
+          title={tr('Alejar')}
+          aria-label={tr('Alejar vista 2D')}
           className="rounded-lg p-1.5 text-zinc-300 transition-colors hover:bg-zinc-800 hover:text-white"
         >
           <Minus className="h-3.5 w-3.5" />
@@ -1147,8 +1148,8 @@ export default function CodeAtlas2DWebGLCanvas({
         <button
           type="button"
           onClick={fitView}
-          title="Encuadrar todo en el lienzo"
-          aria-label="Encuadrar vista 2D"
+          title={tr('Encuadrar todo en el lienzo')}
+          aria-label={tr('Encuadrar vista 2D')}
           className="rounded-lg p-1.5 text-zinc-300 transition-colors hover:bg-zinc-800 hover:text-white"
         >
           <Focus className="h-3.5 w-3.5" />
@@ -1157,8 +1158,8 @@ export default function CodeAtlas2DWebGLCanvas({
         <button
           type="button"
           onClick={onToggleFullscreen}
-          title={isFullscreen ? 'Salir de pantalla completa (Esc)' : 'Pantalla completa'}
-          aria-label={isFullscreen ? 'Salir de pantalla completa' : 'Abrir en pantalla completa'}
+          title={isFullscreen ? tr('Salir de pantalla completa (Esc)') : tr('Pantalla completa')}
+          aria-label={isFullscreen ? tr('Salir de pantalla completa') : tr('Abrir en pantalla completa')}
           className={`rounded-lg p-1.5 transition-colors ${
             isFullscreen
               ? 'bg-indigo-500/25 text-indigo-200 hover:bg-indigo-500/35'

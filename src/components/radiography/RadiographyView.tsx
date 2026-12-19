@@ -1,3 +1,4 @@
+import { type Message, tr, translateLabel } from '../../i18n';
 import {
   ArrowRight,
   ArrowUpRight,
@@ -43,7 +44,7 @@ export function RadiographyView({
   onOpenShareCard,
 }: RadiographyViewProps) {
   const [query, setQuery] = useState(analysis?.fullName ?? '');
-  const [inputError, setInputError] = useState<string | null>(null);
+  const [inputError, setInputError] = useState<Message | null>(null);
 
   useEffect(() => {
     if (analysis?.fullName) {
@@ -81,10 +82,10 @@ export function RadiographyView({
     <div className="space-y-6">
       <QueryPanel
         mode="radiography"
-        demoLabel="Probar modo demo"
+        demoLabel={tr('Probar modo demo')}
         onDemo={() => onLoadDemo(analysis?.fullName)}
-        title="Radiografía"
-        editLabel="Buscar otro repositorio"
+        title={tr('Radiografía')}
+        editLabel={tr('Buscar otro repositorio')}
         result={
           analysis?.loadingPhase === 'complete'
             ? analysis.fullName + analysis.cachedAt + String(analysis.isDemo)
@@ -102,8 +103,8 @@ export function RadiographyView({
                   setQuery(e.target.value);
                   if (inputError) setInputError(null);
                 }}
-                placeholder="URL o usuario/repo"
-                aria-label="Repositorio de GitHub"
+                placeholder={tr('URL o usuario/repo')}
+                aria-label={tr('Repositorio de GitHub')}
                 className="w-full rounded-xl border border-zinc-800 bg-zinc-950 py-2.5 pl-10 pr-4 font-mono text-sm text-zinc-100 placeholder-zinc-500 transition-colors focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500/40"
               />
             </div>
@@ -115,24 +116,24 @@ export function RadiographyView({
               {isLoading ? (
                 <>
                   <Loader2 className="h-4 w-4 animate-spin" />
-                  Analizando...
+                  {tr('Analizando...')}
                 </>
               ) : (
                 <>
-                  Analizar <ArrowRight size={17} />
+                  {tr('Analizar')} <ArrowRight size={17} />
                 </>
               )}
             </button>
           </form>
 
-          {inputError && <p className="mt-2 text-xs text-rose-400">{inputError}</p>}
+          {inputError && <p className="mt-2 text-xs text-rose-400">{tr(inputError)}</p>}
 
           {/* Recent analyzed repos */}
           {recentRepos.length > 0 && (
             <div className="mt-3.5 flex flex-wrap items-center gap-1.5">
               <span className="inline-flex items-center gap-1 text-[11px] font-medium text-zinc-500">
                 <Clock className="h-3 w-3" />
-                Recientes:
+                {tr('Recientes:')}
               </span>
               {recentRepos.map((repoName) => {
                 const active = analysis?.fullName.toLowerCase() === repoName.toLowerCase();
@@ -155,7 +156,7 @@ export function RadiographyView({
           )}
 
           <h2 className="mt-6 mb-3 flex items-center gap-2 text-sm font-medium text-zinc-300">
-            <Github size={16} /> Consultar en GitHub
+            <Github size={16} /> {tr('Consultar en GitHub')}
           </h2>
           <div className="rp-presets">
             {QUICK_PRESETS.map((preset, index) => {
@@ -176,7 +177,7 @@ export function RadiographyView({
                       {name}
                     </span>
                     <span className="mt-1 block truncate text-xs text-zinc-400">
-                      {preset.tagline}
+                      {translateLabel(preset.tagline)}
                     </span>
                   </span>
                   <ArrowUpRight size={17} className="shrink-0 text-zinc-500" />
@@ -225,8 +226,7 @@ export function RadiographyView({
             <div className="flex items-center gap-2 rounded-xl border border-indigo-500/25 bg-indigo-500/10 px-3.5 py-2 text-xs text-indigo-200">
               <Loader2 className="h-3.5 w-3.5 animate-spin" />
               <span>
-                Consultando issues reales, PRs abiertos, flujo de 30 días y Bus Factor vía GitHub
-                Search API...
+                {tr('Consultando issues reales, PRs abiertos, flujo de 30 días y Bus Factor vía GitHub Search API...')}
               </span>
             </div>
           )}

@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { tr, translateLabel, subscribeLanguage, getLanguage } from './i18n';
+import { useSyncExternalStore, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { CommandPaletteModal } from './components/CommandPaletteModal';
 import { GuideSidebar } from './components/GuideSidebar';
 import { ModePanel } from './components/ModePanel';
@@ -64,6 +65,12 @@ import {
 } from './utils/shareCardExport';
 
 export default function App() {
+  const language = useSyncExternalStore(subscribeLanguage, getLanguage);
+  useLayoutEffect(() => {
+    document.documentElement.lang = language;
+    document.title = tr('RepoPulse · Salud real de repositorios GitHub');
+  }, [language]);
+
   const [mode, setMode] = useState<AppMode>('radiography');
   const lastMode = useRef(mode);
   const positions = useRef<Partial<Record<AppMode, number>>>({});
@@ -120,6 +127,9 @@ export default function App() {
   // Mode 2: Comparator & Org Scanner state
   const [comparedRepos, setComparedRepos] = useState<RepoAnalysis[]>([]);
   const [watchlists, setWatchlists] = useState<Watchlist[]>(() => getWatchlists());
+  const localizedWatchlists = useMemo(() => watchlists.map(list =>
+    list.id.startsWith('preset-') ? { ...list, name: translateLabel(list.name) } : list
+  ), [watchlists, language]);
   const [isBatchScanning, setIsBatchScanning] = useState(false);
   const [scanProgress, setScanProgress] = useState<{
     completed: number;
@@ -253,7 +263,7 @@ export default function App() {
             metadata: null,
             metrics: null,
             health: null,
-            error: 'Ocurrió un error inesperado al consultar GitHub.',
+            error: tr('Ocurrió un error inesperado al consultar GitHub.'),
             errorType: 'unknown',
           });
         }
@@ -324,7 +334,7 @@ export default function App() {
         const message =
           err instanceof GitHubApiError
             ? err.message
-            : 'No se pudo analizar el repositorio.';
+            : tr('No se pudo analizar el repositorio.');
         const isRateLimit = err instanceof GitHubApiError && err.type === 'rate_limit';
         const resetAt = err instanceof GitHubApiError ? err.resetAt : null;
 
@@ -445,7 +455,7 @@ export default function App() {
 
           if (err instanceof GitHubApiError && err.type === 'rate_limit') {
             setBatchError({
-              message: `${err.message} Se detuvo el escaneo tras ${completedCount}/${repoNames.length} repositorios.`,
+              message: tr('{0} Se detuvo el escaneo tras {1}/{2} repositorios.', err.message, completedCount, repoNames.length),
               isRateLimit: true,
               resetAt: err.resetAt,
             });
@@ -477,7 +487,7 @@ export default function App() {
             error:
               err instanceof GitHubApiError
                 ? err.message
-                : 'Error al consultar repositorio.',
+                : tr('Error al consultar repositorio.'),
             errorType: err instanceof GitHubApiError ? err.type : 'unknown',
           });
         }
@@ -502,7 +512,7 @@ export default function App() {
 
       setBatchError(null);
       setIsBatchScanning(true);
-      setScanProgress({ completed: 0, total: 1, label: `Buscando repos de ${orgName}` });
+      setScanProgress({ completed: 0, total: 1, label: tr('Buscando repos de {0}', orgName) });
 
       try {
         const hasToken = Boolean(getStoredToken());
@@ -513,7 +523,7 @@ export default function App() {
           setIsBatchScanning(false);
           setScanProgress(null);
           setBatchError({
-            message: `No se encontraron repositorios públicos activos en "${orgName}".`,
+            message: tr('No se encontraron repositorios públicos activos en "{0}".', orgName),
             isRateLimit: false,
           });
           return;
@@ -521,7 +531,7 @@ export default function App() {
 
         await runBatchAnalysis(
           orgRepos.map((r) => r.fullName),
-          `Escaneando ${orgName}`,
+          tr('Escaneando {0}', orgName),
           true
         );
       } catch (err) {
@@ -532,7 +542,7 @@ export default function App() {
           message:
             err instanceof GitHubApiError
               ? err.message
-              : `No se pudo escanear la organización "${orgName}".`,
+              : tr('No se pudo escanear la organización "{0}".', orgName),
           isRateLimit: err instanceof GitHubApiError && err.type === 'rate_limit',
           resetAt: err instanceof GitHubApiError ? err.resetAt : null,
         });
@@ -591,7 +601,7 @@ export default function App() {
 
   const handleLoadWatchlist = useCallback(
     (watchlist: Watchlist) => {
-      void runBatchAnalysis(watchlist.repos, `Cargando "${watchlist.name}"`, true);
+      void runBatchAnalysis(watchlist.repos, tr('Cargando "{0}"', watchlist.name), true);
     },
     [runBatchAnalysis]
   );
@@ -686,7 +696,7 @@ export default function App() {
         message:
           err instanceof GitHubApiError
             ? err.message
-            : `No se pudo cargar el perfil "${username}".`,
+            : tr('No se pudo cargar el perfil "{0}".', username),
         isRateLimit: err instanceof GitHubApiError && err.type === 'rate_limit',
         resetAt: err instanceof GitHubApiError ? err.resetAt : null,
       });
@@ -809,7 +819,7 @@ export default function App() {
         if ((err as Error)?.name === 'AbortError') break;
         if (err instanceof GitHubApiError && err.type === 'rate_limit') {
           setProfileError({
-            message: `${err.message} Se detuvo tras ${completed}/${selectedFullNames.length} repositorios.`,
+            message: tr('{0} Se detuvo tras {1}/{2} repositorios.', err.message, completed, selectedFullNames.length),
             isRateLimit: true,
             resetAt: err.resetAt,
           });
@@ -1044,6 +1054,7 @@ export default function App() {
       onFocusAtlasItem: bridge?.focusItem,
     });
   }, [
+    language,
     commandPaletteOpen,
     mode,
     radiographyAnalysis,
@@ -1137,7 +1148,7 @@ export default function App() {
             <ModePanel active={mode === 'comparator'}>
               <ComparatorView
                 items={comparedRepos}
-                watchlists={watchlists}
+                watchlists={localizedWatchlists}
                 rateLimit={rateLimit}
                 isBatchScanning={isBatchScanning}
                 scanProgress={scanProgress}
@@ -1159,7 +1170,7 @@ export default function App() {
             <ModePanel active={mode === 'atlas'}>
               <CodeAtlasView
                 hasToken={Boolean(storedToken)}
-                watchlists={watchlists}
+                watchlists={localizedWatchlists}
                 importableRepoNames={atlasImportableRepos}
                 onOpenRadiography={handleOpenRepoFromBotMonitor}
                 onOpenTokenModal={() => setTokenModalOpen(true)}
@@ -1174,7 +1185,7 @@ export default function App() {
               <span className="inline-flex items-center gap-2 font-semibold text-zinc-400">
                 RepoPulse <span className="font-mono text-[11px] font-normal text-zinc-500">v2.1</span>
               </span>
-              <span>Análisis local · Caché de 15 min · Ctrl+K paleta rápida</span>
+              <span>{tr('Análisis local · Caché de 15 min · Ctrl+K paleta rápida')}</span>
             </div>
           </footer>
         </div>

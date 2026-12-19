@@ -1,3 +1,4 @@
+import { tr, locale } from '../../i18n';
 import { usePanelVisible } from '../ModePanel';
 import {
   AlertTriangle,
@@ -47,10 +48,10 @@ interface AttentionMotionMatrixProps {
 type SmartFilterMode = 'all' | 'improving' | 'declining' | 'crossed';
 
 const MOTION_RANGES: Array<{ key: MotionRangeKey; label: string }> = [
-  { key: '7d', label: '1 semana' },
-  { key: '30d', label: '1 mes' },
-  { key: '90d', label: '3 meses' },
-  { key: 'all', label: 'Desde creación' },
+  { key: '7d', get label() { return tr('1 semana'); } },
+  { key: '30d', get label() { return tr('1 mes'); } },
+  { key: '90d', get label() { return tr('3 meses'); } },
+  { key: 'all', get label() { return tr('Desde creación'); } },
 ];
 
 const QUADRANT_INFO: Record<
@@ -58,28 +59,28 @@ const QUADRANT_INFO: Record<
   { label: string; color: string; pill: string; desc: string }
 > = {
   foco_sano: {
-    label: QUADRANT_LABELS.foco_sano,
+    get label() { return QUADRANT_LABELS.foco_sano; },
     color: '#10b981',
     pill: 'border-emerald-500/30 bg-emerald-500/15 text-emerald-300',
-    desc: 'Alta atención y buena salud (≥70)',
+    get desc() { return tr('Alta atención y buena salud (≥70)'); },
   },
   foco_saturado: {
-    label: QUADRANT_LABELS.foco_saturado,
+    get label() { return QUADRANT_LABELS.foco_saturado; },
     color: '#f59e0b',
     pill: 'border-amber-500/30 bg-amber-500/15 text-amber-300',
-    desc: 'Absorbe equipo pero sigue congestionado (<70)',
+    get desc() { return tr('Absorbe equipo pero sigue congestionado (<70)'); },
   },
   piloto_automatico: {
-    label: QUADRANT_LABELS.piloto_automatico,
+    get label() { return QUADRANT_LABELS.piloto_automatico; },
     color: '#38bdf8',
     pill: 'border-sky-500/30 bg-sky-500/15 text-sky-300',
-    desc: 'Poca atención pero sano y estable (≥70)',
+    get desc() { return tr('Poca atención pero sano y estable (≥70)'); },
   },
   abandonado: {
-    label: QUADRANT_LABELS.abandonado,
+    get label() { return QUADRANT_LABELS.abandonado; },
     color: '#f43f5e',
     pill: 'border-rose-500/30 bg-rose-500/15 text-rose-300',
-    desc: 'Baja atención y salud débil (<70)',
+    get desc() { return tr('Baja atención y salud débil (<70)'); },
   },
 };
 
@@ -275,7 +276,7 @@ export function AttentionMotionMatrix({
         setMotionError(
           err instanceof Error
             ? err.message
-            : 'No se pudieron cargar las trayectorias desde GitHub GraphQL.'
+            : tr('No se pudieron cargar las trayectorias desde GitHub GraphQL.')
         );
       } finally {
         if (!controller.signal.aborted) {
@@ -332,6 +333,20 @@ export function AttentionMotionMatrix({
     setIsPlaying(false);
     setFrameProgress(0);
   };
+
+  const dates = useMemo(() => {
+    const frames = motionBundle?.trajectories[0]?.frames ?? [];
+    const longRange = frames.length > 1 &&
+      frames[frames.length - 1].timestamp - frames[0].timestamp > 120 * 86_400_000;
+    return frames.map(({ timestamp }, index) => {
+      const date = new Date(timestamp);
+      return {
+        label: index === frames.length - 1 ? tr('Hoy') : date.toLocaleDateString(locale,
+          longRange ? { month: 'short', year: '2-digit' } : { day: '2-digit', month: 'short' }),
+        full: date.toLocaleDateString(locale, { day: '2-digit', month: 'short', year: 'numeric' }),
+      };
+    });
+  }, [motionBundle, locale]);
 
   // Build visible bubbles (either animated interpolated bubbles OR crisp static entries)
   const { bubbles, xDomainMax, splitX, maxOpen, activeDateLabel, allTrajectoryMap } = useMemo(() => {
@@ -394,7 +409,7 @@ export function AttentionMotionMatrix({
         xDomainMax: xMax,
         splitX: threshold,
         maxOpen: globalMaxOpen,
-        activeDateLabel: motionBundle.frameFullDates[labelIdx] ?? 'Hoy',
+        activeDateLabel: dates[labelIdx]?.full ?? tr('Hoy'),
         allTrajectoryMap: trajMap,
       };
     }
@@ -432,7 +447,7 @@ export function AttentionMotionMatrix({
         endQuadrant: q,
         changedQuadrant: false,
         scoreDelta: 0,
-        trail: [{ x: e.closed30d, y: e.score, label: 'Hoy' }],
+        trail: [{ x: e.closed30d, y: e.score, label: tr('Hoy') }],
       };
     });
 
@@ -441,10 +456,10 @@ export function AttentionMotionMatrix({
       xDomainMax: xMax,
       splitX: threshold,
       maxOpen: staticMaxOpen,
-      activeDateLabel: 'Últimos 30 días (foto actual)',
+      activeDateLabel: tr('Últimos 30 días (foto actual)'),
       allTrajectoryMap: new Map<string, InterpolatedMotionBubble>(),
     };
-  }, [motionBundle, visibleRepos, frameProgress, smartFilter, entries]);
+  }, [locale, dates, motionBundle, visibleRepos, frameProgress, smartFilter, entries]);
 
   // SVG Coordinate projection helpers
   const scaleX = (x: number) =>
@@ -535,17 +550,17 @@ export function AttentionMotionMatrix({
               {loadingMotion ? (
                 <>
                   <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  Cargando...
+                  {tr('Cargando...')}
                 </>
               ) : isPlaying ? (
                 <>
                   <Pause className="h-3.5 w-3.5 fill-current" />
-                  Pausar
+                  {tr('Pausar')}
                 </>
               ) : (
                 <>
                   <Play className="h-3.5 w-3.5 fill-current" />
-                  {hasLoadedMotion ? 'Play' : 'Animar evolución'}
+                  {hasLoadedMotion ? 'Play' : tr('Animar evolución')}
                 </>
               )}
             </button>
@@ -554,7 +569,7 @@ export function AttentionMotionMatrix({
               <button
                 type="button"
                 onClick={handleReset}
-                title="Volver al inicio del periodo"
+                title={tr('Volver al inicio del periodo')}
                 className="inline-flex items-center gap-1 rounded-lg border border-zinc-800 bg-zinc-900 px-2.5 py-1.5 text-xs text-zinc-300 transition-colors hover:border-zinc-700 hover:text-zinc-100"
               >
                 <RotateCcw className="h-3.5 w-3.5" />
@@ -591,7 +606,7 @@ export function AttentionMotionMatrix({
               }`}
             >
               <GitCommitHorizontal className="h-3.5 w-3.5" />
-              Estelas
+              {tr('Estelas')}
             </button>
             <button
               type="button"
@@ -604,7 +619,7 @@ export function AttentionMotionMatrix({
               }`}
             >
               <Tag className="h-3 w-3" />
-              Nombres
+              {tr('Nombres')}
             </button>
           </div>
 
@@ -632,18 +647,18 @@ export function AttentionMotionMatrix({
           <div className="space-y-1.5 border-t border-zinc-800/70 pt-3">
             <div className="flex items-center justify-between text-[11px]">
               <span className="font-mono font-medium text-indigo-300">
-                Fecha: {activeDateLabel}
+                {tr('Fecha:')} {activeDateLabel}
               </span>
               <span className="inline-flex items-center gap-1.5 text-[10px] text-zinc-500">
                 {motionBundle.isDemo ? (
                   <>
                     <Sparkles className="h-3 w-3 text-indigo-400" />
-                    Trayectorias demo
+                    {tr('Trayectorias demo')}
                   </>
                 ) : (
                   <>
                     <Zap className="h-3 w-3 text-emerald-400" />
-                    GraphQL · coste {motionBundle.graphqlCost} pts (top {motionBundle.trajectories.length} repos)
+                    {tr('GraphQL · coste')} {motionBundle.graphqlCost} pts (top {motionBundle.trajectories.length} repos)
                   </>
                 )}
               </span>
@@ -651,7 +666,7 @@ export function AttentionMotionMatrix({
 
             <input
               type="range"
-              aria-label="Línea temporal de animación"
+              aria-label={tr('Línea temporal de animación')}
               min={0}
               max={maxFrameIndex}
               step={0.02}
@@ -676,7 +691,7 @@ export function AttentionMotionMatrix({
                     Math.round(frameProgress) === i ? 'font-semibold text-indigo-300' : ''
                   }`}
                 >
-                  {lbl}
+                  {dates[i]?.label ?? lbl}
                 </button>
               ))}
             </div>
@@ -688,7 +703,7 @@ export function AttentionMotionMatrix({
       {needsTokenHint && (
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-indigo-500/30 bg-indigo-500/10 px-4 py-3 text-xs text-indigo-200">
           <span>
-            La animación histórica real de múltiples repos usa GitHub GraphQL (~4–6 pts de 5.000/h) y requiere tu GitHub Token.
+            {tr('La animación histórica real de múltiples repos usa GitHub GraphQL (~4–6 pts de 5.000/h) y requiere tu GitHub Token.')}
           </span>
           <button
             type="button"
@@ -696,7 +711,7 @@ export function AttentionMotionMatrix({
             className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-500 px-3 py-1.5 text-xs font-medium text-white hover:bg-indigo-400"
           >
             <KeyRound className="h-3.5 w-3.5" />
-            Añadir GitHub Token
+            {tr('Añadir GitHub Token')}
           </button>
         </div>
       )}
@@ -714,7 +729,7 @@ export function AttentionMotionMatrix({
           <div className="flex flex-wrap items-center gap-1.5">
             <span className="inline-flex items-center gap-1 text-zinc-500">
               <Eye className="h-3.5 w-3.5" />
-              Filtrar trayectorias:
+              {tr('Filtrar trayectorias:')}
             </span>
             <button
               type="button"
@@ -725,7 +740,7 @@ export function AttentionMotionMatrix({
                   : 'border-zinc-800 bg-zinc-950/60 text-zinc-400 hover:text-zinc-200'
               }`}
             >
-              Todos
+              {tr('Todos')}
             </button>
             {hasLoadedMotion && (
               <>
@@ -739,7 +754,7 @@ export function AttentionMotionMatrix({
                   }`}
                 >
                   <TrendingUp className="h-3 w-3" />
-                  Mejorando
+                  {tr('Mejorando')}
                 </button>
                 <button
                   type="button"
@@ -751,7 +766,7 @@ export function AttentionMotionMatrix({
                   }`}
                 >
                   <TrendingDown className="h-3 w-3" />
-                  Empeorando
+                  {tr('Empeorando')}
                 </button>
                 <button
                   type="button"
@@ -762,21 +777,21 @@ export function AttentionMotionMatrix({
                       : 'border-zinc-800 bg-zinc-950/60 text-zinc-400 hover:text-amber-300'
                   }`}
                 >
-                  Cambiaron de zona
+                  {tr('Cambiaron de zona')}
                 </button>
               </>
             )}
           </div>
 
           <div className="flex items-center gap-2 text-[10px] text-zinc-500">
-            <span>Clic: ocultar/mostrar · Doble clic: aislar solo ese</span>
+            <span>{tr('Clic: ocultar/mostrar · Doble clic: aislar solo ese')}</span>
             {(hiddenCount > 0 || smartFilter !== 'all') && (
               <button
                 type="button"
                 onClick={showAllRepos}
                 className="font-medium text-indigo-400 hover:text-indigo-300"
               >
-                Restaurar todos ({entries.length})
+                {tr('Restaurar todos (')}{entries.length})
               </button>
             )}
           </div>
@@ -800,7 +815,7 @@ export function AttentionMotionMatrix({
                 onMouseEnter={() => setHoveredName(entry.fullName)}
                 onMouseLeave={() => setHoveredName(null)}
                 aria-pressed={isVisible}
-                title="Clic para ocultar/mostrar (el eje X se reescala). Doble clic para ver solo este repo."
+                title={tr('Clic para ocultar/mostrar (el eje X se reescala). Doble clic para ver solo este repo.')}
                 style={{
                   borderColor: isHoveredChip ? entry.color : undefined,
                   boxShadow: isHoveredChip ? `0 0 12px ${entry.color}40` : undefined,
@@ -849,7 +864,7 @@ export function AttentionMotionMatrix({
           viewBox={`0 0 ${SVG_W} ${SVG_H}`}
           className="block h-auto w-full select-none"
           role="img"
-          aria-label="Matriz animada de Atención vs. Salud"
+          aria-label={tr('Matriz animada de Atención vs. Salud')}
         >
           <defs>
             <filter id="rpBubbleGlow" x="-80%" y="-80%" width="260%" height="260%">
@@ -909,7 +924,7 @@ export function AttentionMotionMatrix({
             fontWeight={600}
             letterSpacing="0.06em"
           >
-            PILOTO AUTOMÁTICO
+            {tr('PILOTO AUTOMÁTICO')}
           </text>
           <text
             x={PAD.left + PLOT_W - 8}
@@ -921,7 +936,7 @@ export function AttentionMotionMatrix({
             fontWeight={600}
             letterSpacing="0.06em"
           >
-            FOCO SANO
+            {tr('FOCO SANO')}
           </text>
           <text
             x={PAD.left + 8}
@@ -932,7 +947,7 @@ export function AttentionMotionMatrix({
             fontWeight={600}
             letterSpacing="0.06em"
           >
-            DESATENDIDO
+            {tr('DESATENDIDO')}
           </text>
           <text
             x={PAD.left + PLOT_W - 8}
@@ -944,7 +959,7 @@ export function AttentionMotionMatrix({
             fontWeight={600}
             letterSpacing="0.06em"
           >
-            FOCO SATURADO
+            {tr('FOCO SATURADO')}
           </text>
 
           {/* Grid Lines (Y = 0, 25, 50, 75, 100) */}
@@ -1159,7 +1174,7 @@ export function AttentionMotionMatrix({
               fill="#71717a"
               fontSize={12}
             >
-              Ningún repositorio cumple el filtro de trayectoria actual.
+              {tr('Ningún repositorio cumple el filtro de trayectoria actual.')}
             </text>
           )}
         </svg>
@@ -1183,26 +1198,26 @@ export function AttentionMotionMatrix({
             </div>
             <div className="mt-2 space-y-1 text-[11px]">
               <div className="flex justify-between gap-4">
-                <span className="text-zinc-400">Salud en este punto</span>
+                <span className="text-zinc-400">{tr('Salud en este punto')}</span>
                 <span className="font-mono font-semibold text-zinc-100">
                   {Math.round(hoveredBubble.y)}/100
                 </span>
               </div>
               <div className="flex justify-between gap-4">
                 <span className="text-zinc-400">
-                  {hasLoadedMotion ? 'Ritmo equiv. 30d' : 'Cierres últimos 30d'}
+                  {hasLoadedMotion ? tr('Ritmo equiv. 30d') : tr('Cierres últimos 30d')}
                 </span>
                 <span className="font-mono font-semibold text-indigo-300">
                   {formatCompactNumber(Math.round(hoveredBubble.x))}
                   {hasLoadedMotion && (
                     <span className="ml-1 font-normal text-zinc-500">
-                      ({formatCompactNumber(hoveredBubble.rawClosedInBucket)} en tramo)
+                      ({formatCompactNumber(hoveredBubble.rawClosedInBucket)} {tr('en tramo)')}
                     </span>
                   )}
                 </span>
               </div>
               <div className="flex justify-between gap-4">
-                <span className="text-zinc-400">Cola abierta</span>
+                <span className="text-zinc-400">{tr('Cola abierta')}</span>
                 <span className="font-mono text-zinc-200">
                   {formatCompactNumber(hoveredBubble.openTotal)}
                 </span>
@@ -1210,7 +1225,7 @@ export function AttentionMotionMatrix({
               {hasLoadedMotion && (
                 <div className="mt-1.5 border-t border-zinc-800 pt-1.5 text-[10px]">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-zinc-400">Evolución del periodo (inicio → hoy)</span>
+                    <span className="text-zinc-400">{tr('Evolución del periodo (inicio → hoy)')}</span>
                     <span
                       className={`font-mono font-semibold ${
                         hoveredBubble.scoreDelta > 0
@@ -1241,14 +1256,14 @@ export function AttentionMotionMatrix({
       {/* Axis explanation + 4-Quadrant Live Counters */}
       <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-zinc-500">
         <span>
-          Eje X:{' '}
+          {tr('Eje X:')}{' '}
           <strong className="text-zinc-300">
-            {hasLoadedMotion ? 'Ritmo equiv. 30d (cierres)' : 'Cierres en 30 días'}
+            {hasLoadedMotion ? tr('Ritmo equiv. 30d (cierres)') : tr('Cierres en 30 días')}
           </strong>{' '}
-          (corte dinámico en{' '}
-          <span className="font-mono text-zinc-300">{formatCompactNumber(splitX)}</span>) · Eje Y:{' '}
-          <strong className="text-zinc-300">Salud (0–100)</strong> (corte en{' '}
-          <span className="font-mono text-zinc-300">70</span>) · Tamaño: cola abierta
+          {tr('(corte dinámico en')}{' '}
+          <span className="font-mono text-zinc-300">{formatCompactNumber(splitX)}</span>{tr(') · Eje Y:')}{' '}
+          <strong className="text-zinc-300">{tr('Salud (0–100)')}</strong> {tr('(corte en')}{' '}
+          <span className="font-mono text-zinc-300">70</span>{tr(') · Tamaño: cola abierta')}
         </span>
       </div>
 

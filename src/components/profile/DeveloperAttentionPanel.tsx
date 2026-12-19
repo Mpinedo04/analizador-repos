@@ -1,3 +1,4 @@
+import { tr, locale } from '../../i18n';
 import {
   Focus,
   AlertTriangle,
@@ -96,7 +97,7 @@ function FlowTimelineTooltip({
               <span className="font-mono font-semibold tabular-nums text-zinc-100">
                 {scale === 'percent'
                   ? `${val.toFixed(1)}%`
-                  : `${formatCompactNumber(val)} cierres`}
+                  : tr('{0} cierres', formatCompactNumber(val))}
               </span>
             </div>
           );
@@ -200,7 +201,7 @@ export function DeveloperAttentionPanel({
         })),
       })),
     };
-  }, [visibleAnalyses, stableColorByFullName]);
+  }, [locale, visibleAnalyses, stableColorByFullName]);
 
   // Auto-load 6-week migration stream when user opens the Flow tab (instant in demo, 1–2 pts in GraphQL)
   useEffect(() => {
@@ -239,7 +240,7 @@ export function DeveloperAttentionPanel({
         setTimelineError(
           err instanceof Error
             ? err.message
-            : 'No se pudo cargar el flujo semanal desde GitHub GraphQL.'
+            : tr('No se pudo cargar el flujo semanal desde GitHub GraphQL.')
         );
       })
       .finally(() => {
@@ -284,14 +285,19 @@ export function DeveloperAttentionPanel({
   // Flatten timeline points for Recharts Stacked AreaChart (kept above early return for Rules of Hooks)
   const stackedData = useMemo(() => {
     if (!timeline || visibleFlowRepos.length === 0) return [];
-    return timeline.points.map((pt) => {
+    const fmt = new Intl.DateTimeFormat(locale, { day: '2-digit', month: 'short' });
+    return timeline.points.map((pt, index) => {
       const visibleTotal = visibleFlowRepos.reduce(
         (sum, repoName) => sum + (pt.counts[repoName] ?? 0),
         0
       );
       const row: Record<string, string | number> = {
-        label: pt.label,
-        fullRange: pt.fullRange,
+        label: index === timeline.points.length - 1
+          ? tr('Esta sem.')
+          : pt.endMs == null ? pt.label : fmt.format(pt.endMs),
+        fullRange: pt.startMs == null || pt.endMs == null
+          ? pt.fullRange
+          : fmt.format(pt.startMs) + ' – ' + fmt.format(pt.endMs),
         totalClosed: visibleTotal,
       };
       for (const repoName of visibleFlowRepos) {
@@ -305,7 +311,7 @@ export function DeveloperAttentionPanel({
       }
       return row;
     });
-  }, [timeline, visibleFlowRepos, flowScale]);
+  }, [timeline, visibleFlowRepos, flowScale, locale]);
 
   if (fullSummary.entries.length < 2) return null;
 
@@ -345,10 +351,10 @@ export function DeveloperAttentionPanel({
   const isSoloView = activeSummary.entries.length === 1;
   const soloEntry = isSoloView ? activeSummary.entries[0] : null;
   const verdictTitle = soloEntry
-    ? `Vista aislada: ${soloEntry.shortName} (Salud ${soloEntry.score}/100)`
+    ? tr('Vista aislada: {0} (Salud {1}/100)', soloEntry.shortName, soloEntry.score)
     : activeSummary.verdictTitle;
   const verdictDescription = soloEntry
-    ? `Mostrando solo ${soloEntry.shortName} (${formatCompactNumber(soloEntry.closed30d)} cierres y ${formatCompactNumber(soloEntry.created30d)} entradas en 30d). Pulsa "Restaurar todos" o haz clic en otros nombres para compararlos.`
+    ? tr('Mostrando solo {0} ({1} cierres y {2} entradas en 30d). Pulsa "Restaurar todos" o haz clic en otros nombres para compararlos.', soloEntry.shortName, formatCompactNumber(soloEntry.closed30d), formatCompactNumber(soloEntry.created30d))
     : activeSummary.verdictDescription;
   const verdictTone = soloEntry ? 'indigo' : activeSummary.verdictTone;
 
@@ -369,15 +375,15 @@ export function DeveloperAttentionPanel({
           <div className="flex items-center gap-2">
             <Compass className="h-5 w-5 text-indigo-300" />
             <h2 className="rp-report-title">
-              Radar de Atención del Equipo
+              {tr('Radar de Atención del Equipo')}
             </h2>
             <InfoTooltip
-              text="Compara hacia qué repositorios se está yendo realmente el esfuerzo mensual (cierres/merges) frente a la demanda entrante y la salud de cada app."
+              text={tr('Compara hacia qué repositorios se está yendo realmente el esfuerzo mensual (cierres/merges) frente a la demanda entrante y la salud de cada app.')}
               align="left"
             />
           </div>
           <p className="mt-0.5 text-xs text-zinc-400">
-            Visualiza dónde concentran el esfuerzo los desarrolladores y qué apps se están quedando desatendidas.
+            {tr('Visualiza dónde concentran el esfuerzo los desarrolladores y qué apps se están quedando desatendidas.')}
           </p>
         </div>
       </div>
@@ -395,11 +401,11 @@ export function DeveloperAttentionPanel({
             <span>
               {shareMetric === 'attention'
                 ? hiddenCount > 0
-                  ? `Reparto de cierres del último mes (${formatCompactNumber(activeSummary.totalClosed30d)} de ${formatCompactNumber(fullSummary.totalClosed30d)} · ${hiddenCount} ${hiddenCount === 1 ? 'oculto' : 'ocultos'})`
-                  : `Reparto de cierres del último mes (${formatCompactNumber(activeSummary.totalClosed30d)} totales)`
+                  ? tr('Reparto de cierres del último mes ({0} de {1} · {2} {3})', formatCompactNumber(activeSummary.totalClosed30d), formatCompactNumber(fullSummary.totalClosed30d), hiddenCount, hiddenCount === 1 ? tr('oculto') : tr('ocultos'))
+                  : tr('Reparto de cierres del último mes ({0} totales)', formatCompactNumber(activeSummary.totalClosed30d))
                 : hiddenCount > 0
-                  ? `Reparto de entradas del último mes (${formatCompactNumber(activeSummary.totalCreated30d)} de ${formatCompactNumber(fullSummary.totalCreated30d)} · ${hiddenCount} ${hiddenCount === 1 ? 'oculto' : 'ocultos'})`
-                  : `Reparto de entradas del último mes (${formatCompactNumber(activeSummary.totalCreated30d)} totales)`}
+                  ? tr('Reparto de entradas del último mes ({0} de {1} · {2} {3})', formatCompactNumber(activeSummary.totalCreated30d), formatCompactNumber(fullSummary.totalCreated30d), hiddenCount, hiddenCount === 1 ? tr('oculto') : tr('ocultos'))
+                  : tr('Reparto de entradas del último mes ({0} totales)', formatCompactNumber(activeSummary.totalCreated30d))}
             </span>
             {hiddenCount > 0 && (
               <button
@@ -408,7 +414,7 @@ export function DeveloperAttentionPanel({
                 className="inline-flex items-center gap-1 rounded-md border border-indigo-500/40 bg-indigo-500/15 px-2 py-0.5 text-[10px] font-medium text-indigo-200 transition-colors hover:bg-indigo-500/25"
               >
                 <RotateCcw className="h-2.5 w-2.5" />
-                Restaurar todos ({fullSummary.entries.length})
+                {tr('Restaurar todos (')}{fullSummary.entries.length})
               </button>
             )}
           </div>
@@ -424,7 +430,7 @@ export function DeveloperAttentionPanel({
                     : 'text-zinc-400 hover:text-zinc-200'
                 }`}
               >
-                Atención real (cierres)
+                {tr('Atención real (cierres)')}
               </button>
               <button
                 type="button"
@@ -435,11 +441,11 @@ export function DeveloperAttentionPanel({
                     : 'text-zinc-400 hover:text-zinc-200'
                 }`}
               >
-                Demanda (entradas)
+                {tr('Demanda (entradas)')}
               </button>
             </div>
             <span className="hidden text-zinc-500 xl:inline">
-              Clic: quitar/mostrar · Doble clic: aislar · ↗ radiografía
+              {tr('Clic: quitar/mostrar · Doble clic: aislar · ↗ radiografía')}
             </span>
           </div>
         </div>
@@ -461,11 +467,9 @@ export function DeveloperAttentionPanel({
                 onDoubleClick={() => soloRepo(entry.fullName)}
                 onMouseEnter={() => setHoveredRepoFullName(entry.fullName)}
                 onMouseLeave={() => setHoveredRepoFullName(null)}
-                title={`${entry.shortName}: ${pct.toFixed(1)}% (${
-                  shareMetric === 'attention'
-                    ? `${entry.closed30d} cierres`
-                    : `${entry.created30d} entradas`
-                }) · Salud ${entry.score}/100 · Clic para ocultar del radar`}
+                title={tr('{0}: {1}% ({2}) · Salud {3}/100 · Clic para ocultar del radar', entry.shortName, pct.toFixed(1), shareMetric === 'attention'
+                    ? tr('{0} cierres', entry.closed30d)
+                    : tr('{0} entradas', entry.created30d), entry.score)}
                 style={{ width: `${Math.max(pct, 1.5)}%`, backgroundColor: entry.color }}
                 className={`h-full border-r border-[#09090b]/80 transition-opacity duration-150 last:border-r-0 ${
                   isHovered
@@ -521,8 +525,8 @@ export function DeveloperAttentionPanel({
                   aria-pressed={isVisible}
                   title={
                     isVisible
-                      ? `Clic para quitar ${entry.shortName} de la barra y gráficas · Doble clic para aislar`
-                      : `Clic para volver a mostrar ${entry.shortName} en el radar`
+                      ? tr('Clic para quitar {0} de la barra y gráficas · Doble clic para aislar', entry.shortName)
+                      : tr('Clic para volver a mostrar {0} en el radar', entry.shortName)
                   }
                   className="inline-flex min-w-0 flex-wrap items-center gap-1.5 px-2 py-1.5 font-medium"
                 >
@@ -554,22 +558,22 @@ export function DeveloperAttentionPanel({
                       </span>
                       {showUnderserved && activeEntry && (
                         <span
-                          title={`Recibe ${activeEntry.demandSharePct.toFixed(0)}% de la demanda entrante pero solo ${activeEntry.attentionSharePct.toFixed(0)}% de los cierres (brecha de ${activeEntry.attentionGapPct.toFixed(0)}pp)`}
+                          title={tr('Recibe {0}% de la demanda entrante pero solo {1}% de los cierres (brecha de {2}pp)', activeEntry.demandSharePct.toFixed(0), activeEntry.attentionSharePct.toFixed(0), activeEntry.attentionGapPct.toFixed(0))}
                           className="rounded bg-rose-500/15 px-1.5 py-0.5 font-mono text-[9px] font-medium text-rose-300"
                         >
-                          déficit {Math.round(activeEntry.attentionGapPct)}pp
+                          {tr('déficit')} {Math.round(activeEntry.attentionGapPct)}pp
                         </span>
                       )}
                     </>
                   ) : (
-                    <span className="font-mono text-[10px] text-zinc-500">oculto</span>
+                    <span className="font-mono text-[10px] text-zinc-500">{tr('oculto')}</span>
                   )}
                 </button>
                 <button
                   type="button"
                   onClick={() => soloRepo(entry.fullName)}
-                  title={`Aislar ${entry.shortName}`}
-                  aria-label={`Aislar ${entry.shortName}`}
+                  title={tr('Aislar {0}', entry.shortName)}
+                  aria-label={tr('Aislar {0}', entry.shortName)}
                   className="flex items-center self-stretch border-l border-zinc-800 px-2 text-zinc-400 hover:text-indigo-300"
                 >
                   <Focus size={14} />
@@ -577,8 +581,8 @@ export function DeveloperAttentionPanel({
                 <button
                   type="button"
                   onClick={() => onSelectRepo(entry.fullName)}
-                  title={`Abrir radiografía completa de ${entry.shortName}`}
-                  aria-label={`Abrir radiografía de ${entry.shortName}`}
+                  title={tr('Abrir radiografía completa de {0}', entry.shortName)}
+                  aria-label={tr('Abrir radiografía de {0}', entry.shortName)}
                   className="flex items-center self-stretch border-l border-zinc-800/80 px-1.5 text-zinc-500 transition-colors hover:text-indigo-300"
                 >
                   <ArrowUpRight className="h-3 w-3" />
@@ -602,7 +606,7 @@ export function DeveloperAttentionPanel({
             }`}
           >
             <Layers className="h-3.5 w-3.5" />
-            Matriz Atención vs. Salud
+            {tr('Matriz Atención vs. Salud')}
           </button>
           <button
             type="button"
@@ -614,7 +618,7 @@ export function DeveloperAttentionPanel({
             }`}
           >
             <TrendingUp className="h-3.5 w-3.5" />
-            Flujo en el tiempo (6 sem.)
+            {tr('Flujo en el tiempo (6 sem.)')}
           </button>
           <button
             type="button"
@@ -626,7 +630,7 @@ export function DeveloperAttentionPanel({
             }`}
           >
             <Users className="h-3.5 w-3.5" />
-            Desarrolladores compartidos
+            {tr('Desarrolladores compartidos')}
           </button>
         </div>
 
@@ -641,7 +645,7 @@ export function DeveloperAttentionPanel({
                   : 'text-zinc-400 hover:text-zinc-200'
               }`}
             >
-              % Atención (100%)
+              {tr('% Atención (100%)')}
             </button>
             <button
               type="button"
@@ -652,7 +656,7 @@ export function DeveloperAttentionPanel({
                   : 'text-zinc-400 hover:text-zinc-200'
               }`}
             >
-              Volumen real
+              {tr('Volumen real')}
             </button>
           </div>
         )}
@@ -682,10 +686,10 @@ export function DeveloperAttentionPanel({
             <div className="rounded-xl border border-dashed border-zinc-800 bg-zinc-950/60 px-5 py-10 text-center">
               <Zap className="mx-auto h-7 w-7 text-indigo-400" />
               <h3 className="mt-2.5 text-sm font-semibold text-zinc-100">
-                Conecta tu GitHub Token para ver la migración del foco semana a semana
+                {tr('Conecta tu GitHub Token para ver la migración del foco semana a semana')}
               </h3>
               <p className="mx-auto mt-1 max-w-md text-xs text-zinc-400">
-                Esta gráfica usa 1–2 puntos de tu cuota GraphQL (de 5.000/h) para trazar cómo cambió el % de cierres de cada repo durante las últimas 6 semanas.
+                {tr('Esta gráfica usa 1–2 puntos de tu cuota GraphQL (de 5.000/h) para trazar cómo cambió el % de cierres de cada repo durante las últimas 6 semanas.')}
               </p>
               <button
                 type="button"
@@ -693,13 +697,13 @@ export function DeveloperAttentionPanel({
                 className="mt-4 inline-flex items-center gap-1.5 rounded-lg bg-indigo-500 px-3.5 py-2 text-xs font-medium text-white hover:bg-indigo-400"
               >
                 <KeyRound className="h-3.5 w-3.5" />
-                Configurar GitHub Token
+                {tr('Configurar GitHub Token')}
               </button>
             </div>
           ) : loadingTimeline ? (
             <div className="flex h-64 flex-col items-center justify-center gap-2 text-xs text-indigo-300">
               <Loader2 className="h-5 w-5 animate-spin" />
-              <span>Calculando flujo semanal de atención vía GitHub GraphQL...</span>
+              <span>{tr('Calculando flujo semanal de atención vía GitHub GraphQL...')}</span>
             </div>
           ) : timelineError ? (
             <div className="flex items-center gap-2 rounded-xl border border-rose-500/30 bg-rose-500/10 p-4 text-xs text-rose-200">
@@ -712,7 +716,7 @@ export function DeveloperAttentionPanel({
               <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-zinc-500">
                 <div className="flex flex-wrap items-center gap-2">
                   <span>
-                    Evolución semanal de hacia qué repos se fueron los cierres ({visibleFlowRepos.length} de {activeSummary.entries.length} repos visibles)
+                    {tr('Evolución semanal de hacia qué repos se fueron los cierres (')}{visibleFlowRepos.length} {tr('de')} {activeSummary.entries.length} {tr('repos visibles)')}
                   </span>
                   {visibleFlowRepos.length < Math.min(6, activeSummary.entries.length) && (
                     <button
@@ -720,14 +724,14 @@ export function DeveloperAttentionPanel({
                       onClick={reloadTimelineForVisible}
                       className="rounded-md border border-indigo-500/40 bg-indigo-500/15 px-2 py-0.5 text-[10px] font-medium text-indigo-200 transition-colors hover:bg-indigo-500/25"
                     >
-                      Cargar flujo para repos visibles
+                      {tr('Cargar flujo para repos visibles')}
                     </button>
                   )}
                 </div>
                 {!timeline.isDemo && (
                   <span className="inline-flex items-center gap-1 font-mono text-emerald-400">
                     <Zap className="h-3 w-3" />
-                    GraphQL · coste {timeline.graphqlCost} pts
+                    {tr('GraphQL · coste')} {timeline.graphqlCost} pts
                   </span>
                 )}
               </div>
@@ -753,8 +757,8 @@ export function DeveloperAttentionPanel({
                       aria-pressed={isVisible}
                       title={
                         isVisible
-                          ? `Pasa el ratón para aislar la banda · Clic para quitar ${repoName} del radar`
-                          : `Clic para volver a mostrar ${repoName} en el radar`
+                          ? tr('Pasa el ratón para aislar la banda · Clic para quitar {0} del radar', repoName)
+                          : tr('Clic para volver a mostrar {0} en el radar', repoName)
                       }
                       style={{
                         borderColor: isHighlighted ? col : undefined,
@@ -785,7 +789,7 @@ export function DeveloperAttentionPanel({
                           ? flowScale === 'percent'
                             ? `${latestVal.toFixed(0)}%`
                             : formatCompactNumber(latestVal)
-                          : 'oculto'}
+                          : tr('oculto')}
                       </span>
                     </button>
                   );
@@ -809,7 +813,7 @@ export function DeveloperAttentionPanel({
                     <span className="text-zinc-400">
                       {flowScale === 'percent'
                         ? `${hoveredFlowTrend.startVal.toFixed(0)}% → ${hoveredFlowTrend.endVal.toFixed(0)}%`
-                        : `${formatCompactNumber(Math.round(hoveredFlowTrend.startVal))} → ${formatCompactNumber(Math.round(hoveredFlowTrend.endVal))} cierres`}
+                        : tr('{0} → {1} cierres', formatCompactNumber(Math.round(hoveredFlowTrend.startVal)), formatCompactNumber(Math.round(hoveredFlowTrend.endVal)))}
                     </span>
                     <span
                       className={
@@ -821,42 +825,42 @@ export function DeveloperAttentionPanel({
                       }
                     >
                       {flowScale === 'percent'
-                        ? `${hoveredFlowTrend.delta >= 0 ? '+' : ''}${hoveredFlowTrend.delta.toFixed(0)}pp en 6 sem.`
+                        ? tr('{0}{1}pp en 6 sem.', hoveredFlowTrend.delta >= 0 ? '+' : '', hoveredFlowTrend.delta.toFixed(0))
                         : `${hoveredFlowTrend.delta >= 0 ? '+' : ''}${formatCompactNumber(Math.round(hoveredFlowTrend.delta))}`}
                     </span>
                   </span>
                 ) : hoveredEntry && !isHoveredVisible ? (
                   <span className="truncate text-zinc-500">
-                    <span className="font-mono text-zinc-300">{hoveredEntry.shortName}</span> está oculto — haz clic en su nombre para volver a incluirlo
+                    <span className="font-mono text-zinc-300">{hoveredEntry.shortName}</span> {tr('está oculto — haz clic en su nombre para volver a incluirlo')}
                   </span>
                 ) : hoveredEntry && !hoveredFlowRepo ? (
                   <span className="truncate text-zinc-500">
-                    <span className="font-mono text-zinc-300">{hoveredEntry.shortName}</span> no está en las {timeline.repos.length} series cargadas del flujo
+                    <span className="font-mono text-zinc-300">{hoveredEntry.shortName}</span> {tr('no está en las')} {timeline.repos.length} {tr('series cargadas del flujo')}
                   </span>
                 ) : (
                   <span className="truncate text-zinc-500">
-                    Pasa el ratón por un nombre para aislar su banda · Clic para quitar/mostrar y recalcular al 100%
+                    {tr('Pasa el ratón por un nombre para aislar su banda · Clic para quitar/mostrar y recalcular al 100%')}
                   </span>
                 )}
               </div>
 
               {visibleFlowRepos.length === 0 ? (
                 <div className="flex h-64 flex-col items-center justify-center gap-3 rounded-xl border border-dashed border-zinc-800 bg-zinc-950/60 px-4 text-center text-xs text-zinc-400">
-                  <span>Todos los repositorios cargados en este flujo están ocultos.</span>
+                  <span>{tr('Todos los repositorios cargados en este flujo están ocultos.')}</span>
                   <div className="flex flex-wrap items-center justify-center gap-2">
                     <button
                       type="button"
                       onClick={reloadTimelineForVisible}
                       className="rounded-lg bg-indigo-500 px-3 py-1.5 text-xs font-medium text-white hover:bg-indigo-400"
                     >
-                      Cargar flujo para los repos visibles
+                      {tr('Cargar flujo para los repos visibles')}
                     </button>
                     <button
                       type="button"
                       onClick={showAllRepos}
                       className="rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-xs font-medium text-zinc-200 hover:border-zinc-600"
                     >
-                      Restaurar todos
+                      {tr('Restaurar todos')}
                     </button>
                   </div>
                 </div>
