@@ -32,7 +32,7 @@ export const METRIC_OPTIONS: MetricOption[] = [
     key: 'absorptionRate30d',
     get label() { return tr('Absorción mensual (30d)'); },
     get shortLabel() { return tr('Absorción 30d'); },
-    get tooltip() { return tr('Porcentaje de cierres frente a entradas en los últimos 30 días. ≥100% drena la cola; ≥70% verde, 40–69% ámbar, <40% rojo.'); },
+    get tooltip() { return tr('Porcentaje de cierres frente a entradas en los últimos 30 días. Con entradas, el 100% mantiene la cola estable y más del 100% la reduce. ≥70% verde, 40–69% ámbar, <40% rojo.'); },
     format: (v) => `${Math.round(v)}%`,
     formatAxis: (v) => `${Math.round(v)}%`,
     getValue: (i) => i.health?.derived.absorptionRate30d ?? 0,

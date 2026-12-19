@@ -1,3 +1,4 @@
+import type { ImpactGroup } from '../../utils/attribution';
 import { type Message, tr, translateLabel, locale } from '../../i18n';
 import { DemoSpotlight } from '../DemoSpotlight';
 import {
@@ -125,6 +126,7 @@ export function BotMonitorView({
     resetAt?: number | null;
   } | null>(null);
 
+  const [impactGroup, setImpactGroup] = useState<ImpactGroup>('target');
   const [activeTab, setActiveTab] = useState<MonitorTab>(initialDemo ? 'route' : 'sanitation');
   const [hoveredRepoFullName, setHoveredRepoFullName] = useState<string | null>(null);
   const [visibleRepos, setVisibleRepos] = useState<Set<string>>(() => new Set());
@@ -760,6 +762,7 @@ export function BotMonitorView({
     setSubsetError(null);
 
     if (
+      impactGroup !== 'global' ||
       !sanitationReport ||
       sanitationReport.isDemo ||
       !hasToken ||
@@ -814,6 +817,7 @@ export function BotMonitorView({
     };
   }, [
     sanitationReport,
+    impactGroup,
     hasToken,
     subsetSig,
     subsetRetryTick,
@@ -895,6 +899,8 @@ export function BotMonitorView({
   );
 
   const hiddenRepoCount = Math.max(0, fullRepoSummaries.length - activeRepoSummaries.length);
+  const matrixFilter = activeTab === 'sanitation' && sanitationReport && sanitationReport.repos.length > 0;
+  const hiddenInTab = matrixFilter ? hiddenSanitationNames.length : hiddenRepoCount;
 
   const visibleActiveOpenPrs = useMemo(() => {
     if (!report) return [];
@@ -1643,16 +1649,41 @@ export function BotMonitorView({
           <section className="rp-panel">
             <div className="rp-toolbar">
               <h2 className="rp-label">
-                {activeTab === 'sanitation' ? tr('Cola del proyecto · equipo y bot') : tr('Actividad del bot por repositorio')}
+                {activeTab === 'sanitation' ? tr('Repositorios del análisis') : tr('Actividad del bot por repositorio')}
               </h2>
-              {hiddenRepoCount > 0 && (
+              {hiddenInTab > 0 && (
                 <button type="button" className="rp-control" onClick={showAllRepos}>
-                  {tr('Restaurar todos (')}{hiddenRepoCount} {tr('ocultos)')}
+                  {tr('Restaurar todos (')}{hiddenInTab} {tr('ocultos)')}
                 </button>
               )}
             </div>
             {/* 100% Stacked Repo Share Ribbon */}
-            {fullRepoSummaries.length > 0 && (
+            {matrixFilter ? (
+              <details className="mt-2 text-xs">
+                <summary className="cursor-pointer py-1 text-zinc-300">
+                  {tr('Filtrar repositorios ·')} {visibleSanitationNames.length} {tr('de')} {sanitationReport.repos.length}
+                </summary>
+                <div className="mt-2 flex flex-wrap gap-2">
+                  {sanitationReport.repos.map(r => {
+                    const key = r.repoFullName.toLowerCase();
+                    const visible = visibleRepos.has(key);
+                    return (
+                      <button key={key} type="button" aria-pressed={visible} title={r.repoFullName}
+                        onClick={() => toggleRepoVisibility(r.repoFullName)}
+                        onDoubleClick={() => soloRepo(r.repoFullName)}
+                        onMouseEnter={() => setHoveredRepoFullName(r.repoFullName)}
+                        onMouseLeave={() => setHoveredRepoFullName(null)}
+                        className={`inline-flex items-center gap-2 rounded-lg border px-2 py-1.5 font-mono hover:border-indigo-400 ${
+                          visible ? 'border-zinc-700 bg-zinc-900 text-zinc-100' : 'border-zinc-800 text-zinc-500 line-through'
+                        }`}>
+                        <span className="size-2 rounded-full" style={{ backgroundColor: stableColorMap.get(key) ?? '#818cf8' }} />
+                        {r.repoShortName}
+                      </button>
+                    );
+                  })}
+                </div>
+              </details>
+            ) : fullRepoSummaries.length > 0 && (
               <details className="mt-2 text-xs">
                 <summary className="py-1 text-zinc-300">{tr('Filtrar repositorios ·')} {activeRepoSummaries.length} {tr('de')} {fullRepoSummaries.length} {tr('con actividad')}</summary>
                 <div className="mt-2 space-y-2.5">
@@ -1809,6 +1840,8 @@ export function BotMonitorView({
 
             <ModePanel active={activeTab === 'sanitation'}>
               <BotBacklogSanitation
+                group={impactGroup}
+                onGroup={setImpactGroup}
                 report={sanitationReport}
                 loading={loadingSanitation}
                 error={sanitationError}

@@ -1,3 +1,4 @@
+import { filterCommits, type RadarGroup } from '../../utils/attribution';
 import { tr } from '../../i18n';
 import {
   AlertTriangle,
@@ -24,6 +25,7 @@ import {
 } from '../../utils/portfolioAttention';
 
 interface SharedDevelopersPanelProps {
+  group: RadarGroup;
   entries: RepoAttentionEntry[];
   visibleRepos: Set<string>;
   hasToken: boolean;
@@ -49,6 +51,7 @@ const SORT_OPTIONS: Array<{ key: DeveloperSortBy; label: string }> = [
 ];
 
 export function SharedDevelopersPanel({
+  group,
   entries,
   visibleRepos,
   hasToken,
@@ -93,7 +96,10 @@ export function SharedDevelopersPanel({
     }
   }, [targetRepoFullName, visibleRepos]);
 
-  const activeBundle = bundlesByRange[range] ?? null;
+  const source = bundlesByRange[range] ?? null;
+  const activeBundle = useMemo(() => source ? filterCommits(source, group) : null, [source, group]);
+  const unknownCommits = source?.repos.filter(r => visibleRepos.has(r.fullName.toLowerCase()))
+    .flatMap(r => r.contributors).reduce((sum, c) => sum + (c.kind === 'unknown' ? c.commits : 0), 0) ?? 0;
 
   // Fetch time-aligned contributor activity for the chosen range
   useEffect(() => {
@@ -189,8 +195,8 @@ export function SharedDevelopersPanel({
       visibleRepos.has(r.fullName.toLowerCase())
     );
     const totalCommits = visibleData.reduce((acc, r) => acc + r.sampledCommits, 0);
-    const truncatedRepos = visibleData
-      .filter((r) => r.truncated)
+    const truncatedRepos = (source?.repos ?? [])
+      .filter(r => r.truncated && visibleRepos.has(r.fullName.toLowerCase()))
       .map((r) =>
         range === 'all'
           ? `${r.shortName} (top ${r.contributors.length})`
@@ -215,7 +221,7 @@ export function SharedDevelopersPanel({
       loadedVisibleCount: visibleData.length,
       truncatedRepos,
     };
-  }, [activeBundle, visibleRepos, colorByFullName, range]);
+  }, [activeBundle, source, visibleRepos, colorByFullName, range]);
 
   const activeRangeMeta = DEV_RANGES.find((r) => r.key === range) ?? DEV_RANGES[2];
   const hoveredKey = hoveredRepoName ? hoveredRepoName.toLowerCase() : null;
@@ -233,6 +239,7 @@ export function SharedDevelopersPanel({
 
   return (
     <div className="mt-4 space-y-3.5">
+      <p className="text-xs text-zinc-400">{tr('Commits por autor. Sin cuenta identificada en la muestra: {0}.', unknownCommits)} {tr('Porcentaje entre los commits del grupo seleccionado.')}</p>
       {/* Control Bar: Time Range + Sort Controls + Shared Filter */}
       <div className="flex flex-col gap-3 rounded-xl border border-zinc-800/80 bg-zinc-950/70 p-3.5">
         {/* Row 1: Time Range Selector */}

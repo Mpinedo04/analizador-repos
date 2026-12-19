@@ -1,3 +1,6 @@
+import { ActorSelector } from '../ActorSelector';
+import type { ImpactGroup } from '../../utils/attribution';
+import { BotImpact } from './BotImpact';
 import { tr, translateLabel, locale } from '../../i18n';
 import {
   AlertTriangle,
@@ -58,6 +61,8 @@ import { formatCompactNumber } from '../../utils/format';
 import { InfoTooltip } from '../Tooltip';
 
 interface BotBacklogSanitationProps {
+  group: ImpactGroup;
+  onGroup: (group: ImpactGroup) => void;
   report: BotBacklogSanitationReport | null;
   loading: boolean;
   error: string | null;
@@ -330,6 +335,7 @@ function SanitationChartTooltip({
 }
 
 export function BotBacklogSanitation({
+  group, onGroup,
   report,
   loading,
   error,
@@ -686,6 +692,51 @@ export function BotBacklogSanitation({
 
   return (
     <div className="mt-4 space-y-5">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <ActorSelector<ImpactGroup> value={group} onChange={onGroup} options={[
+          ['target', report.botHandle], ['community', tr('Comunidad')], ['global', tr('Global')],
+        ]} />
+        {/* Batch exclusion form */}
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            onApplyBatchPattern(patternDraft.trim());
+          }}
+          className="flex flex-wrap items-center gap-2 text-[11px]"
+        >
+          <label
+            htmlFor="sanitation-batch-pattern"
+            className="inline-flex items-center gap-1 font-medium text-zinc-400"
+          >
+            <Filter className="h-3.5 w-3.5 text-sky-400" />
+            {tr('Excluir batches:')}
+          </label>
+          <input
+            id="sanitation-batch-pattern"
+            type="text"
+            value={patternDraft}
+            onChange={(e) => setPatternDraft(e.target.value)}
+            placeholder="Integration batch"
+            className="w-40 rounded-lg border border-zinc-800 bg-[#111114] px-2.5 py-1 font-mono text-[11px] text-zinc-200 placeholder-zinc-600 focus:border-sky-500/50 focus:outline-none"
+          />
+          {patternDraft.trim() !== batchPattern.trim() && (
+            <button
+              type="submit"
+              className="rounded-lg bg-sky-500/20 px-2.5 py-1 font-medium text-sky-200 transition-colors hover:bg-sky-500/30"
+            >
+              {tr('Aplicar')}
+            </button>
+          )}
+          <InfoTooltip
+            text={tr('Se excluyen los PRs cuyo título coincide con uno de los patrones. Separa hasta tres con comas.')}
+            align="left"
+          />
+        </form>
+      </div>
+      {group !== 'global' ? (
+        <BotImpact report={report} group={group} visibleRepos={visibleRepos}
+          onSolo={onSoloRepo} onOpen={onOpenRepoRadiography} />
+      ) : <>
       {/* Section 1: Verdict Banner + 4 Comparative KPI Cards (Before vs. With Bot) */}
       <div className={`rounded-xl border px-4 py-3.5 ${verdictStyle}`}>
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -737,42 +788,7 @@ export function BotBacklogSanitation({
               ))}
             </div>
 
-            {/* Batch exclusion form */}
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                onApplyBatchPattern(patternDraft.trim());
-              }}
-              className="flex flex-wrap items-center gap-2 text-[11px]"
-            >
-              <label
-                htmlFor="sanitation-batch-pattern"
-                className="inline-flex items-center gap-1 font-medium text-zinc-400"
-              >
-                <Filter className="h-3.5 w-3.5 text-sky-400" />
-                {tr('Excluir batches:')}
-              </label>
-              <input
-                id="sanitation-batch-pattern"
-                type="text"
-                value={patternDraft}
-                onChange={(e) => setPatternDraft(e.target.value)}
-                placeholder="Integration batch"
-                className="w-40 rounded-lg border border-zinc-800 bg-[#111114] px-2.5 py-1 font-mono text-[11px] text-zinc-200 placeholder-zinc-600 focus:border-sky-500/50 focus:outline-none"
-              />
-              {patternDraft.trim() !== batchPattern.trim() && (
-                <button
-                  type="submit"
-                  className="rounded-lg bg-sky-500/20 px-2.5 py-1 font-medium text-sky-200 transition-colors hover:bg-sky-500/30"
-                >
-                  {tr('Aplicar')}
-                </button>
-              )}
-              <InfoTooltip
-                text={tr('Flujo global del alcance (todos los autores, humanos + bot). Excluye PRs desechables del merge train (NOT in:title, hasta 3 patrones separados por coma) para medir saneamiento real.')}
-                align="left"
-              />
-            </form>
+
           </div>
 
           {/* Separate Merge Train load pill + Milestones toggle */}
@@ -1669,6 +1685,7 @@ export function BotBacklogSanitation({
           </table>
         </div>
       </div>
+      </>}
     </div>
   );
 }

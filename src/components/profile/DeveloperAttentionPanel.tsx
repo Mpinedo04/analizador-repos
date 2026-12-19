@@ -1,3 +1,6 @@
+import { ActorSelector, ActivityStatus } from '../ActorSelector';
+import { useActivity } from '../../hooks/useActivity';
+import { countClosures, DAY, demoRadar, type RadarGroup } from '../../utils/attribution';
 import { tr, locale } from '../../i18n';
 import {
   Focus,
@@ -26,7 +29,6 @@ import { fetchPortfolioAttentionTimelineGraphQL } from '../../services/githubApi
 import type { PortfolioAttentionTimeline, RepoAnalysis } from '../../types/github';
 import { formatCompactNumber } from '../../utils/format';
 import {
-  buildDemoAttentionTimeline,
   computePortfolioAttention,
 } from '../../utils/portfolioAttention';
 import { InfoTooltip } from '../Tooltip';
@@ -117,18 +119,32 @@ export function DeveloperAttentionPanel({
   const [shareMetric, setShareMetric] = useState<ShareMetric>('attention');
   const [flowScale, setFlowScale] = useState<FlowScale>('percent');
   const [hoveredRepoFullName, setHoveredRepoFullName] = useState<string | null>(null);
-  const [timeline, setTimeline] = useState<PortfolioAttentionTimeline | null>(null);
+  const [globalTimeline, setTimeline] = useState<PortfolioAttentionTimeline | null>(null);
   const [timelineSubsetOnly, setTimelineSubsetOnly] = useState(false);
   const [loadingTimeline, setLoadingTimeline] = useState(false);
   const [timelineError, setTimelineError] = useState<string | null>(null);
 
-  const fullSummary = useMemo(() => computePortfolioAttention(analyses), [analyses]);
+  const [selection, setSelection] = useState<RadarGroup>('human');
+  const original = useMemo(() => computePortfolioAttention(analyses), [analyses]);
   const isDemo = analyses.length > 0 && analyses.every((a) => a.isDemo);
-
-  const repoSignature = useMemo(
-    () => fullSummary.entries.map((e) => e.fullName).join('|'),
-    [fullSummary.entries]
-  );
+  const repoSignature = original.entries.map(e => e.fullName).join('|');
+  const end = useMemo(() => Math.floor(Date.now() / 60_000) * 60_000, [repoSignature, hasToken]);
+  const demo = useMemo(() => isDemo ? demoRadar(original.entries, end) : null, [original, isDemo, end]);
+  const activity = useActivity(original.entries.length >= 2 ? original.entries.map(e => e.fullName) : [],
+    end - 42 * DAY, end, demo, hasToken);
+  const group = isDemo || hasToken ? selection : 'all';
+  const breakdown = useMemo(() => new Map(activity.data?.repos.map(r =>
+    [r.name, { ...countClosures(r, end - 30 * DAY, end), partial: r.partial }]
+  )), [activity.data, end]);
+  // Only the attention axis changes. Health, demand and repository colors remain global.
+  const fullSummary = useMemo(() => {
+    if (group === 'all') return original;
+    const entries = original.entries.map(entry => {
+      const closed30d = breakdown.get(entry.fullName)?.[group] ?? 0;
+      return { ...entry, closed30d };
+    });
+    return { ...original, entries, totalClosed30d: entries.reduce((n, e) => n + e.closed30d, 0) };
+  }, [original, group, breakdown]);
 
   // Unified repo visibility across the entire Radar (top 100% ribbon, Matrix, Flow & Shared Devs)
   const [visibleRepos, setVisibleRepos] = useState<Set<string>>(
@@ -179,10 +195,10 @@ export function DeveloperAttentionPanel({
 
   const visibleAnalyses = useMemo(
     () =>
-      analyses.filter(
-        (a) => a.metadata && visibleRepos.has(a.metadata.fullName.toLowerCase())
+      fullSummary.entries.filter(e => visibleRepos.has(e.fullName.toLowerCase())).map(e =>
+        group === 'all' ? e.analysis : { ...e.analysis, metrics: { ...e.analysis.metrics!, closed30d: e.closed30d } }
       ),
-    [analyses, visibleRepos]
+    [fullSummary, visibleRepos, group]
   );
 
   const activeSummary = useMemo(() => {
@@ -203,19 +219,38 @@ export function DeveloperAttentionPanel({
     };
   }, [locale, visibleAnalyses, stableColorByFullName]);
 
+  const timeline = useMemo(() => {
+    if (group === 'all' && !isDemo) return globalTimeline;
+    const data = activity.data;
+    if (!data) return null;
+    const repos = original.entries.map(e => e.shortName);
+    const points = Array.from({ length: 6 }, (_, index) => {
+      const endMs = end - (5 - index) * 7 * DAY;
+      const startMs = endMs - 7 * DAY + (index ? 1 : 0);
+      const counts: Record<string, number> = {};
+      let totalClosed = 0;
+      for (const repo of data.repos) {
+        const c = countClosures(repo, startMs, endMs);
+        const name = original.entries.find(e => e.fullName === repo.name)!.shortName;
+        counts[name] = group === 'all' ? c.bot + c.human + c.unknown : c[group];
+        totalClosed += counts[name];
+      }
+      return { startMs, endMs, counts, totalClosed, label: '', fullRange: '', shares: {} };
+    });
+    return { repos, points, graphqlCost: data.cost, isDemo };
+  }, [group, globalTimeline, activity.data, original, isDemo, end]);
+
   // Auto-load 6-week migration stream when user opens the Flow tab (instant in demo, 1–2 pts in GraphQL)
   useEffect(() => {
-    if (activeTab !== 'flow' || timeline || fullSummary.entries.length < 2) return;
+    if (group !== 'all' || isDemo || activeTab !== 'flow' || timeline || fullSummary.entries.length < 2) {
+      setLoadingTimeline(false);
+      return;
+    }
 
     const targetEntries =
       timelineSubsetOnly && activeSummary.entries.length > 0
         ? activeSummary.entries
         : fullSummary.entries;
-
-    if (isDemo) {
-      setTimeline(buildDemoAttentionTimeline(targetEntries));
-      return;
-    }
 
     if (!hasToken) return;
 
@@ -254,6 +289,7 @@ export function DeveloperAttentionPanel({
     };
   }, [
     activeTab,
+    group,
     timeline,
     timelineSubsetOnly,
     fullSummary.entries,
@@ -378,21 +414,61 @@ export function DeveloperAttentionPanel({
               {tr('Radar de Atención del Equipo')}
             </h2>
             <InfoTooltip
-              text={tr('Compara hacia qué repositorios se está yendo realmente el esfuerzo mensual (cierres/merges) frente a la demanda entrante y la salud de cada app.')}
+              text={tr('Actividad observada en GitHub. Un cierre cuenta una vez, aunque quien lo fusione y quien lo haya propuesto sean distintos.')}
               align="left"
             />
           </div>
           <p className="mt-0.5 text-xs text-zinc-400">
-            {tr('Visualiza dónde concentran el esfuerzo los desarrolladores y qué apps se están quedando desatendidas.')}
+            {tr('Los cierres se asignan a quien cierra o fusiona y los commits a su autor. La demanda y la salud son globales.')}
           </p>
         </div>
       </div>
 
+      <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
+        <ActorSelector<RadarGroup> value={group} onChange={next => {
+          if (!isDemo && !hasToken && next !== 'all') { setSelection(next); onOpenTokenModal(); return; }
+          setSelection(next);
+        }} options={[['human', tr('Humanos')], ['bot', tr('Bots')], ['all', tr('Todos')]]} />
+        {!hasToken && !isDemo && <button type="button" className="text-xs text-indigo-300" onClick={onOpenTokenModal}>
+          {tr('Conecta GitHub para separar los cierres por responsable.')}
+        </button>}
+      </div>
+      {(hasToken || isDemo) && !activity.data && <ActivityStatus error={activity.error} retry={activity.retry} />}
+      {activity.data && (
+        <details className="mt-3 rounded-xl border border-zinc-800 bg-zinc-950/50 px-3 py-2 text-xs">
+          <summary className="cursor-pointer text-zinc-300">{tr('Automatización por repositorio · cierres en 30 días')}</summary>
+          <p className="mt-2 text-zinc-400">{tr('Las cuentas sin identificar solo aparecen en Todos.')}</p>
+          <div className="mt-3 grid gap-3 md:grid-cols-2">
+            {activeSummary.entries.map(e => {
+              const c = breakdown.get(e.fullName)!;
+              const total = c.human + c.bot + c.unknown;
+              const pct = (n: number) => total ? Math.round(n * 100 / total) + '%' : '—';
+              return <div key={e.fullName} className="space-y-1.5">
+                <div className="flex flex-wrap justify-between gap-1">
+                  <strong className="text-zinc-200">{e.shortName}{c.partial ? ' *' : ''}</strong>
+                  <span className="text-indigo-300">{tr('Humanos')} {pct(c.human)} ({c.human})</span>
+                  <span className="text-teal-300">{tr('Bots')} {pct(c.bot)} ({c.bot})</span>
+                  <span className="text-zinc-400">{tr('Sin identificar')} {c.unknown}</span>
+                </div>
+                <div className="flex h-1.5 overflow-hidden rounded-full bg-zinc-800">
+                  <span className="bg-indigo-400" style={{ width: (100 * c.human / (total || 1)) + '%' }} />
+                  <span className="bg-teal-400" style={{ width: (100 * c.bot / (total || 1)) + '%' }} />
+                </div>
+              </div>;
+            })}
+          </div>
+        </details>
+      )}
+      {activity.data?.repos.some(r => r.partial && visibleRepos.has(r.name.toLowerCase())) &&
+        <p className="mt-2 text-xs text-amber-300">{tr('Muestra parcial (*). Solo se cuentan los eventos recuperados.')}</p>}
+      {(activity.data || group === 'all') && <>
       {/* Automatic Portfolio Focus Diagnosis */}
+      {group !== 'all' && (activeSummary.totalClosed30d === 0 || activity.data?.repos.some(r => r.partial)) ?
+        <p className="mt-3 text-xs text-zinc-400">{tr('Sin datos suficientes para comparar la atención.')}</p> :
       <div className={`mt-4 rounded-xl border px-4 py-3 ${verdictStyle}`}>
         <div className="text-xs font-semibold">{verdictTitle}</div>
         <p className="mt-0.5 text-xs opacity-85">{verdictDescription}</p>
-      </div>
+      </div>}
 
       {/* 100% Stacked Attention Share Ribbon */}
       <div className="mt-4 space-y-2.5">
@@ -430,7 +506,7 @@ export function DeveloperAttentionPanel({
                     : 'text-zinc-400 hover:text-zinc-200'
                 }`}
               >
-                {tr('Atención real (cierres)')}
+                {tr('Cierres del grupo')}
               </button>
               <button
                 type="button"
@@ -593,6 +669,7 @@ export function DeveloperAttentionPanel({
         </div>
       </div>
 
+      </>}
       {/* Visual Lens Switcher Tabs */}
       <div className="mt-6 flex flex-wrap items-center justify-between gap-3 border-b border-zinc-800/80 pb-3">
         <div className="flex flex-wrap items-center gap-1.5 text-xs">
@@ -662,9 +739,10 @@ export function DeveloperAttentionPanel({
         )}
       </div>
 
+      {(activity.data || group === 'all') && <>
       {/* TAB 1: Animated 2D Motion Matrix (Play + Trails + Individual Repo Toggles) */}
       {activeTab === 'matrix' && (
-        <AttentionMotionMatrix
+        <AttentionMotionMatrix key={group} group={group} activity={activity.data}
           entries={fullSummary.entries}
           hasToken={hasToken}
           isDemo={isDemo}
@@ -700,12 +778,12 @@ export function DeveloperAttentionPanel({
                 {tr('Configurar GitHub Token')}
               </button>
             </div>
-          ) : loadingTimeline ? (
+          ) : group === 'all' && loadingTimeline ? (
             <div className="flex h-64 flex-col items-center justify-center gap-2 text-xs text-indigo-300">
               <Loader2 className="h-5 w-5 animate-spin" />
               <span>{tr('Calculando flujo semanal de atención vía GitHub GraphQL...')}</span>
             </div>
-          ) : timelineError ? (
+          ) : group === 'all' && timelineError ? (
             <div className="flex items-center gap-2 rounded-xl border border-rose-500/30 bg-rose-500/10 p-4 text-xs text-rose-200">
               <AlertTriangle className="h-4 w-4 shrink-0" />
               <span>{timelineError}</span>
@@ -938,10 +1016,11 @@ export function DeveloperAttentionPanel({
         </div>
       )}
 
+      </>}
       {/* TAB 3: Shared Developers Across the Repo Family (Time-ranged + Sortable) */}
       {activeTab === 'devs' && (
-        <SharedDevelopersPanel
-          entries={fullSummary.entries}
+        <SharedDevelopersPanel group={group}
+          entries={original.entries}
           visibleRepos={visibleRepos}
           hasToken={hasToken}
           isDemo={isDemo}

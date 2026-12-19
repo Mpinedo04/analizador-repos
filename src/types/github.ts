@@ -220,6 +220,7 @@ export interface RepoContributorWindowData {
   /** True if repo had more commits/contributors in the window than sampled */
   truncated: boolean;
   contributors: Array<{
+    kind?: 'human' | 'bot' | 'unknown';
     login: string;
     avatarUrl?: string;
     commits: number;

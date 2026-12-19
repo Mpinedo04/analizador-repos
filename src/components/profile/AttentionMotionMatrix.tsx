@@ -1,3 +1,5 @@
+import { fetchActivity } from '../../services/activity';
+import { filterMotion, DAY, type ActivityReport, type RadarGroup } from '../../utils/attribution';
 import { tr, locale } from '../../i18n';
 import { usePanelVisible } from '../ModePanel';
 import {
@@ -32,6 +34,8 @@ import {
 } from '../../utils/portfolioAttention';
 
 interface AttentionMotionMatrixProps {
+  group: RadarGroup;
+  activity?: ActivityReport;
   entries: RepoAttentionEntry[];
   hasToken: boolean;
   isDemo: boolean;
@@ -92,6 +96,8 @@ const PLOT_H = SVG_H - PAD.top - PAD.bottom;
 
 export function AttentionMotionMatrix({
   entries,
+  group,
+  activity,
   hasToken,
   isDemo,
   onSelectRepo,
@@ -267,7 +273,18 @@ export function AttentionMotionMatrix({
           { signal: controller.signal }
         );
         if (controller.signal.aborted) return;
-        setMotionBundle(bundle);
+        if (group === 'all') {
+          setMotionBundle(bundle);
+        } else {
+          const first = bundle.trajectories[0].frames[0];
+          const from = Math.round(first.timestamp - (first.bucketDays ?? 0) * DAY);
+          const data = activity && activity.from <= from && activity.to >= bundle.fetchedAt - 60_000
+            ? activity
+            : await fetchActivity(bundle.trajectories.map(t => t.fullName), from, bundle.fetchedAt, controller.signal);
+          if (controller.signal.aborted) return;
+          if (data.repos.some(r => r.partial)) setMotionError(tr('Muestra parcial (*). Solo se cuentan los eventos recuperados.'));
+          setMotionBundle(filterMotion(bundle, data, group));
+        }
         const endIdx = Math.max(0, bundle.frameLabels.length - 1);
         setFrameProgress(autoPlay ? 0 : endIdx);
         setIsPlaying(autoPlay && endIdx > 0);
@@ -284,7 +301,7 @@ export function AttentionMotionMatrix({
         }
       }
     },
-    [isDemo, hasToken, entries, visibleRepos]
+    [isDemo, hasToken, entries, visibleRepos, group, activity]
   );
 
   const handleRangeChange = (nextRange: MotionRangeKey) => {

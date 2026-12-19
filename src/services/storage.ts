@@ -90,10 +90,9 @@ export function getStoredToken(): string {
 export function setStoredToken(token: string): void {
   try {
     const trimmed = token.trim();
-    if (atlasIdentity !== trimmed) {
-      atlasPages.clear();
-      atlasWeight = 0;
-      atlasIdentity = '';
+    if (getStoredToken() !== trimmed) {
+      cachedAtlasPage.clear();
+      cachedActivity.clear();
       memGitTreeCache.clear();
     }
     if (!trimmed) {
@@ -810,32 +809,42 @@ export function clearLocCache(): number {
 
 // Historical trees can be much larger than localStorage. Keep compact results in
 // memory for this tab, bounded by total entries and the normal 15-minute TTL.
-const atlasPages = new Map<string, { at: number; weight: number; value: unknown }>();
-let atlasWeight = 0;
-let atlasIdentity = '';
+function createPageCache() {
+  const pages = new Map<string, { at: number; weight: number; value: unknown }>();
+  let totalWeight = 0;
+  let cacheIdentity = '';
 
-export async function cachedAtlasPage<T>(
-  key: string, fetchPage: () => Promise<T>, weight: (value: T) => number
-): Promise<T> {
-  const identity = getStoredToken();
-  if (identity !== atlasIdentity) {
-    atlasPages.clear();
-    atlasWeight = 0;
-    atlasIdentity = identity;
+  async function cachedPage<T>(
+    key: string, fetchPage: () => Promise<T>, weight: (value: T) => number
+  ): Promise<T> {
+    const identity = getStoredToken();
+    if (identity !== cacheIdentity) {
+      pages.clear();
+      totalWeight = 0;
+      cacheIdentity = identity;
+    }
+    const hit = pages.get(key);
+    if (hit && Date.now() - hit.at < CACHE_TTL_MS) return hit.value as T;
+    const value = await fetchPage();
+    const size = Math.max(1, weight(value));
+    if (size > 250_000 || identity !== cacheIdentity) return value;
+    totalWeight -= pages.get(key)?.weight ?? 0;
+    pages.delete(key);
+    pages.set(key, { value, at: Date.now(), weight: size });
+    totalWeight += size;
+    while (totalWeight > 250_000 || pages.size > 1200) {
+      const [oldKey, old] = pages.entries().next().value!;
+      totalWeight -= old.weight;
+      pages.delete(oldKey);
+    }
+    return value;
   }
-  const hit = atlasPages.get(key);
-  if (hit && Date.now() - hit.at < CACHE_TTL_MS) return hit.value as T;
-  const value = await fetchPage();
-  const size = Math.max(1, weight(value));
-  if (size > 250_000 || identity !== atlasIdentity) return value;
-  atlasWeight -= atlasPages.get(key)?.weight ?? 0;
-  atlasPages.delete(key);
-  atlasPages.set(key, { value, at: Date.now(), weight: size });
-  atlasWeight += size;
-  while (atlasWeight > 250_000 || atlasPages.size > 1200) {
-    const [oldKey, old] = atlasPages.entries().next().value!;
-    atlasWeight -= old.weight;
-    atlasPages.delete(oldKey);
-  }
-  return value;
+  return Object.assign(cachedPage, { clear() {
+    cacheIdentity = '';
+    pages.clear();
+    totalWeight = 0;
+  } });
 }
+
+export const cachedAtlasPage = createPageCache();
+export const cachedActivity = createPageCache();

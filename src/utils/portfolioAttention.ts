@@ -753,6 +753,11 @@ export function buildDemoDevelopersBundle(
       })
       .filter((c) => c.commits > 0);
 
+    // Simulated automation is shared across repositories in the offline portfolio.
+    if (scaled.length) scaled.push({
+      login: 'autocraft-bot[bot]', avatarUrl: undefined,
+      commits: Math.max(1, Math.round(scaled[0].commits * (short.includes('photo') ? 0.16 : 0.12))),
+    });
     const total = scaled.reduce((sum, c) => sum + c.commits, 0);
     // Align 30d percentages with Radiography Bus Factor `totalSampled` (avoids inflating top-4 share to 100%)
     const denom =
@@ -763,6 +768,7 @@ export function buildDemoDevelopersBundle(
       .sort((a, b) => b.commits - a.commits)
       .map((c) => ({
         ...c,
+        kind: c.login.endsWith('[bot]') ? 'bot' as const : 'human' as const,
         percentage: denom > 0 ? round1((c.commits / denom) * 100) : 0,
       }));
 

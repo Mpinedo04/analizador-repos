@@ -57,7 +57,7 @@ const getGuides = (): Record<AppMode, ModeGuide> => ({
       <>{tr('Pulsa')} <strong>{tr('Aislar')}</strong> {tr('para centrarte en un repo o abre su radiografía con')} <strong>↗</strong>.</>,
     ],
     details: [
-      [tr('¿Cómo leo el Radar?'), <>{tr('La atención se estima con los cierres de los últimos 30 días. En la matriz, más a la derecha significa más cierres y más arriba, mejor salud. Una burbuja grande indica más PRs e issues abiertos.')}</>],
+      [tr('¿Cómo leo el Radar?'), <>{tr('Humanos')} · {tr('Bots')} · {tr('Todos')}. {tr('Los cierres se asignan a quien cierra o fusiona y los commits a su autor. La demanda y la salud son globales.')} {tr('La atención se estima con los cierres de los últimos 30 días. En la matriz, más a la derecha significa más cierres y más arriba, mejor salud. Una burbuja grande indica más PRs e issues abiertos.')}</>],
       [tr('¿Quién trabaja en varios repos?'), <>{tr('En')} <strong>{tr('Desarrolladores compartidos')}</strong>{tr(', elige un periodo y activa')} <strong>{tr('Solo compartidos')}</strong>{tr('. Verás quién contribuyó a dos o más repos visibles.')}</>],
       [tr('¿Cómo cambia el reparto?'), <>{tr('Abre')} <strong>{tr('Flujo en el tiempo')}</strong> {tr('para ver seis semanas. Al ocultar un repo se recalcula el reparto entre los que siguen visibles.')}</>],
     ],
@@ -85,7 +85,8 @@ const getGuides = (): Record<AppMode, ModeGuide> => ({
       <>{tr('Abre')} <strong>{tr('Registro de trabajo')}</strong> {tr('para ver sus acciones y los enlaces a GitHub.')}</>,
     ],
     details: [
-      [tr('¿Está bajando la cola del equipo?'), <>{tr('Con token, abre')} <strong>{tr('Saneamiento del Backlog → Backlog acumulado')}</strong>{tr('. Elige')} <strong>{tr('PRs reales')}</strong> {tr('o')} <strong>Issues</strong>{tr('. Incluye el trabajo de todo el equipo y excluye los lotes que hayas configurado.')}</>],
+      [tr('Cómo se atribuyen las contribuciones'), <>{tr('Cada PR fusionado cuenta para su autor. Cada issue resuelta se asigna al autor del PR que la cerró o, sin PR, a quien la cerró. Los lotes configurados no reciben crédito.')}</>],
+      [tr('¿Está bajando la cola del equipo?'), <>{tr('Con token, abre')} <strong>{tr('Saneamiento del Backlog')} → {tr('Global')} → {tr('Backlog acumulado')}</strong>{tr('. Elige')} <strong>{tr('PRs reales')}</strong> {tr('o')} <strong>Issues</strong>{tr('. Incluye el trabajo de todo el equipo y excluye los lotes que hayas configurado.')}</>],
       [tr('¿En qué repos trabaja el bot?'), <>{tr('El')} <strong>{tr('Mapa animado de ruta')}</strong> {tr('muestra sus saltos entre repos con estelas de cometas por tipo de acción (merge, PR, issue o triage) y contadores flotantes')} <code>+1</code>{tr('. En')} <strong>{tr('Actividad en el tiempo')}</strong> {tr('puedes agrupar las acciones por tipo o proyecto.')}</>],
       [tr('¿Qué provocó una caída de PRs?'), <>{tr('Para investigar un día concreto de un repo, ve a')} <strong>{tr('Radiografía → Evolución → Eventos de PRs')}</strong>{tr('. Allí puedes distinguir merges, cierres y lotes.')}</>],
     ],

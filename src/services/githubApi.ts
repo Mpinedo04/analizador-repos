@@ -1,3 +1,4 @@
+import { actorKind, commitAccount, type ActorKind } from '../utils/attribution';
 import { tr, locale } from '../i18n';
 import type {
   AggregatedHistoryBucket,
@@ -2380,6 +2381,7 @@ export async function fetchPortfolioMotionGraphQL(
 }
 
 interface RawCommitAuthorAcc {
+  kind: ActorKind;
   login: string;
   avatarUrl?: string;
   commits: number;
@@ -2398,6 +2400,7 @@ function finalizeRepoContributors(
     .sort((a, b) => b.commits - a.commits)
     .map((c) => ({
       login: c.login,
+      kind: c.kind,
       avatarUrl: c.avatarUrl,
       commits: c.commits,
       percentage: Math.round((c.commits / denom) * 1000) / 10,
@@ -2443,7 +2446,7 @@ export async function fetchPortfolioDevelopersByRange(
   }
 
   const sourceTag = range === 'all' ? 'all' : token ? 'gql' : 'rest';
-  const signature = `${sourceTag}:${targets
+  const signature = `actors:${sourceTag}:${targets
     .map((e) => e.fullName.toLowerCase())
     .sort()
     .join('|')}`;
@@ -2502,8 +2505,8 @@ export async function fetchPortfolioDevelopersByRange(
             // Non-rate-limit 403 on giant repos (>10k contributors): fall back to latest 100 commits
             const fallbackItems = await githubFetch<
               Array<{
-                author?: { login?: string; avatar_url?: string } | null;
-                commit?: { author?: { name?: string } };
+                author?: { type?: string; login?: string; avatar_url?: string } | null;
+                commit?: { author?: { name?: string; email?: string } };
               }>
             >(
               `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}/commits?per_page=100`,
@@ -2513,14 +2516,15 @@ export async function fetchPortfolioDevelopersByRange(
 
             const map = new Map<string, RawCommitAuthorAcc>();
             for (const c of fallbackItems) {
-              const login = c.author?.login || c.commit?.author?.name || tr('Desconocido');
-              const key = login.toLowerCase();
+              const account = commitAccount(c.author, c.commit?.author?.email);
+              const login = account?.login || c.commit?.author?.name || tr('Desconocido');
+              const key = actorKind(account) + ':' + login.toLowerCase();
               const prev = map.get(key);
               if (prev) {
                 prev.commits += 1;
                 prev.avatarUrl = prev.avatarUrl ?? c.author?.avatar_url;
               } else {
-                map.set(key, { login, avatarUrl: c.author?.avatar_url, commits: 1 });
+                map.set(key, { login, kind: actorKind(account), avatarUrl: c.author?.avatar_url, commits: 1 });
               }
             }
             repoResults[globalIdx] = finalizeRepoContributors(
@@ -2547,6 +2551,7 @@ export async function fetchPortfolioDevelopersByRange(
           }
 
           const rawList = (await response.json()) as Array<{
+            type?: string;
             login?: string;
             avatar_url?: string;
             contributions?: number;
@@ -2560,14 +2565,14 @@ export async function fetchPortfolioDevelopersByRange(
             const count = Number(item.contributions ?? 0);
             if (count <= 0) continue;
             const login = item.login || tr('Desconocido');
-            const key = login.toLowerCase();
+            const key = actorKind(item) + ':' + login.toLowerCase();
             totalContribs += count;
             const prev = map.get(key);
             if (prev) {
               prev.commits += count;
               prev.avatarUrl = prev.avatarUrl ?? item.avatar_url;
             } else {
-              map.set(key, { login, avatarUrl: item.avatar_url, commits: count });
+              map.set(key, { login, kind: actorKind(item), avatarUrl: item.avatar_url, commits: count });
             }
           }
 
@@ -2611,7 +2616,7 @@ export async function fetchPortfolioDevelopersByRange(
       author?: {
         name?: string | null;
         email?: string | null;
-        user?: { login?: string | null; avatarUrl?: string | null } | null;
+        user?: { __typename?: string; login?: string | null; avatarUrl?: string | null } | null;
       } | null;
     }
 
@@ -2680,7 +2685,7 @@ export async function fetchPortfolioDevelopersByRange(
                     author {
                       name
                       email
-                      user { login avatarUrl }
+                      user { __typename login avatarUrl }
                     }
                   }
                 }
@@ -2736,20 +2741,21 @@ export async function fetchPortfolioDevelopersByRange(
         }
         const nodes = Array.isArray(hist.nodes) ? hist.nodes : [];
         for (const node of nodes) {
+          const account = commitAccount(node.author?.user, node.author?.email);
           const login =
-            node?.author?.user?.login ||
+            account?.login ||
             node?.author?.name ||
             node?.author?.email ||
             tr('Desconocido');
           const avatarUrl = node?.author?.user?.avatarUrl ?? undefined;
-          const key = login.toLowerCase();
+          const key = actorKind(account) + ':' + login.toLowerCase();
           st.sampled += 1;
           const prev = st.authors.get(key);
           if (prev) {
             prev.commits += 1;
             prev.avatarUrl = prev.avatarUrl ?? avatarUrl;
           } else {
-            st.authors.set(key, { login, avatarUrl, commits: 1 });
+            st.authors.set(key, { login, kind: actorKind(account), avatarUrl, commits: 1 });
           }
         }
         st.hasNextPage = Boolean(hist.pageInfo?.hasNextPage && hist.pageInfo?.endCursor);
@@ -2851,7 +2857,7 @@ export async function fetchPortfolioDevelopersByRange(
         }
 
         const items = (await response.json()) as Array<{
-          author?: { login?: string; avatar_url?: string } | null;
+          author?: { type?: string; login?: string; avatar_url?: string } | null;
           commit?: { author?: { name?: string; email?: string } };
         }>;
         const list = Array.isArray(items) ? items : [];
@@ -2859,12 +2865,13 @@ export async function fetchPortfolioDevelopersByRange(
         const map = new Map<string, RawCommitAuthorAcc>();
 
         for (const item of list) {
+          const account = commitAccount(item.author, item.commit?.author?.email);
           const login =
-            item.author?.login ||
+            account?.login ||
             item.commit?.author?.name ||
             item.commit?.author?.email ||
             tr('Desconocido');
-          const key = login.toLowerCase();
+          const key = actorKind(account) + ':' + login.toLowerCase();
           const prev = map.get(key);
           if (prev) {
             prev.commits += 1;
@@ -2872,6 +2879,7 @@ export async function fetchPortfolioDevelopersByRange(
           } else {
             map.set(key, {
               login,
+              kind: actorKind(account),
               avatarUrl: item.author?.avatar_url,
               commits: 1,
             });
