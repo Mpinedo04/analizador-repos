@@ -78,6 +78,7 @@ import { BotWorkLog } from './BotWorkLog';
 interface BotMonitorViewProps {
   hasToken: boolean;
   shortcutId: number;
+  initialDemo?: boolean;
   initialScope?: string;
   initialBotHandle?: string;
   onOpenRepoRadiography: (fullName: string, fromDemo?: boolean) => void;
@@ -100,6 +101,7 @@ const RANGE_PRESETS: Array<{ key: Exclude<BotRangePreset, 'custom'>; label: stri
 export function BotMonitorView({
   hasToken,
   shortcutId,
+  initialDemo = false,
   initialScope,
   initialBotHandle,
   onOpenRepoRadiography,
@@ -123,7 +125,7 @@ export function BotMonitorView({
     resetAt?: number | null;
   } | null>(null);
 
-  const [activeTab, setActiveTab] = useState<MonitorTab>('sanitation');
+  const [activeTab, setActiveTab] = useState<MonitorTab>(initialDemo ? 'route' : 'sanitation');
   const [hoveredRepoFullName, setHoveredRepoFullName] = useState<string | null>(null);
   const [visibleRepos, setVisibleRepos] = useState<Set<string>>(() => new Set());
   const botTabSlider = useSlidingIndicator<HTMLDivElement>(
@@ -347,6 +349,13 @@ export function BotMonitorView({
     },
     [batchPattern, manualSelectedRepos]
   );
+
+  const pendingDemo = useRef(initialDemo);
+  useEffect(() => {
+    if (!pendingDemo.current) return;
+    pendingDemo.current = false;
+    loadDemoForRange(defaultWindow.fromMs, defaultWindow.toMs);
+  }, [defaultWindow, loadDemoForRange]);
 
   const isSameDemoOrg = Boolean(
     report?.isDemo &&

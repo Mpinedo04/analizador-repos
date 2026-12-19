@@ -9,7 +9,7 @@
 - **UI Language & Theme:** The UI defaults to **English**. The header offers English and Spanish and saves the choice in `repopulse_language`. Dark theme (`#09090b` page, `#111114` cards, `#27272a` borders, `JetBrains Mono` for metrics).
 - **Commands:**
   - `npm run dev` — Vite dev server (default `http://localhost:5173`)
-  - `npm test` — Vitest unit test suite (`vitest run`, 27 files / 146 tests)
+  - `npm test` — Vitest unit test suite (`vitest run`, 28 files / 156 tests)
   - `npm run build` — TypeScript check + production bundle (`tsc -b && vite build`)
 
 ---
@@ -19,6 +19,9 @@
 ### Entry & Core Shell
 | File | Responsibility |
 | :--- | :--- |
+| `README.md`, `CONTRIBUTING.md`, `docs/ARCHITECTURE.md`, `LICENSE` | English project overview, contribution workflow, data flow and scoring reference, MIT license. Keep `GUIA_USO.md` available in Spanish. |
+| `docs/screenshots/` | English screenshots and bot route GIF from built-in demos only. |
+| `src/utils/demoLinks.ts`, `demoLinks.test.ts` | Allowlisted startup links for `?demo=health`, `profile`, `compare`, `bot` (route tab) and `atlas`. A known demo takes precedence over `?repo=`. Never pass demo URL values to GitHub. |
 | `src/i18n/index.ts`, `en.ts` and `index.test.ts` | Typed Spanish source messages with English translations, locale selection, persistence and tests. Use `tr` for UI strings and `translateLabel` for known app-generated labels. Keep GitHub content, user input, cache keys and domain identifiers unchanged. Read translated labels at render time and include `locale` when memoizing formatted output. |
 | `src/App.tsx` | Root state & 5-mode switcher (`radiography` \| `profile` \| `comparator` \| `bot` \| `atlas`), repo loading, demo loaders, Token modal, Guide sidebar, global `Ctrl+K` / `⌘K` Command Palette (`atlasBridgeRef`) & Share Card modal state. |
 | `src/hooks/useSlidingIndicator.ts` | GPU sliding pill/underline hook (`useSlidingIndicator`, supporting horizontal & vertical tracking via `ResizeObserver`) + zero-rerender card pointer glow handler (`handleGlowPointerMove`). |

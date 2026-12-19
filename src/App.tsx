@@ -55,6 +55,7 @@ import type {
 } from './types/github';
 import type { mergeRepoLanguages } from './utils/codeAtlas';
 import { buildCommandItems } from './utils/commandPalette';
+import { demoMode } from './utils/demoLinks';
 import { parseRepoInput } from './utils/format';
 import { calculateHealthScore } from './utils/healthScore';
 import {
@@ -71,7 +72,8 @@ export default function App() {
     document.title = tr('RepoPulse · Salud real de repositorios GitHub');
   }, [language]);
 
-  const [mode, setMode] = useState<AppMode>('radiography');
+  const [initialDemo] = useState(() => demoMode(window.location.search));
+  const [mode, setMode] = useState<AppMode>(initialDemo ?? 'radiography');
   const lastMode = useRef(mode);
   const positions = useRef<Partial<Record<AppMode, number>>>({});
   const navigate = useCallback((next: AppMode, reset = false) => {
@@ -95,7 +97,7 @@ export default function App() {
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   const [shareCardPayload, setShareCardPayload] = useState<ShareCardPayload | null>(null);
   const atlasBridgeRef = useRef<AtlasCommandBridge | null>(null);
-  const pendingAtlasDemoRef = useRef(false);
+  const pendingAtlasDemoRef = useRef(initialDemo === 'atlas');
   const [storedToken, setStoredTokenState] = useState<string>(() => getStoredToken());
   const [guideOpen, setGuideOpen] = useState<boolean>(() => {
     try {
@@ -230,6 +232,7 @@ export default function App() {
           setRecentRepos(addRecentRepo(completed.fullName));
           try {
             const url = new URL(window.location.href);
+            url.searchParams.delete('demo');
             url.searchParams.set('repo', completed.fullName);
             window.history.replaceState({}, '', url.toString());
           } catch {
@@ -285,7 +288,7 @@ export default function App() {
     // Auto-load repository from ?repo=owner/repo URL parameter if present
     try {
       const repoParam = new URLSearchParams(window.location.search).get('repo');
-      if (repoParam) {
+      if (!initialDemo && repoParam) {
         const parsed = parseRepoInput(repoParam);
         if (parsed) {
           void handleAnalyzeSingle(parsed.owner, parsed.repo);
@@ -301,7 +304,7 @@ export default function App() {
       batchAbortRef.current?.abort();
       profileAbortRef.current?.abort();
     };
-  }, [handleAnalyzeSingle]);
+  }, [handleAnalyzeSingle, initialDemo]);
 
   // Helper to upsert a repo inside comparedRepos
   const upsertComparedRepo = useCallback((entry: RepoAnalysis) => {
@@ -721,6 +724,12 @@ export default function App() {
     setProfileActiveRepo(demo.repos[0]?.fullName ?? null);
   }, []);
 
+  useEffect(() => {
+    if (initialDemo === 'radiography') handleLoadDemoSingle('storytold/craft-anything');
+    if (initialDemo === 'profile') handleLoadDemoProfile();
+    if (initialDemo === 'comparator') handleLoadDemoComparison();
+  }, [initialDemo, handleLoadDemoSingle, handleLoadDemoProfile, handleLoadDemoComparison]);
+
   const handleToggleProfileSelect = useCallback((fullName: string) => {
     const key = fullName.toLowerCase();
     setProfileSelected((prev) => {
@@ -1137,6 +1146,7 @@ export default function App() {
             </ModePanel>
             <ModePanel active={mode === 'bot'}>
               <BotMonitorView
+                initialDemo={initialDemo === 'bot'}
                 hasToken={Boolean(storedToken)}
                 shortcutId={botShortcutId}
                 initialScope={botMonitorScope}
