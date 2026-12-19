@@ -9,7 +9,7 @@
 - **UI Language & Theme:** The UI defaults to **English**. The header offers English and Spanish and saves the choice in `repopulse_language`. Dark theme (`#09090b` page, `#111114` cards, `#27272a` borders, `JetBrains Mono` for metrics).
 - **Commands:**
   - `npm run dev` — Vite dev server (default `http://localhost:5173`)
-  - `npm test` — Vitest unit test suite (`vitest run`, 29 files / 159 tests)
+  - `npm test` — Vitest unit test suite (`vitest run`, 33 files / 180 tests)
   - `npm run build` — TypeScript check + production bundle (`tsc -b && vite build`)
 
 ---
@@ -38,13 +38,14 @@
 | `src/services/activity.ts`, `activity.test.ts`, `src/hooks/useActivity.ts` | On-demand GitHub GraphQL attribution, bounded pagination, cancellation and separate 15-minute in-memory cache in storage.ts. |
 | `src/utils/attribution.ts`, `attribution.test.ts` | Classify actors, assign contributions, filter motion and commits, build offline examples. |
 | `src/components/ActorSelector.tsx`, `src/components/bot/BotImpact.tsx` | Shared activity selector and status, selected account vs community contributions, charts and repository matrix. |
-| `src/services/githubApi.ts` | All GitHub REST + GraphQL calls, Search API throttle queue, rate-limit pub/sub (`subscribeRateLimit`, `getRateLimitState`, `syncRateLimit`), 422 fallback. Key fetchers: `analyzeRepository`, `analyzeRepositoriesBatchGraphQL` (3 repos/call), `fetchGitHubProfileAndRepos`, `fetchOrgTopRepos`, `fetchRepoHistoryEvents` (dual-stream REST), `fetchAggregatedHistoryGraphQL`, `fetchPortfolioAttentionTimelineGraphQL` (6-week flow), `fetchPortfolioMotionGraphQL` (6-frame 2D trajectories), `fetchPortfolioDevelopersByRange` (`24h/7d/30d/90d` via GraphQL + REST fallback; `all` via REST `/contributors`), `fetchBotActivityReport` (custom `[fromMs, toMs]` bot/app monitor via batched GraphQL + REST fallback & automatic `app/<slug>` fallback), `fetchBotBacklogSanitation` & `fetchSanitationSubsetBuckets` (GraphQL batched backlog sanitation excluding configurable merge-train batch titles), `fetchRepoGitTree` (resolves immutable `commitSha` & `isPrivate`), `fetchBlobRawCDN` (`raw.githubusercontent.com`, 0 API quota for public repos), `fetchBlobRawREST`, `fetchBlobsBatchGraphQL`. |
+| `src/services/githubApi.ts` | Stable REST and GraphQL exports. See the GitHub API module map below for implementations. |
 | `src/services/codeAtlasLoader.ts` | Exact LOC loader (`CodeAtlasLoader`) with strict anti-loop finite state machine: public repos read immutable commit-pinned snapshots via `raw.githubusercontent.com` (0 API quota, 6 concurrent GETs); private repos/fallback use serialized GraphQL batches (~40 blobs/pt, max 1 in flight + spacing to avoid secondary rate limits) and throttled REST fallback (max 2 concurrent, single attempt). |
 | `src/services/atlasCodeFetcher.ts` and `atlasCodeFetcher.test.ts` | LRU SHA-cached file source fetcher for Atlas hover code peek & double-click in-page viewer (`raw.githubusercontent.com` 0-quota primary for public repos, REST fallback for private, offline realistic demo source for demo repos). |
 | `src/services/atlasHistory.ts` and `atlasHistory.test.ts` | On-demand REST commit details (bounded concurrency 2–4) and sampled trees through `fetchAtlasPage` with cancellation, request budgets and a bounded 15-minute memory cache in `storage.ts`. |
 | `src/services/codeAtlasLoader.test.ts` | 6 unit tests covering multi-path priority, 0 API quota on public repos, zero infinite loops on GraphQL `null` misses, throttled REST fallback, serial GraphQL concurrency, and clean raw-CDN demotion for private repos. |
 | `src/services/githubApi.test.ts` | API utility & error-handling tests. |
-| `src/services/prBacklog.test.ts` | Tests for `fetchPrBacklog` and `fetchPrDayDetail` in `githubApi.ts`, including pagination, cache isolation, REST fields and batch lookup. |
+| `src/services/githubContracts.test.ts` | Shared quota, caching, bot queries, fallback, sampling and sanitation through the public API. |
+| `src/services/prBacklog.test.ts` | Tests for `fetchPrBacklog` and `fetchPrDayDetail` in `github/prBacklog.ts` via `githubApi.ts`, including pagination, cache isolation, REST fields and batch lookup. |
 | `src/services/snapshots.ts` | Local measurement pairs for “¿Qué ha cambiado?” (`recordRepo`, `recordBot`, `getRepoChange`, `getBotChange`, `clearSnapshots`), weighted pillar contributions and isolated demo baselines. |
 | `src/services/snapshots.test.ts` | Pair rotation, freshness, eligibility, scope matching, weighted deltas, storage failures and selective clearing. |
 | `src/services/storage.ts` | `localStorage` persistence with 15-min TTL (`CACHE_TTL_MS`): PAT token, cached repos, REST/GraphQL histories, 2D motion bundles, time-ranged developer bundles, bot monitor reports, backlog sanitation reports & subsets, Git trees (`repopulse_tree_v1:`), watchlists, recent repos, plus immutable blob LOC SHA cache (`repopulse_loc_sha_v1`, 6,000-entry LRU cap). |
@@ -115,7 +116,7 @@
   - `BotTimelineChart.tsx` — Adaptive-granularity stacked bar chart (by repo or by action kind) + per-repo breakdown table with direct `↗ Radiografía` links.
   - `BotWorkLog.tsx` — Searchable & filterable reverse-chronological feed of PRs created/merged, issues solved, issues created, and triage comments with linked-issue badges.
 - **Mode 5 — Tamaño repos (`src/components/atlas/`):**
-  - `CodeAtlasView.tsx` — Standalone edge-to-edge full-viewport multi-repo studio (`1..12` repos) with real Fullscreen mode (`requestFullscreen` + fixed viewport fallback), collapsible right Inspector rail, integrated bottom visual legend HUD, inline multi-repo/org picker drawer, sliding pills (`2D | 3D`, `Líneas | Sin vacías | Bytes`), guided cinematic `Tour`, `Rayos X` language isolation, `Tarjeta PNG` export, `atlasBridgeRef` for `Ctrl+K`, `Soltar fijos`, exact counting status/pause/resume (with live `.rp-radar-ping`), and immutable SHA cache management.
+  - `CodeAtlasView.tsx` — Repo size studio for 1–12 repos. Composes lazy canvases and panels. See the Atlas studio module map below.
   - `useAtlasHistory.ts` and `AtlasHistoryBar.tsx` — Tamaño, Calor · 30 d and Evolución controls, activity ranking, partial coverage, common playback clock and graph transitions.
   - `useAtlasSimulation.ts` — Owns the lazy physics worker and releases it on hide or unmount.
   - `atlasFileSprites.ts` — Shared 2D file drawing, bounded file sprite cache (`AtlasFileSprites`) and glossy depth/heat sphere+aura sprite cache (`AtlasSphereSprites`). Zoomed or highlighted nodes keep crisp vector rendering.
@@ -123,10 +124,84 @@
   - `CodeAtlas2DWebGLCanvas.tsx` — Lazy-loaded Three.js Orthographic WebGL 2D canvas (shares async `three` chunk) for 60fps rendering of 5,000+ nodes, cursor zoom (`{ passive: false }`), drag-and-pin subtrees, rAF-coalesced hover HUD, style-diffed HTML labels (capped at 96), and automatic fallback to `CodeAtlas2DCanvas`.
   - `CodeAtlas2DCanvas.tsx` — Optimized Canvas 2D fallback (unit-scaled file/sphere sprites, batched edges, screen-space LOD, native `{ passive: false }` wheel zoom, non-overlapping labels capped at 96). Suspends `requestAnimationFrame` via `usePanelVisible()`.
   - `CodeAtlas3DCanvas.tsx` — Lazy-loaded Three.js WebGL 3D universe (`MeshPhysicalMaterial` spheres, tilted planetary language torus rings, lit 3D cubes with `EdgesGeometry`, `OrbitControls`, zoom-adaptive `FogExp2` via `computeAdaptive3DFogDensity` + extended zoom out up to `8500`, camera-plane raycast 3D node drag-and-pin with subtree follow, starfield, non-overlapping projected HTML labels, and graceful WebGL fallback to 2D).
-  - `CodeAtlasWalkCanvas.tsx` + `WalkOverlays.tsx` + `AtlasMediaViewer.tsx` + `walkThreeMedia.ts` + `src/utils/atlasGalleryLayout.ts` (`atlasGalleryLayout.test.ts`) + `src/utils/walkAudio.ts` (`walkAudio.test.ts`) — Lazy-loaded Three.js First-Person 3D Gallery (`Recorrer` mode) with Multi-Repo Lobby, framed live image/SVG artworks, height+width-scaled code monoliths (with `★ MAYOR DE LA SALA` crown, `GIGANTE` ribs & 30-day Heat thermal auras), live `.glb`/`.gltf` & `.hdr` pedestals, doorway content previews, Quick-Teleport (`T`), Expandable Floorplan/Tree Map (`M`), Guided Auto-Walk Tour, Jump (`Space`), Crouch (`C`), Aerial Overview (`Tab`), procedural Web Audio cues, Day/Night Gallery lighting (`L`), and immersive fullscreen FPS with collapsible Inspector (`I`).
+  - `CodeAtlasWalkCanvas.tsx` — Lazy-loaded first-person gallery. See the Walk gallery module map below. `WalkOverlays.tsx` provides teleport (T) and map (M). `AtlasMediaViewer.tsx` and `walkThreeMedia.ts` handle interactive media. Layout and audio live in `src/utils/atlasGalleryLayout.ts` and `src/utils/walkAudio.ts` with matching tests.
+  - `walk/gallery.test.ts` — Offline lobby rendering, input visibility, event cleanup and animation cancellation.
   - `AtlasInspectorPanel.tsx` — Side inspector with multi-repo comparative size bars, clickable breadcrumb navigation, exact LOC/non-blank/bytes/files breakdown, full language percentages, sortable children list, **`Ver código`** in-page modal trigger, and `↗ Radiografía` / GitHub links.
   - `AtlasHoverHud.tsx` — Floating dark telemetry card showing exact lines, language breakdown bar, debounced **Vista previa del código** peek for files, and click/double-click hints on hover.
   - `AtlasCodeModal.tsx` — In-page native `<dialog>` multi-format viewer (code with syntax highlighting & search, raster/SVG zoom viewer, interactive Three.js `.glb/.gltf` orbit & `.hdr` 360° dome viewer via `AtlasMediaViewer`, and native `<audio>`/`<video>` players) with `E`-key close & FPS auto-resume in Walk Mode.
+
+### Module map after the split
+
+Line counts refer to the original files at `4dc323a`. Start with the relevant module below. [Architecture](docs/ARCHITECTURE.md#module-map) links to each file.
+
+#### GitHub API · `src/services/github/`
+
+From `githubApi.ts` (6,368 lines). Public re-exports for API consumers. Import sibling modules directly inside `github/` to keep the request queue and rate-limit state shared and avoid circular imports.
+
+- `client.ts` — HTTP headers, errors, rate limits and the shared REST Search queue.
+- `search.ts` — Search qualifiers, timestamps and batched GraphQL counts.
+- `repository.ts` — Single-repository analysis, releases and bus factor.
+- `batchAnalysis.ts` — GraphQL analysis in groups of three and commit-author aggregation.
+- `profile.ts` — User and organization profiles, repository lists and top projects.
+- `history.ts` — REST issue and PR streams, actors and aggregated GraphQL history.
+- `prBacklog.ts` — PR backlog windows and paged evidence for a selected day.
+- `portfolio.ts` — Six-week attention timeline and motion frames.
+- `developers.ts` — Developer contributions by time range and REST fallback.
+- `botActivity.ts` — Bot report orchestration, caching and transport choice.
+- `botContext.ts` — Bot identity, repository scope, filters and time window.
+- `botFields.ts` — GraphQL fragments, node types, labels and linked issues.
+- `botGraphql.ts` — GraphQL activity queries and alternate bot login.
+- `botRest.ts` — REST activity search and fallback report.
+- `botSampling.ts` — High-volume sampling, exact timelines and repository totals.
+- `botEvents.ts` — Event assembly, deduplication and final GraphQL report.
+- `botSanitation.ts` — Project backlog queries, batch filters, milestones and buckets.
+- `sanitationMatrix.ts` — Per-repository sanitation metrics and coverage.
+- `sanitationSubset.ts` — Bucket queries for the selected subset.
+- `trees.ts` — Git tree and subtree loading, immutable revision and privacy.
+- `treeHydration.ts` — Parsing and bounded recovery of truncated trees.
+- `blobs.ts` — Raw and LFS URLs, text and binary blobs, GraphQL batches and Atlas pages.
+
+#### Atlas studio · `src/components/atlas/studio/`
+
+From `CodeAtlasView.tsx` (3,227 lines). Composes the landing page, canvases and panels. Keep the React hooks in `useAtlasStudio` unconditional across the empty, demo and live states.
+
+- `useAtlasStudio.ts` — Hook composition and shared studio model.
+- `studioTypes.ts` — View props, command bridge, search items and repository limit.
+- `useStudioState.ts` — UI state, refs, fullscreen and Inspector visibility.
+- `useStudioGraph.ts` — Visible graph, line counting, history and selected branch state.
+- `useRepoLoading.ts` — Live and demo loading, organization search and subtree hydration.
+- `useRepoActions.ts` — Hide, isolate, remove or exclude items, search and clear the LOC cache.
+- `useAtlasNavigation.ts` — Node selection, branch expansion, focus and Walk navigation.
+- `useAtlasLegend.ts` — Merged language totals and legend filters.
+- `useStudioTour.ts` — Tour playback and layout switching.
+- `useAtlasCommands.ts` — Command palette bridge, share card, file viewer and FPS resume.
+- `AtlasRepoPicker.tsx` — Add repositories from input, organization search or existing selections.
+- `AtlasRepoBar.tsx` — Repository visibility, measurement progress, pause and cache controls.
+- `AtlasToolbar.tsx` — Dimensions, metrics, search and viewport controls.
+- `AtlasBranchControls.tsx` — Branch actions, loading status, errors and notices.
+- `AtlasLegend.tsx` — Interactive graph legend and filters.
+- `AtlasInspectorDock.tsx` — Inspector layout and callbacks.
+
+#### Walk gallery · `src/components/atlas/walk/`
+
+From `CodeAtlasWalkCanvas.tsx` (2,879 lines). Lazy-loaded first-person canvas, reticle and WebGL fallback. The renderer outlives individual rooms. Room changes should release room resources without duplicating the animation loop or event handlers.
+
+- `useWalkGallery.ts` — Hook composition for the gallery.
+- `walkTypes.ts` — Props, targets, movement constants and lighting preferences.
+- `useWalkState.ts` — Player and scene refs, room plan, search catalog, audio and UI state.
+- `useWalkNavigation.ts` — Room transitions, target actions, overlays and automatic tour.
+- `useWalkRenderer.ts` — Renderer, camera, picking, resize and cleanup.
+- `walkInput.ts` — Keyboard, pointer lock, dragging and WebGL context loss.
+- `walkAnimation.ts` — Frame loop, movement, collision, hover effects and minimap.
+- `useWalkRoom.ts` — Room construction, cancellation and disposal.
+- `roomArchitecture.ts` — Lighting, walls, floor, ceiling and room banner.
+- `roomSurfaces.ts` — Interactive doors, framed artwork and image loading.
+- `roomExhibits.ts` — Code monoliths, pedestals, 3D models and HDR previews.
+- `textures.ts` — Procedural textures for the floor, signs, artwork and screens.
+- `emblems.ts` — Three.js meshes for file emblems.
+- `WalkBreadcrumbs.tsx` — Parent, path and wing navigation.
+- `WalkControls.tsx` — Lighting, audio, map, teleport and tour controls.
+- `WalkPrompts.tsx` — Interaction hints, overlays and empty-room messages.
 
 ---
 
