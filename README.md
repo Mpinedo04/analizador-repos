@@ -2,7 +2,7 @@
 
 **Where is your review queue falling behind?** RepoPulse shows how quickly GitHub projects close incoming work, which pull requests are piling up and where maintainers might want to look next.
 
-[**Try the interactive demo**](https://analizador-repos.vercel.app/?demo=compare) · [Analyze a repository](https://analizador-repos.vercel.app/) · [Architecture](docs/ARCHITECTURE.md) · [Contribute](CONTRIBUTING.md) · [Guía en español](GUIA_USO.md)
+[**Try the interactive demo**](https://analizador-repos.vercel.app/?demo=compare) · [Analyze a repository](https://analizador-repos.vercel.app/) · [Complete guide](https://analizador-repos.vercel.app/guide.html) · [Architecture](docs/ARCHITECTURE.md) · [Contribute](CONTRIBUTING.md) · [Guía en español](GUIA_USO.md)
 
 [![Five simulated projects sorted by repository health, with scores ranging from 42 to 96](docs/screenshots/compare.jpg)](https://analizador-repos.vercel.app/?demo=compare)
 

@@ -79,4 +79,4 @@ The score is a triage heuristic. Repository popularity, issue policies, release 
 
 The [language module](../src/i18n/index.ts) defaults to English and remembers Spanish in `repopulse_language`. Spanish source strings are typed keys in [en.ts](../src/i18n/en.ts). Translate at render time and keep GitHub text, paths and internal identifiers intact. See the [contribution workflow](../CONTRIBUTING.md#interface-and-translations).
 
-Run `npm run build` to type-check and create the static site. Serve `dist/` at the origin root. Query parameters reach the same HTML entry point. Test a direct demo URL on a clean browser profile after deployment.
+Run `npm run build` to type-check and create the static site. Serve `dist/` at the origin root. Vite builds two entries. The application uses `index.html` for live and demo queries. The [complete guide](https://analizador-repos.vercel.app/guide.html) uses `guide.html` so its articles and screenshots load separately from the dashboard. Preserve its section IDs when editing the guide. Test a direct demo URL and a section link such as `/guide.html#score` after deployment.

@@ -9,7 +9,7 @@
 - **UI Language & Theme:** The UI defaults to **English**. The header offers English and Spanish and saves the choice in `repopulse_language`. Dark theme (`#09090b` page, `#111114` cards, `#27272a` borders, `JetBrains Mono` for metrics).
 - **Commands:**
   - `npm run dev` — Vite dev server (default `http://localhost:5173`)
-  - `npm test` — Vitest unit test suite (`vitest run`, 28 files / 156 tests)
+  - `npm test` — Vitest unit test suite (`vitest run`, 29 files / 159 tests)
   - `npm run build` — TypeScript check + production bundle (`tsc -b && vite build`)
 
 ---
@@ -21,6 +21,8 @@
 | :--- | :--- |
 | `README.md`, `CONTRIBUTING.md`, `docs/ARCHITECTURE.md`, `LICENSE` | English project overview, contribution workflow, data flow and scoring reference, MIT license. Keep `GUIA_USO.md` available in Spanish. |
 | `docs/screenshots/` | English screenshots and bot route GIF from built-in demos only. |
+| `guide.html`, `src/guide.tsx`, `src/guide.css` | Complete guide in a separate Vite entry. Keep the footer link at the end of the quick guide and the topic anchors stable. Demos open in a new tab. |
+| `src/data/guide.ts`, `guide.test.ts` | Paired Spanish and English long-form copy, screenshots and search. Tests cover quick-guide anchors, demo links, localization and search. Keep this content out of the main app bundle. |
 | `src/utils/demoLinks.ts`, `demoLinks.test.ts` | Allowlisted startup links for `?demo=health`, `profile`, `compare`, `bot` (route tab) and `atlas`. A known demo takes precedence over `?repo=`. Never pass demo URL values to GitHub. |
 | `src/i18n/index.ts`, `en.ts` and `index.test.ts` | Typed Spanish source messages with English translations, locale selection, persistence and tests. Use `tr` for UI strings and `translateLabel` for known app-generated labels. Keep GitHub content, user input, cache keys and domain identifiers unchanged. Read translated labels at render time and include `locale` when memoizing formatted output. |
 | `src/App.tsx` | Root state & 5-mode switcher (`radiography` \| `profile` \| `comparator` \| `bot` \| `atlas`), repo loading, demo loaders, Token modal, Guide sidebar, global `Ctrl+K` / `⌘K` Command Palette (`atlasBridgeRef`) & Share Card modal state. |
@@ -75,6 +77,8 @@
 
 ### UI Components (`src/components/`)
 - **Shared Chrome:**
+  - `LanguageSelector.tsx` — Shared language control for the header and the standalone guide.
+  - `FullGuide.tsx` — Search, linked chapters, desktop and mobile contents, demo links and screenshots in the complete guide.
   - `Header.tsx` — Language selector, top navigation with sliding indicator, ECG busy logo, `Ctrl K` launcher, rate-limit badge, GitHub Token button (with live `.rp-radar-ping`), Guide toggle. Shares the five mode labels, icons and order in `src/data/sections.ts` with the guide.
   - `CommandPaletteModal.tsx` — Universal glassmorphic `Ctrl+K` / `⌘K` `<dialog>` searching modes, actions, recent/open repos, and loaded Atlas files/folders.
   - `ShareCardModal.tsx` — Interactive 3D holographic tilt preview `<dialog>` with 3-theme sliding switcher, PNG download and clipboard image copy.

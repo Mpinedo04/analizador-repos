@@ -1,5 +1,6 @@
-import { getLanguage, setLanguage, tr } from '../i18n';
-import { BookOpen, ChevronDown, Gauge, Languages, KeyRound, Search } from 'lucide-react';
+import { tr } from '../i18n';
+import { BookOpen, Gauge, KeyRound, Search } from 'lucide-react';
+import { LanguageSelector } from './LanguageSelector';
 import { getSections } from '../data/sections';
 import { useSlidingIndicator } from '../hooks/useSlidingIndicator';
 import type { AppMode, RateLimitState } from '../types/github';
@@ -28,7 +29,6 @@ export function Header({
   isBusy = false,
   onOpenCommandPalette,
 }: HeaderProps) {
-  const language = getLanguage();
   const navSlider = useSlidingIndicator<HTMLElement>(mode);
   const corePct =
     rateLimit.core.limit > 0
@@ -174,19 +174,7 @@ export function Header({
             )}
           </button>
 
-          <label className="rp-language" title={tr('Idioma')}>
-            <Languages size={15} aria-hidden="true" />
-            <span aria-hidden="true">{language.toUpperCase()}</span>
-            <ChevronDown size={12} aria-hidden="true" />
-            <select
-              aria-label={tr('Idioma')}
-              value={language}
-              onChange={event => setLanguage(event.target.value === 'es' ? 'es' : 'en')}
-            >
-              <option lang="en" value="en">English</option>
-              <option lang="es" value="es">Español</option>
-            </select>
-          </label>
+          <LanguageSelector />
 
           <button
             type="button"

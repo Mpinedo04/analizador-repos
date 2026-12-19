@@ -1,6 +1,6 @@
 import { tr } from '../i18n';
 import {
-  ArrowLeft, ArrowRight, BookOpen, ChevronDown, ChevronRight, CirclePlay,
+  ArrowLeft, ArrowRight, BookOpen, BookOpenText, ChevronDown, ChevronRight, CirclePlay, ExternalLink,
   Gauge, GitPullRequest, History, KeyRound, Trash2, X,
 } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
@@ -386,6 +386,14 @@ export function GuideSidebar({ mode, onNavigate, onClearHistory, hasToken, onClo
             ))}
           </>
         )}
+      </div>
+      <div className="rp-guide-footer">
+        <a className="rp-guide-go" href={`./guide.html${topic ? '#' + topic : ''}`}
+          target="_blank" rel="noopener noreferrer">
+          <BookOpenText size={17} aria-hidden /> {tr('Guía completa')}
+          <ExternalLink size={14} aria-hidden />
+          <span className="sr-only">{tr('Se abre en otra pestaña')}</span>
+        </a>
       </div>
     </>
   );

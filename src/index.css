@@ -848,6 +848,8 @@ dialog.rp-guide::backdrop { background: #05050acf; backdrop-filter: blur(2px); }
   justify-content: center;
 }
 .rp-guide-go:hover { background: color-mix(in srgb, var(--accent) 18%, transparent); }
+.rp-guide-footer { padding: 12px 16px; border-top: 1px solid var(--line); }
+.rp-guide-footer .rp-guide-go { margin: 0; min-height: 44px; font-weight: 600; }
 .rp-guide-balance div, .rp-guide-pillars dt { display: flex; justify-content: space-between; gap: 6px; }
 .rp-guide-balance h4 { color: #fff; margin-bottom: 7px; font-weight: 550; }
 .rp-guide-balance strong:last-child, .rp-guide-pillars span, .rp-guide-scale b { font-family: 'JetBrains Mono', monospace; }
