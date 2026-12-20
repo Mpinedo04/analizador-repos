@@ -13,12 +13,14 @@ export function useActivity(names: string[], from: number, to: number, demo: Act
   useEffect(() => {
     if (demo || !visible || !hasToken || !namesKey || result?.key === key) return;
     const controller = new AbortController();
-    const timer = setTimeout(() => {
+    // Let synchronous cleanup cancel a superseded request without delaying cache hits.
+    queueMicrotask(() => {
+      if (controller.signal.aborted) return;
       fetchActivity(namesKey.split('|'), from, to, controller.signal, batchPattern)
         .then(data => { if (!controller.signal.aborted) setResult({ key, data }); })
         .catch((e: Error) => { if (!controller.signal.aborted) setResult({ key, error: e.message }); });
-    }, 250);
-    return () => { clearTimeout(timer); controller.abort(); };
+    });
+    return () => controller.abort();
   }, [key, demo, visible, hasToken, namesKey, from, to, batchPattern, result]);
   const current = result?.key === key ? result : null;
   return { data: demo ?? current?.data, error: demo ? null : current?.error, retry: () => retry(a => a + 1) };

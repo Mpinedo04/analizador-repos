@@ -9,7 +9,7 @@
 - **UI Language & Theme:** The UI defaults to **English**. The header offers English and Spanish and saves the choice in `repopulse_language`. Dark theme (`#09090b` page, `#111114` cards, `#27272a` borders, `JetBrains Mono` for metrics).
 - **Commands:**
   - `npm run dev` — Vite dev server (default `http://localhost:5173`)
-  - `npm test` — Vitest unit test suite (`vitest run`, 33 files / 190 tests)
+  - `npm test` — Vitest unit test suite (`vitest run`, 33 files / 198 tests)
   - `npm run build` — TypeScript check + production bundle (`tsc -b && vite build`)
 
 ---
@@ -35,7 +35,7 @@
 ### API & Persistence (`src/services/`)
 | File | Responsibility & Key Exports |
 | :--- | :--- |
-| `src/services/activity.ts`, `activity.test.ts`, `src/hooks/useActivity.ts` | On-demand GitHub GraphQL attribution, bounded pagination, cancellation and separate 15-minute in-memory cache in storage.ts. |
+| `src/services/activity.ts`, `activity.test.ts`, `src/hooks/useActivity.ts` | GraphQL attribution. Radar requests closing actors, Bot Impact requests authors and issue resolution evidence. Run at most two batches of three searches per report concurrently, with 32 calls total. Check distinct IDs per stream before batch filtering. Keep cancellation and the token-scoped 15-minute memory cache. |
 | `src/utils/attribution.ts`, `attribution.test.ts` | Classify actors, assign contributions, filter motion and commits, build offline examples. |
 | `src/components/ActorSelector.tsx`, `src/components/bot/BotImpact.tsx` | Shared activity selector and status, selected account vs community contributions, charts and repository matrix. |
 | `src/services/githubApi.ts` | Stable REST and GraphQL exports. See the GitHub API module map below for implementations. |
