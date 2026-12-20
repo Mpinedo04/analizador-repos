@@ -120,7 +120,9 @@ export function CodeAtlasView(props: CodeAtlasViewProps) {
       {/* Main Edge-to-Edge Split Stage: Full-Height 2D/3D Canvas + Collapsible Docked Inspector */}
       <div className="relative flex min-h-0 flex-1 overflow-hidden">
         {/* Interactive 2D/3D Canvas Pane (takes 100% height & remaining/full width) */}
-        <div className="relative h-full min-w-0 flex-1 [container-type:inline-size]">
+        <div className={`relative h-full min-w-0 flex-1 [container-type:inline-size] ${
+          layoutMode === 'grid' && dimension !== 'walk' ? 'grid grid-rows-[minmax(0,1fr)_auto]' : ''
+        }`}>
           {dimension === '2d' ? (
             webgl2DFailed ? (
               <CodeAtlas2DCanvas

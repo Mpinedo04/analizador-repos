@@ -8,7 +8,7 @@ export function AtlasLegend({ studio }: { studio: AtlasStudio }) {
     dimension, languageFilter, setLanguageFilter, depthFilter, setDepthFilter,
     clustersOnlyFilter, setClustersOnlyFilter, tourStops, tourIndex, tourPlaying,
     setTourPlaying, legendOpen, setLegendOpen, showAllLegendTypes, setShowAllLegendTypes,
-    walkImmersive,
+    walkImmersive, layoutMode,
   } = studio.state;
   const { history, historical, metric, graph } = studio.model;
   const {
@@ -78,7 +78,9 @@ export function AtlasLegend({ studio }: { studio: AtlasStudio }) {
 
       {/* Integrated Translucent Bottom Visual Legend HUD (hidden in immersive Walk fullscreen) */}
       {!walkImmersive && (
-      <div className="pointer-events-none absolute bottom-2.5 left-3 right-3 z-20 flex items-end justify-between gap-2">
+      <div className={`pointer-events-none z-20 flex items-end justify-between gap-2 ${
+        layoutMode === 'grid' && dimension !== 'walk' ? 'relative mx-3 mb-2.5' : 'absolute bottom-2.5 left-3 right-3'
+      }`}>
         {legendOpen ? (
           <div className="pointer-events-auto flex max-h-[105px] max-w-full flex-wrap overflow-y-auto items-center gap-x-3 gap-y-1.5 rounded-xl border border-zinc-800/90 bg-[#0c0c13]/95 px-3 py-1.5 text-[10px] shadow-xl backdrop-blur-md">
             {!history.heat && dimension !== 'walk' && (

@@ -9,7 +9,7 @@
 - **UI Language & Theme:** The UI defaults to **English**. The header offers English and Spanish and saves the choice in `repopulse_language`. Dark theme (`#09090b` page, `#111114` cards, `#27272a` borders, `JetBrains Mono` for metrics).
 - **Commands:**
   - `npm run dev` — Vite dev server (default `http://localhost:5173`)
-  - `npm test` — Vitest unit test suite (`vitest run`, 33 files / 180 tests)
+  - `npm test` — Vitest unit test suite (`vitest run`, 33 files / 190 tests)
   - `npm run build` — TypeScript check + production bundle (`tsc -b && vite build`)
 
 ---
@@ -73,7 +73,7 @@
 | `src/utils/repoPulseEcg.ts` and `repoPulseEcg.test.ts` | Deterministic P-QRS-T cardiac waveform & ECG telemetry profile (`buildRepoEcgProfile`, `sampleEcgWaveform`) derived strictly from real health score and 30d flow. |
 | `src/utils/botComets.ts` and `botComets.test.ts` | Deterministic air-traffic comet trails, landing shockwaves and floating `+1` action badges (`computeBotCometVisuals`) for `BotRouteMap`. |
 | `src/utils/atlasTour.ts` and `atlasTour.test.ts` | Guided cinematic tour stop builder (`buildAtlasTourStops`) for `Tamaño repos` (Size top modules & Heat top active files). |
-| `src/utils/atlasGridLayout.ts` and `atlasGridLayout.test.ts` | Collision-free 2-section size-sorted grid engine (`computeAtlasGridLayout`: Folders/Repos spheres top section + Files/Clusters squares bottom section, largest top-left → right → down, Y-axis aligned for both 2D & 3D). |
+| `src/utils/atlasGridLayout.ts` and `atlasGridLayout.test.ts` | `computeAtlasGridLayout` centers folders/repos above files/clusters in 2D and 3D. Each section uses `ceil(sqrt(visible count))` columns, largest first in row order. Expand section widths by up to 30% through spacing while preserving node sizes. Use `fitAtlasGrid` for both projections and dock the legend below the canvas. |
 | `src/utils/codeHighlight.ts` and `codeHighlight.test.ts` | Zero-dependency XSS-safe single-line syntax tokenizer (`tokenizeCodeLine`) for Atlas hover code peek & in-page code viewer. |
 | `src/utils/commandPalette.ts` and `commandPalette.test.ts` | Universal `Ctrl+K` command builder & accent-insensitive scored filter (`buildCommandItems`, `filterCommandItems`) covering modes, actions, repos and loaded Atlas files. |
 | `src/utils/shareCardExport.ts` and `shareCardExport.test.ts` | Client-side 1200×630 2× HiDPI Canvas PNG card renderer (`renderShareCardCanvas`, 3 themes) & payload builders for Radiografía, Comparador and Tamaño repos. |

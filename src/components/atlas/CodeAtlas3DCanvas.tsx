@@ -8,6 +8,7 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import type { AtlasRepoModel, AtlasSizeMetric } from '../../types/github';
 import {
   computeAtlasGridLayout,
+  fitAtlasGrid,
   type AtlasGridLayoutResult,
   type AtlasLayoutMode,
 } from '../../utils/atlasGridLayout';
@@ -213,17 +214,20 @@ export default function CodeAtlas3DCanvas({
     const bodies = bodiesRef.current;
     if (!cam || !ctrl || nodes.length === 0) return;
 
+    ctrl.maxDistance = 8500;
     if (propsRef.current.layoutMode === 'grid' && gridLayoutRef.current) {
-      const gl = gridLayoutRef.current;
-      const cx = (gl.minX + gl.maxX) * 0.5;
-      const cy = (gl.minY + gl.maxY) * 0.5;
-      const spanX = Math.max(220, gl.maxX - gl.minX + 120);
-      const spanY = Math.max(220, gl.maxY - gl.minY + 140);
+      const canvas = rendererRef.current?.domElement;
+      if (!canvas || !canvas.clientWidth || !canvas.clientHeight) return;
+      const { zoom, centerY } = fitAtlasGrid(gridLayoutRef.current, canvas.clientWidth, canvas.clientHeight);
+      const cx = 0;
+      const cy = -centerY;
       const vFov = (cam.fov * Math.PI) / 180;
-      const hFov = 2 * Math.atan(Math.tan(vFov / 2) * Math.max(0.5, cam.aspect));
-      const distY = spanY / (2 * Math.tan(vFov / 2));
-      const distX = spanX / (2 * Math.tan(hFov / 2));
-      const dist = Math.max(260, Math.min(6800, Math.max(distX, distY) * 1.08));
+      const dist = Math.max(260, canvas.clientHeight / (2 * Math.tan(vFov / 2) * zoom));
+      ctrl.maxDistance = Math.max(ctrl.maxDistance, dist * 1.1);
+      if (cam.far < ctrl.maxDistance * 2) {
+        cam.far = ctrl.maxDistance * 2;
+        cam.updateProjectionMatrix();
+      }
       const center = new THREE.Vector3(cx, cy, 0);
       const camPos = new THREE.Vector3(cx, cy, dist);
       if (immediate) {
@@ -551,6 +555,7 @@ export default function CodeAtlas3DCanvas({
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
       renderer.setSize(w, h);
+      if (gridLayoutRef.current && r.width && r.height) fitCamera3D(false);
     });
     ro.observe(container);
 
@@ -857,13 +862,13 @@ export default function CodeAtlas3DCanvas({
           return;
         }
         const sx = (tempVec.x * 0.5 + 0.5) * wView;
-        const sy = (-tempVec.y * 0.5 + 0.5) * hView - 10;
+        const sy = (-tempVec.y * 0.5 + 0.5) * hView - 3;
         if (sy < 18 || sy > hView + 20) {
           el.style.display = 'none';
           return;
         }
         el.style.display = 'inline-flex';
-        el.style.transform = `translate3d(${Math.max(12, Math.min(wView - 260, sx)).toFixed(1)}px, ${sy.toFixed(1)}px, 0) translateY(-100%)`;
+        el.style.transform = `translate3d(${Math.max(0, Math.min(wView, sx)).toFixed(1)}px, ${sy.toFixed(1)}px, 0) translate(-50%, -100%)`;
         const nextText = tr('{0} · {1} (mayor → menor)', prefix, sec.count);
         if (el.textContent !== nextText) el.textContent = nextText;
       };
@@ -899,6 +904,7 @@ export default function CodeAtlas3DCanvas({
         }
 
         const candidates: LabelCandidate[] = [];
+        const denseGrid = isGrid && hView / (2 * Math.tan(camera.fov * Math.PI / 360) * camera.position.distanceTo(controls.target)) < 0.4;
 
         for (const node of currentGraph.nodes) {
           if (node.transition?.exiting) continue;
@@ -917,7 +923,7 @@ export default function CodeAtlas3DCanvas({
             (hasFilter && matches && node.kind === 'dir') ||
             (activeLabels && (node.kind === 'dir' || (isGrid && node.kind === 'file')));
 
-          if (!shouldLabel) continue;
+          if (!shouldLabel || (denseGrid && !isHovered)) continue;
           const rec = meshes.get(node.key);
           if (!rec) continue;
 
@@ -1128,12 +1134,12 @@ export default function CodeAtlas3DCanvas({
       <div
         ref={foldersHeaderRef}
         style={{ display: 'none' }}
-        className="pointer-events-none absolute left-0 top-0 z-10 items-center rounded-md border border-indigo-400/35 bg-[#12121f]/90 px-2.5 py-1 font-mono text-[10px] font-semibold tracking-wider text-indigo-200 backdrop-blur-sm"
+        className="pointer-events-none absolute left-0 top-0 z-10 max-w-full items-center truncate rounded-md border border-indigo-400/35 bg-[#12121f]/90 px-2 py-0.5 font-mono text-[10px] font-semibold tracking-wider text-indigo-200 backdrop-blur-sm"
       />
       <div
         ref={filesHeaderRef}
         style={{ display: 'none' }}
-        className="pointer-events-none absolute left-0 top-0 z-10 items-center rounded-md border border-sky-400/35 bg-[#12121f]/90 px-2.5 py-1 font-mono text-[10px] font-semibold tracking-wider text-sky-200 backdrop-blur-sm"
+        className="pointer-events-none absolute left-0 top-0 z-10 max-w-full items-center truncate rounded-md border border-sky-400/35 bg-[#12121f]/90 px-2 py-0.5 font-mono text-[10px] font-semibold tracking-wider text-sky-200 backdrop-blur-sm"
       />
       {focusPulseSeq !== null && (
         <span

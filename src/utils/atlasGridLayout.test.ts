@@ -2,9 +2,71 @@ import { describe, expect, it } from 'vitest';
 import { buildDemoAtlasFamily } from '../data/demoAtlasData';
 import { buildAtlasRepoModel, makeNodeKey } from './codeAtlas';
 import { buildVisibleAtlasGraph } from './codeAtlasPhysics';
-import { chooseGridColumns, computeAtlasGridLayout } from './atlasGridLayout';
+import { chooseGridColumns, computeAtlasGridLayout, fitAtlasGrid } from './atlasGridLayout';
 
 describe('atlasGridLayout', () => {
+  it.each([
+    [1, 1], [10, 4], [12, 4], [24, 5], [100, 10], [1000, 32], [5000, 71], [10000, 100],
+  ])('uses %i visible nodes to choose %i columns without a fixed cap', (count, columns) => {
+    expect(chooseGridColumns(count)).toBe(columns);
+  });
+
+  it.each([[100, 10], [1000, 32]])('centers 16 folders above %i files in %i columns in both views', (count, side) => {
+    const repo = buildAtlasRepoModel({
+      fullName: 'demo/grid', owner: 'demo', name: 'grid', ref: 'main',
+      fetchedAt: 0, truncated: false,
+      entries: Array.from({ length: count }, (_, i) => ({
+        path: `dir${i % 15}/file${i}.ts`, mode: '100644', type: 'blob' as const,
+        sha: String(i), size: i + 1,
+      })),
+    }, () => undefined);
+    const graph = buildVisibleAtlasGraph({
+      repos: [repo],
+      visibleRepoKeys: new Set([repo.fullName]),
+      expandedKeys: new Set([...repo.dirs.keys()].map(path => makeNodeKey(repo.fullName, 'dir', path))),
+      expandedClusterKeys: new Set(),
+      metric: 'bytes',
+    });
+    const grid = computeAtlasGridLayout(graph, false);
+    const three = computeAtlasGridLayout(graph, true);
+    expect(grid.folders).toMatchObject({ count: 16, cols: 4, rows: 4 });
+    expect(grid.files).toMatchObject({ count, cols: side, rows: side });
+    expect(grid.positions.size).toBe(count + 16);
+    for (const section of [grid.folders!, grid.files!]) {
+      expect(section.minX).toBeCloseTo(-section.maxX);
+      expect(section.maxX).toBeLessThanOrEqual(grid.maxX);
+    }
+    // Even in a short canvas the last row should sit above the docked legend.
+    const { zoom, centerY } = fitAtlasGrid(grid, 900, 290);
+    const screenY = (y: number) => 145 + (y - centerY) * zoom;
+    expect(screenY(grid.folders!.topY)).toBeCloseTo(74);
+    expect(screenY(grid.files!.bottomY)).toBeCloseTo(280);
+    expect(screenY(grid.files!.topY) - screenY(grid.folders!.bottomY)).toBeGreaterThan(25);
+    expect((grid.maxX - grid.minX) * zoom).toBeLessThan(900);
+
+    const ratio = grid.files!.maxX / grid.folders!.maxX;
+    if (count === 100) expect(ratio).toBeCloseTo(1);
+    else expect(ratio).toBeGreaterThan(2);
+
+    const files = graph.nodes.filter(n => n.kind === 'file').sort((a, b) => b.metricValue - a.metricValue);
+    const points = files.map(file => grid.positions.get(file.key)!);
+    expect(new Set(points.map(p => p.x)).size).toBe(side);
+    expect(new Set(points.map(p => p.y)).size).toBe(side);
+    for (const [i, pt] of points.entries()) {
+      if (i % side !== 0) {
+        expect(pt.x - points[i - 1].x).toBeGreaterThan(files[i].radius + files[i - 1].radius);
+        expect(pt.y).toBe(points[i - 1].y);
+      }
+      if (i >= side) {
+        expect(pt.y - points[i - side].y).toBeGreaterThan(files[i].radius + files[i - side].radius);
+        expect(pt.x).toBe(points[i - side].x);
+      }
+    }
+    for (const [key, pt] of grid.positions) {
+      expect(three.positions.get(key)).toEqual({ x: pt.x, y: -pt.y, z: 0 });
+    }
+  });
+
   it('sorts folders and files in two separate grids largest-to-smallest (top-left -> right -> down)', () => {
     const repos = buildDemoAtlasFamily();
     const repo = repos[0]; // storytold/photocraft
@@ -81,8 +143,6 @@ describe('atlasGridLayout', () => {
     for (const pt of layout3D.positions.values()) {
       expect(pt.z).toBe(0);
     }
-    expect(chooseGridColumns(12, 'folders')).toBe(6);
-    expect(chooseGridColumns(24, 'files')).toBe(6);
   });
 
   it('compacts only matching language files into a single file grid and restores full grid when cleared', () => {

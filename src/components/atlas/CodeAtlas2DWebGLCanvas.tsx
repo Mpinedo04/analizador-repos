@@ -5,6 +5,8 @@ import * as THREE from 'three';
 import type { AtlasRepoModel, AtlasSizeMetric } from '../../types/github';
 import {
   computeAtlasGridLayout,
+  fitAtlasGrid,
+  MIN_GRID_ZOOM,
   type AtlasGridLayoutResult,
   type AtlasLayoutMode,
 } from '../../utils/atlasGridLayout';
@@ -241,34 +243,28 @@ export default function CodeAtlas2DWebGLCanvas({
     let maxY = -Infinity;
 
     if (propsRef.current.layoutMode === 'grid' && gridLayoutRef.current) {
-      const gl = gridLayoutRef.current;
-      minX = gl.minX - 48;
-      maxX = gl.maxX + 48;
-      minY = gl.minY - 56;
-      maxY = gl.maxY + 56;
-    } else {
-      for (const node of nodes) {
-        const b = bodies.get(node.key);
-        if (!b) continue;
-        const pad = node.radius + 38;
-        minX = Math.min(minX, b.x - pad);
-        maxX = Math.max(maxX, b.x + pad);
-        minY = Math.min(minY, b.y - pad);
-        maxY = Math.max(maxY, b.y + pad);
-      }
+      const { zoom, centerY } = fitAtlasGrid(gridLayoutRef.current, container.clientWidth, container.clientHeight);
+      camStateRef.current.targetX = 0;
+      camStateRef.current.targetY = centerY;
+      camStateRef.current.targetZoom = zoom;
+      return;
+    }
+    for (const node of nodes) {
+      const b = bodies.get(node.key);
+      if (!b) continue;
+      const pad = node.radius + 38;
+      minX = Math.min(minX, b.x - pad);
+      maxX = Math.max(maxX, b.x + pad);
+      minY = Math.min(minY, b.y - pad);
+      maxY = Math.max(maxY, b.y + pad);
     }
 
     if (!Number.isFinite(minX)) return;
     const rect = container.getBoundingClientRect();
     const spanX = Math.max(180, maxX - minX);
     const spanY = Math.max(180, maxY - minY);
-    const nextZoom = Math.min(
-      1.65,
-      Math.max(
-        0.16,
-        Math.min((rect.width - 70) / spanX, (rect.height - (rect.width < 600 ? 94 : 144)) / spanY)
-      )
-    );
+    const fitZoom = Math.min((rect.width - 70) / spanX, (rect.height - (rect.width < 600 ? 94 : 144)) / spanY);
+    const nextZoom = Math.min(1.65, Math.max(0.16, fitZoom));
 
     camStateRef.current.targetX = (minX + maxX) / 2;
     camStateRef.current.targetY = (minY + maxY) / 2;
@@ -489,7 +485,7 @@ export default function CodeAtlas2DWebGLCanvas({
       const bounds = renderer.domElement.getBoundingClientRect();
       const cam = camStateRef.current;
       const factor = e.deltaY < 0 ? 1.16 : 0.86;
-      const nextZoom = Math.min(3.5, Math.max(0.14, cam.targetZoom * factor));
+      const nextZoom = Math.min(3.5, Math.max(gridLayoutRef.current ? MIN_GRID_ZOOM : 0.14, cam.targetZoom * factor));
       if (nextZoom === cam.targetZoom) return;
 
       // Zoom subtly toward cursor position for effortless deep-tree inspection
@@ -517,6 +513,7 @@ export default function CodeAtlas2DWebGLCanvas({
       camStateRef.current.height = nh;
       renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
       renderer.setSize(nw, nh);
+      if (gridLayoutRef.current && r.width && r.height) fitView();
     });
     ro.observe(container);
 
@@ -821,13 +818,13 @@ export default function CodeAtlas2DWebGLCanvas({
           return;
         }
         const sx = (sec.headerX - cam.x) * cam.zoom + width / 2;
-        const sy = (sec.headerY - cam.y) * cam.zoom + height / 2 - 10;
+        const sy = (sec.headerY - cam.y) * cam.zoom + height / 2 - 3;
         if (sy < 18 || sy > height + 20) {
           el.style.display = 'none';
           return;
         }
         el.style.display = 'inline-flex';
-        el.style.transform = `translate3d(${Math.max(12, Math.min(width - 260, sx)).toFixed(1)}px, ${sy.toFixed(1)}px, 0) translateY(-100%)`;
+        el.style.transform = `translate3d(${Math.max(0, Math.min(width, sx)).toFixed(1)}px, ${sy.toFixed(1)}px, 0) translate(-50%, -100%)`;
         const nextText = tr('{0} · {1} (mayor → menor)', labelPrefix, sec.count);
         if (el.textContent !== nextText) el.textContent = nextText;
       };
@@ -888,7 +885,7 @@ export default function CodeAtlas2DWebGLCanvas({
               (allowFileLabels && (isGrid || node.radius >= 8))
             : activeLabels || node.kind === 'repo' || isHovered || isSelected;
 
-          if (!wantsLabel) continue;
+          if (!wantsLabel || (isGrid && cam.zoom < 0.4 && !isHovered)) continue;
           const rec = records.get(node.key);
           if (!rec) continue;
 
@@ -1084,12 +1081,12 @@ export default function CodeAtlas2DWebGLCanvas({
       <div
         ref={foldersHeaderRef}
         style={{ display: 'none' }}
-        className="pointer-events-none absolute left-0 top-0 z-10 items-center rounded-md border border-indigo-400/35 bg-[#12121f]/90 px-2.5 py-1 font-mono text-[10px] font-semibold tracking-wider text-indigo-200 backdrop-blur-sm"
+        className="pointer-events-none absolute left-0 top-0 z-10 max-w-full items-center truncate rounded-md border border-indigo-400/35 bg-[#12121f]/90 px-2 py-0.5 font-mono text-[10px] font-semibold tracking-wider text-indigo-200 backdrop-blur-sm"
       />
       <div
         ref={filesHeaderRef}
         style={{ display: 'none' }}
-        className="pointer-events-none absolute left-0 top-0 z-10 items-center rounded-md border border-sky-400/35 bg-[#12121f]/90 px-2.5 py-1 font-mono text-[10px] font-semibold tracking-wider text-sky-200 backdrop-blur-sm"
+        className="pointer-events-none absolute left-0 top-0 z-10 max-w-full items-center truncate rounded-md border border-sky-400/35 bg-[#12121f]/90 px-2 py-0.5 font-mono text-[10px] font-semibold tracking-wider text-sky-200 backdrop-blur-sm"
       />
       {focusPulse && (
         <span
@@ -1137,7 +1134,7 @@ export default function CodeAtlas2DWebGLCanvas({
         <button
           type="button"
           onClick={() => {
-            camStateRef.current.targetZoom = Math.max(0.14, camStateRef.current.targetZoom * 0.8);
+            camStateRef.current.targetZoom = Math.max(layoutMode === 'grid' ? MIN_GRID_ZOOM : 0.14, camStateRef.current.targetZoom * 0.8);
           }}
           title={tr('Alejar')}
           aria-label={tr('Alejar vista 2D')}
